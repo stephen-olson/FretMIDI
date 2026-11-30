@@ -1,0 +1,194 @@
+#pragma once
+
+#include "dsp/AutoCalibrator.h"
+#include "dsp/GuitarMidiEngine.h"
+#include "dsp/PreviewSynth.h"
+
+#include <JuceHeader.h>
+#include <array>
+#include <atomic>
+#include <memory>
+#include <vector>
+
+class FretMIDIProcessor : public juce::AudioProcessor {
+public:
+    FretMIDIProcessor();
+    ~FretMIDIProcessor() override;
+
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+    bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+    void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return true; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 5; }
+    int getCurrentProgram() override { return currentPresetIndex; }
+    void setCurrentProgram(int index) override { applyPreset(index); }
+    const juce::String getProgramName(int index) override;
+    void changeProgramName(int, const juce::String&) override {}
+
+    void getStateInformation(juce::MemoryBlock& destData) override;
+    void setStateInformation(const void* data, int sizeInBytes) override;
+
+    juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
+    void applyPreset(int presetIndex);
+
+    struct VoiceUI {
+        bool active{false};
+        int midiNote{0};
+        int emittedMidiNote{0};
+        float continuousMidi{0.0f};
+        float bendSemitones{0.0f};
+        float velocity{0.0f};
+        int channel{1};
+        bool latched{false};
+        int stringIndex{-1};
+        uint8_t articulation{0};
+    };
+
+    struct TunerUI {
+        bool detected{false};
+        int midiNote{40};
+        float cents{0.0f};
+        float freqHz{82.4069f};
+        float confidence{0.0f};
+    };
+
+    struct BassOctUI {
+        bool active{false};
+        int emittedMidiNote{0};
+        int channel{8};
+    };
+
+    std::array<VoiceUI, fretmidi::MidiStateMachine::MAX_VOICES> getVoiceTelemetry() const;
+    TunerUI getTunerTelemetry() const;
+    BassOctUI getBassOctaveTelemetry() const;
+    float getInputRms() const { return uiInputRms.load(std::memory_order_relaxed); }
+    float getInputPeak() const { return uiInputPeak.load(std::memory_order_relaxed); }
+    void resetInputPeak() { uiInputPeak.store(0.0f, std::memory_order_relaxed); }
+    float getCpuLoadPercent() const { return uiCpuPercent.load(std::memory_order_relaxed); }
+    float getBrightnessNorm() const { return uiBrightness.load(std::memory_order_relaxed); }
+    bool isSustainActive() const { return uiSustainActive.load(std::memory_order_relaxed); }
+    int getEngineArchVersion() const { return engine.getArchVersion(); }
+    bool isVirtualMidiActive() const;
+
+    void triggerPanic() { panicRequested.store(true, std::memory_order_release); }
+
+    // Lock-free Built-In Mute Pro Chromatic Tuner API
+    void setTunerMode(bool enabled) { tunerMode.store(enabled, std::memory_order_release); }
+    bool isTunerMode() const { return tunerMode.load(std::memory_order_acquire); }
+
+    // Lock-free One-Click Auto-Calibrate Guitar Wizard API
+    void startAutoCalibrate();
+    void cancelAutoCalibrate();
+    fretmidi::AutoCalibrator::Telemetry getCalibrationTelemetry() const { return calibrator.getTelemetry(); }
+    bool consumeCalibrationResult(fretmidi::AutoCalibrator::Telemetry& out) { return calibrator.consumeResult(out); }
+    void acknowledgeCalibrationIdle() { calibrator.acknowledgeIdle(); }
+
+    // Lock-free 5-Second "Learn My Guitar" 6-String Fingerprint Wizard API (v10)
+    void startLearnGuitar();
+    void cancelLearnGuitar();
+    void skipLearnGuitarString();
+    void resetGuitarProfile();
+    bool isLearnGuitarActive() const { return learnWizard.isActive(); }
+    bool isGuitarProfileCalibrated() const { return uiGuitarProfileCalibrated.load(std::memory_order_acquire); }
+    fretmidi::GuitarFingerprintWizard::Snapshot getLearnGuitarSnapshot() const { return learnWizard.getSnapshot(); }
+    bool pollAndPersistCompletedGuitarProfile();
+    void setStudioMode(bool enabled);
+    bool isStudioMode() const;
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    void updateEngineConfigFromParams();
+    void loadGuitarProfileFromDisk();
+    void saveGuitarProfileToDisk(const fretmidi::GuitarProfile& p);
+    static juce::File getGuitarProfileFile();
+
+    juce::AudioProcessorValueTreeState apvts;
+    struct CachedParams {
+        std::atomic<float>* trackingMode{nullptr};
+        std::atomic<float>* noiseGateDb{nullptr};
+        std::atomic<float>* sensitivity{nullptr};
+        std::atomic<float>* tuningRange{nullptr};
+        std::atomic<float>* splitZone{nullptr};
+        std::atomic<float>* inputProfile{nullptr};
+        std::atomic<float>* bendMode{nullptr};
+        std::atomic<float>* bendRange{nullptr};
+        std::atomic<float>* bendDeadzone{nullptr};
+        std::atomic<float>* midiChannel{nullptr};
+        std::atomic<float>* emitTimbre{nullptr};
+        std::atomic<float>* emitPressure{nullptr};
+        std::atomic<float>* virtualMpeOut{nullptr};
+        std::atomic<float>* dryThru{nullptr};
+        std::atomic<float>* previewSynthPatch{nullptr};
+        std::atomic<float>* inputGainDb{nullptr};
+        std::atomic<float>* octaveShift{nullptr};
+        std::atomic<float>* velocityMode{nullptr};
+        std::atomic<float>* sustainHold{nullptr};
+        std::atomic<float>* bassOctave{nullptr};
+        std::atomic<float>* scaleType{nullptr};
+        std::atomic<float>* scaleRoot{nullptr};
+        std::atomic<float>* hexStringMpe{nullptr};
+        std::atomic<float>* studioMode{nullptr};
+        std::array<std::atomic<float>*, 6> strMode{};
+    } params;
+    fretmidi::GuitarMidiEngine engine;
+    fretmidi::AutoCalibrator calibrator;
+    fretmidi::GuitarFingerprintWizard learnWizard;
+    fretmidi::GuitarProfile activeGuitarProfile{};
+    fretmidi::PreviewSynth previewSynth;
+    int currentPresetIndex{0};
+    double lastSampleRate{44100.0};
+    bool lastLatencyStudioMode{false};
+    bool wasLearnMode{false};
+    std::atomic<bool> uiGuitarProfileCalibrated{false};
+
+    std::vector<float> rawMonoInput;
+    std::vector<float> monoInput;
+    std::array<fretmidi::GuitarMidiEngine::TimestampedMidiEvent,
+               fretmidi::GuitarMidiEngine::MAX_OUT_EVENTS> eventScratch{};
+
+    float smoothedInputGain{1.0f};
+    bool midiSustainPedalDown{false};
+    bool wasPlaying{false};
+    bool wasTunerMode{false};
+    std::atomic<bool> panicRequested{false};
+    std::atomic<bool> tunerMode{false};
+
+    struct AtomicVoice {
+        std::atomic<bool> active{false};
+        std::atomic<int> midiNote{0};
+        std::atomic<int> emittedMidiNote{0};
+        std::atomic<float> continuousMidi{0.0f};
+        std::atomic<float> bendSemitones{0.0f};
+        std::atomic<float> velocity{0.0f};
+        std::atomic<int> channel{1};
+        std::atomic<bool> latched{false};
+        std::atomic<int> stringIndex{-1};
+        std::atomic<uint8_t> articulation{0};
+    };
+    std::array<AtomicVoice, fretmidi::MidiStateMachine::MAX_VOICES> uiVoices;
+    std::atomic<bool> uiBassOctActive{false};
+    std::atomic<int> uiBassOctMidi{0};
+    std::atomic<int> uiBassOctChannel{8};
+    std::atomic<bool> uiTunerDetected{false};
+    std::atomic<int> uiTunerMidi{40};
+    std::atomic<float> uiTunerCents{0.0f};
+    std::atomic<float> uiTunerFreqHz{82.4069f};
+    std::atomic<float> uiTunerConfidence{0.0f};
+    std::atomic<float> uiInputRms{0.0f};
+    std::atomic<float> uiInputPeak{0.0f};
+    std::atomic<float> uiCpuPercent{0.0f};
+    std::atomic<float> uiBrightness{0.5f};
+    std::atomic<bool> uiSustainActive{false};
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FretMIDIProcessor)
+};

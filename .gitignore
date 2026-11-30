@@ -1,0 +1,25 @@
+# Build & packaging outputs (published via GitHub Releases)
+build/
+dist/
+
+# Large training/benchmark datasets (downloaded separately)
+data/
+
+# Intermediate training checkpoints (keep only the final v10 release checkpoint for reproducibility)
+checkpoints/*
+!checkpoints/causal_guitar_v10_final.pt
+
+# Legacy screenshots superseded by v10
+docs/screenshots/fretmidi_v8_*.png
+docs/screenshots/fretmidi_v9_*.png
+
+# Local Ableton test project & OS/Python junk
+Ableton/
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+.env
+.env.*
+*.log
+*.tmp

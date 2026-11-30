@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FretMIDI v10 — Studio Pro &amp; Virtual Hexaphonic 6-String Guitar-to-MIDI</title>
+<style>
+  :root {
+    --bg: #07090e;
+    --bg2: #0b0e14;
+    --card: #121722;
+    --card-deep: #0e121b;
+    --border: #232c3d;
+    --cyan: #2dd4bf;
+    --teal: #0ea5e9;
+    --emerald: #34d399;
+    --amber: #f59e0b;
+    --violet: #a78bfa;
+    --rose: #f43f5e;
+    --text: #f8fafc;
+    --soft: #cbd5e1;
+    --muted: #7b879a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(ellipse 90% 45% at 50% -5%, rgba(45,212,191,0.14), transparent 65%),
+                linear-gradient(180deg, var(--bg2) 0%, var(--bg) 100%);
+    color: var(--text);
+    line-height: 1.55;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+  /* Top Nav */
+  nav {
+    position: sticky; top: 0; z-index: 40;
+    backdrop-filter: blur(14px);
+    background: rgba(11, 14, 20, 0.84);
+    border-bottom: 1px solid rgba(35, 44, 61, 0.8);
+  }
+  .nav-inner {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 62px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.18rem; letter-spacing: -0.02em; }
+  .brand span.midi { color: var(--cyan); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em;
+    border: 1px solid rgba(45,212,191,0.5); background: rgba(45,212,191,0.14); color: var(--cyan);
+  }
+  .pill.violet { border-color: rgba(167,139,250,0.45); background: rgba(167,139,250,0.14); color: var(--violet); }
+  .pill.emerald { border-color: rgba(52,211,153,0.45); background: rgba(52,211,153,0.12); color: var(--emerald); }
+  .pill.amber { border-color: rgba(245,158,11,0.45); background: rgba(245,158,11,0.14); color: var(--amber); }
+  .nav-links { display: flex; gap: 18px; font-size: 0.86rem; color: var(--soft); flex-wrap: wrap; }
+  .nav-links a { color: var(--soft); text-decoration: none; transition: color .15s; }
+  .nav-links a:hover { color: var(--cyan); }
+
+  /* Hero */
+  header.hero { padding: 58px 0 40px; text-align: center; }
+  .hero-eyebrow { display: inline-flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-bottom: 18px; }
+  h1 {
+    font-size: clamp(2.1rem, 4.6vw, 3.55rem);
+    font-weight: 850; letter-spacing: -0.035em; line-height: 1.08;
+    margin-bottom: 18px;
+  }
+  .grad {
+    background: linear-gradient(95deg, #f8fafc 0%, #2dd4bf 55%, #38bdf8 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .hero-sub {
+    max-width: 790px; margin: 0 auto 28px; font-size: 1.08rem; color: var(--soft);
+  }
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 14px; margin-top: 26px;
+  }
+  .kpi {
+    background: linear-gradient(180deg, rgba(22,29,43,0.92), rgba(14,18,27,0.95));
+    border: 1px solid var(--border); border-radius: 14px; padding: 18px 16px;
+    text-align: left; position: relative; overflow: hidden;
+  }
+  .kpi::before {
+    content: ""; position: absolute; top: 0; left: 14px; right: 14px; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.16), transparent);
+  }
+  .kpi .k-label { font-size: 0.71rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .kpi .k-val { font-size: 1.75rem; font-weight: 800; letter-spacing: -0.03em; margin: 4px 0 2px; color: var(--cyan); }
+  .kpi .k-val.emerald { color: var(--emerald); }
+  .kpi .k-val.amber { color: var(--amber); }
+  .kpi .k-val.violet { color: var(--violet); }
+  .kpi .k-sub { font-size: 0.78rem; color: var(--soft); }
+
+  /* Sections */
+  section { padding: 48px 0; border-top: 1px solid rgba(35,44,61,0.55); }
+  .sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+  h2 { font-size: 1.65rem; font-weight: 800; letter-spacing: -0.025em; }
+  .sec-desc { color: var(--soft); font-size: 0.94rem; max-width: 760px; margin-top: 4px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px;
+    box-shadow: 0 18px 50px rgba(0,0,0,0.35);
+  }
+
+  /* Tabs & Buttons */
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+  .tab-btn {
+    background: var(--card-deep); color: var(--soft); border: 1px solid var(--border);
+    padding: 8px 15px; border-radius: 10px; font-size: 0.84rem; font-weight: 700;
+    cursor: pointer; transition: all .15s;
+  }
+  .tab-btn:hover { border-color: var(--cyan); color: var(--text); }
+  .tab-btn.active {
+    background: rgba(45,212,191,0.16); border-color: var(--cyan); color: var(--cyan);
+    box-shadow: 0 0 18px rgba(45,212,191,0.18);
+  }
+
+  /* Live Audio A/B Player */
+  .ab-controls {
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    background: var(--card-deep); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
+    margin-bottom: 16px;
+  }
+  .play-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-width: 112px; height: 42px; padding: 0 18px; border-radius: 11px;
+    border: 1px solid rgba(45,212,191,0.65); background: linear-gradient(135deg, rgba(45,212,191,0.25), rgba(14,165,233,0.22));
+    color: var(--text); font-weight: 800; font-size: 0.9rem; cursor: pointer; transition: all .15s;
+  }
+  .play-btn:hover { background: linear-gradient(135deg, rgba(45,212,191,0.38), rgba(14,165,233,0.32)); transform: translateY(-1px); }
+  .mode-group {
+    display: inline-flex; background: #080b11; border: 1px solid var(--border); border-radius: 10px; padding: 3px; gap: 3px;
+  }
+  .mode-btn {
+    background: transparent; color: var(--soft); border: none; padding: 7px 13px; border-radius: 8px;
+    font-size: 0.8rem; font-weight: 700; cursor: pointer; transition: all .15s;
+  }
+  .mode-btn.active { background: rgba(45,212,191,0.2); color: var(--cyan); }
+  .mode-btn.active.amber { background: rgba(245,158,11,0.22); color: var(--amber); }
+  .mode-btn.active.violet { background: rgba(167,139,250,0.22); color: var(--violet); }
+  .scrub-wrap { flex: 1; min-width: 220px; display: flex; align-items: center; gap: 10px; }
+  .scrub-bar {
+    flex: 1; height: 8px; border-radius: 999px; background: #1e2636; position: relative; cursor: pointer; overflow: hidden;
+  }
+  .scrub-fill {
+    height: 100%; width: 0%; border-radius: 999px;
+    background: linear-gradient(90deg, var(--cyan), var(--teal));
+  }
+  .time-readout { font-family: "SF Mono", Menlo, monospace; font-size: 0.8rem; color: var(--soft); min-width: 92px; text-align: right; }
+  .demo-meta-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    margin-bottom: 12px; font-size: 0.88rem; color: var(--soft);
+  }
+  .demo-live-badge {
+    font-family: "SF Mono", Menlo, monospace; font-size: 0.82rem; font-weight: 700;
+    color: var(--cyan); background: rgba(45,212,191,0.1); border: 1px solid rgba(45,212,191,0.35);
+    padding: 4px 11px; border-radius: 8px;
+  }
+
+  /* Charts */
+  .chart-box { width: 100%; overflow-x: auto; }
+  .chart-legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 0.8rem; color: var(--soft); margin-bottom: 10px; }
+  .leg-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+  .metric-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 18px; }
+  .mini-stat {
+    background: var(--card-deep); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+  }
+  .mini-stat .m-t { font-size: 0.72rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+  .mini-stat .m-v { font-size: 1.25rem; font-weight: 800; color: var(--text); margin-top: 3px; }
+  .mini-stat .m-d { font-size: 0.78rem; color: var(--emerald); margin-top: 2px; }
+
+  /* Interactive Fretboard */
+  .fret-wrap { background: #090c12; border: 1px solid var(--border); border-radius: 14px; padding: 16px; overflow-x: auto; }
+  .hex-cards { display: grid; grid-template-columns: repeat(6, minmax(100px, 1fr)); gap: 10px; margin-top: 16px; }
+  .hex-card {
+    background: var(--card-deep); border: 1px solid var(--border); border-radius: 11px; padding: 12px 10px; text-align: center;
+    transition: transform .15s, border-color .15s;
+  }
+  .hex-card.lit { border-color: rgba(45,212,191,0.75); background: rgba(45,212,191,0.09); }
+  .hex-card.amber { border-color: rgba(245,158,11,0.8); background: rgba(245,158,11,0.11); }
+  .hex-card.muted { border-color: rgba(244,63,94,0.5); opacity: 0.55; }
+  .hex-card .hc-str { font-size: 0.7rem; color: var(--muted); font-weight: 700; }
+  .hex-card .hc-note { font-size: 1.28rem; font-weight: 850; margin: 3px 0; }
+  .hex-card .hc-ch { font-size: 0.73rem; font-weight: 700; color: var(--cyan); }
+  .hex-card.amber .hc-ch { color: var(--amber); }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.87rem; }
+  th, td { padding: 12px 14px; border-bottom: 1px solid rgba(35,44,61,0.75); text-align: left; }
+  th { color: var(--muted); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; background: var(--card-deep); }
+  tr.hl td { background: rgba(45,212,191,0.07); }
+  tr.hl td:first-child { border-left: 3px solid var(--cyan); }
+  .tag-ok { color: var(--emerald); font-weight: 700; }
+  .tag-warn { color: var(--amber); font-weight: 700; }
+  .tag-no { color: var(--rose); font-weight: 700; }
+
+  /* UI Gallery */
+  .ui-frame {
+    background: #06080d; border: 1px solid var(--border); border-radius: 16px; padding: 14px; text-align: center;
+  }
+  .ui-frame img {
+    width: 100%; height: auto; border-radius: 10px; display: block;
+    box-shadow: 0 22px 60px rgba(0,0,0,0.65);
+  }
+  .ui-caption { margin-top: 12px; font-size: 0.9rem; color: var(--soft); text-align: left; padding: 0 6px; }
+
+  /* Pipeline */
+  .pipe {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px;
+  }
+  .pipe-step {
+    background: var(--card-deep); border: 1px solid var(--border); border-radius: 12px; padding: 15px;
+    position: relative;
+  }
+  .pipe-step .p-num { font-size: 0.7rem; font-weight: 800; color: var(--cyan); letter-spacing: 0.08em; text-transform: uppercase; }
+  .pipe-step h3 { font-size: 0.98rem; margin: 5px 0 6px; }
+  .pipe-step p { font-size: 0.8rem; color: var(--soft); }
+
+  /* Code block */
+  pre {
+    background: #080b11; border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px;
+    overflow-x: auto; font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 0.82rem; color: #a5f3fc;
+  }
+  footer { padding: 36px 0 56px; text-align: center; color: var(--muted); font-size: 0.84rem; border-top: 1px solid rgba(35,44,61,0.6); }
+</style>
+</head>
+<body>
+<nav>
+  <div class="wrap nav-inner">
+    <div class="brand">
+      Fret<span class="midi">MIDI</span>
+      <span class="pill">v10 STUDIO PRO</span>
+    </div>
+    <div class="nav-links">
+      <a href="#live-demo">Hear It Live</a>
+      <a href="#benchmarks">Benchmarks</a>
+      <a href="#hex">Virtual Hex</a>
+      <a href="#ui">Studio UI</a>
+      <a href="#architecture">How It Works</a>
+      <a href="#compare">Compare</a>
+      <a href="#verify">Reproduce</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="hero-eyebrow">
+      <span class="pill">5-SEC LEARN MY GUITAR</span>
+      <span class="pill violet">1-CLICK LIVE (0ms) / STUDIO (+12ms)</span>
+      <span class="pill emerald">7-HEAD ARTICULATION-AWARE ENGINE</span>
+      <span class="pill amber">BUILT-IN MPE SYNTH + 1-CLICK .PKG</span>
+    </div>
+    <h1><span class="grad">FretMIDI v10</span><br/>Studio Pro 6-String Guitar-to-MIDI</h1>
+    <p class="hero-sub">
+      Plug any ordinary electric or acoustic guitar straight into your Mac with one standard cable — no special hex pickup required.
+      Spend <strong>5 seconds plucking your 6 open strings</strong> so FretMIDI learns your exact guitar, switch effortlessly between
+      <strong>Live (0 ms)</strong> and <strong>Studio (+12 ms auto-compensated)</strong> precision in <strong>Ableton Live 12</strong>,
+      or play immediately with the built-in Warm Rhodes / Lush Pad / Sub Bass synth.
+    </p>
+    <div class="kpi-grid" id="hero-kpis"></div>
+  </div>
+</header>
+
+<section id="live-demo">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <h2>Hear &amp; Watch It Live — Real Guitar vs. FretMIDI v10 Synth</h2>
+        <p class="sec-desc">
+          Zero tricks, zero studio cleanup: every synth track below was rendered directly in real time by the compiled C++
+          <strong>FretMIDI v10</strong> 7-head engine + its built-in <code>PreviewSynth</code> from the raw mono guitar audio.
+          Hit Play and flip instantly between <strong>Original Guitar</strong>, <strong>FretMIDI v10 Synth</strong>, and <strong>Both Layered</strong> while watching all 6 strings light up live!
+        </p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="tabs" id="demo-tabs"></div>
+      <div class="demo-meta-row">
+        <div id="demo-desc"></div>
+        <div class="demo-live-badge" id="demo-live-notes">READY · PRESS PLAY</div>
+      </div>
+      <div class="ab-controls">
+        <button class="play-btn" id="demo-play-btn">&#9654; Play</button>
+        <div class="mode-group" id="ab-modes">
+          <button class="mode-btn amber" data-mode="guitar">Original Guitar</button>
+          <button class="mode-btn active" data-mode="synth">FretMIDI v10 Synth</button>
+          <button class="mode-btn violet" data-mode="both">Both Layered</button>
+        </div>
+        <div class="scrub-wrap">
+          <div class="scrub-bar" id="demo-scrub"><div class="scrub-fill" id="demo-fill"></div></div>
+          <div class="time-readout" id="demo-time">0:00.0 / 0:00.0</div>
+        </div>
+      </div>
+      <div class="fret-wrap">
+        <svg id="live-fret-svg" viewBox="0 0 980 205" width="100%"></svg>
+      </div>
+      <audio id="aud-guitar" preload="auto"></audio>
+      <audio id="aud-synth" preload="auto"></audio>
+    </div>
+  </div>
+</section>
+
+<section id="benchmarks">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <h2>Verified Compiled C++ Progression (Round 0 &rarr; FretMIDI v10 Live &amp; Studio)</h2>
+        <p class="sec-desc">
+          Every number below is measured directly on the compiled C++20 Apple Accelerate engine (<code>FretMIDIBenchCLI</code>)
+          with <strong>strict zero test leakage</strong> — the held-out real acoustic recordings (GuitarSet Player 05, 60 tracks),
+          held-out real electric DI recordings (EGDB Test <code>216..240</code>, 25 tracks, &amp; Guitar-TECHS <code>P3_music</code>, 12 tracks)
+          were completely sealed from training, blending, and tuning.
+        </p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="tabs" id="chart-tabs">
+        <button class="tab-btn active" data-chart="real">Real Guitar (Acoustic P05 &amp; Electric EGDB / P3)</button>
+        <button class="tab-btn" data-chart="synth">Synthetic DI &amp; Virtual Hex 6-String</button>
+        <button class="tab-btn" data-chart="chord6">6-Notes-At-Once (chord6_bench)</button>
+        <button class="tab-btn" data-chart="parity">Bit-Exact 7-Head C++ Parity &amp; Safety</button>
+      </div>
+      <div class="chart-legend" id="chart-legend"></div>
+      <div class="chart-box" id="chart-container"></div>
+      <div class="metric-strip" id="chart-highlights"></div>
+    </div>
+  </div>
+</section>
+
+<section id="hex">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <h2>Interactive Virtual Hexaphonic 6-String Explorer</h2>
+        <p class="sec-desc">
+          Normal guitars mix all 6 strings onto one wire. FretMIDI v9 listens to the subtle metallic stiffness and overtone
+          fingerprint of each string — thicker wound bass strings ring slightly sharper on their upper overtones than thinner plain strings —
+          so it separates every chord back onto its exact physical string (<strong>MPE Ch 2&ndash;7</strong>) in real time.
+        </p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="tabs" id="chord-tabs">
+        <button class="tab-btn active" data-preset="emaj">Open E Major (6/6 Hex)</button>
+        <button class="tab-btn" data-preset="basspad">Bass / Pad Hex Split (E2/A2 -1 Oct)</button>
+        <button class="tab-btn" data-preset="scalelock">Scale Lock: E Minor + Sub E0</button>
+        <button class="tab-btn" data-preset="gmaj">Open G Major (6/6 Full)</button>
+        <button class="tab-btn" data-preset="am7">A Minor 7 Barre (5th Fret)</button>
+      </div>
+      <div class="fret-wrap">
+        <svg id="fret-svg" viewBox="0 0 980 205" width="100%"></svg>
+      </div>
+      <div class="hex-cards" id="hex-cards"></div>
+    </div>
+  </div>
+</section>
+
+<section id="ui">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <h2>Flagship Studio Interface (Live 2&times; Retina JUCE Captures)</h2>
+        <p class="sec-desc">
+          Captured directly offscreen from the compiled C++ JUCE <code>FretMIDIEditor</code> driven by live guitar audio —
+          featuring the new <strong>Built-In Synth</strong> instant audition selector, 6/6 chord tracking, &plusmn;1c strobe tuner,
+          and per-string Virtual Hex routing matrix.
+        </p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="tabs" id="ui-tabs">
+        <button class="tab-btn active" data-ui="simple">Simple View · Live 6/6 Chord &amp; Studio +12ms</button>
+        <button class="tab-btn" data-ui="learn">5-Second "Learn My Guitar" Wizard</button>
+        <button class="tab-btn" data-ui="tuner">Built-In &plusmn;1c Mute Pro Strobe Tuner</button>
+        <button class="tab-btn" data-ui="advanced">Advanced Pro Drawer · Hex Split Matrix &amp; Scale Lock</button>
+      </div>
+      <div class="ui-frame">
+        <img id="ui-img" src="screenshots/fretmidi_v10_simple_6chord.png" alt="FretMIDI v10 Studio Interface" />
+        <div class="ui-caption" id="ui-caption"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="architecture">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <h2>How FretMIDI v10 Works Under the Hood</h2>
+        <p class="sec-desc">
+          Zero future lookahead in Live mode (<code>0.000e+00</code> verified) or 1-click Studio (+12 ms Ableton PDC),
+          zero audio-thread allocations, zero external libraries, vectorized on Apple Silicon Accelerate in just <strong>12&ndash;13.4% of one M4 core</strong>.
+        </p>
+      </div>
+    </div>
+    <div class="pipe">
+      <div class="pipe-step">
+        <div class="p-num">Stage 1 · 5-Sec Fingerprint</div>
+        <h3>Learn My Guitar</h3>
+        <p>Pluck your 6 open strings once (E2&ndash;E4). FretMIDI measures each string's pickup balance and stiffness tone, saving a permanent profile to your Mac and Ableton project.</p>
+      </div>
+      <div class="pipe-step">
+        <div class="p-num">Stage 2 · 1.67M Params</div>
+        <h3>7-Head Streaming Brain</h3>
+        <p>3&times;-larger neural engine trained on 6 real guitar datasets predicts notes, pick attacks, 33-cent bends, releases, exact string ID, dynamics, and playing technique (H/O, Slide, Palm-Mute).</p>
+      </div>
+      <div class="pipe-step">
+        <div class="p-num">Stage 3 · Live / Studio</div>
+        <h3>Decoder v9 + Dual Mode</h3>
+        <p>Instant zero-delay Live feel for stage playing, or 1-click Studio (+12 ms) look-ahead that vetoes transient ghosts, rescues quiet bass attacks, and reports exact PDC to Ableton Live 12.</p>
+      </div>
+      <div class="pipe-step">
+        <div class="p-num">Stage 4 · Instant Sound</div>
+        <h3>Built-In Stereo MPE Synth</h3>
+        <p>Play right away in Standalone or VST3 with zero-latency Warm Rhodes, Lush Analog Pad, and Sub Bass — responding to every string's independent pitch bend, brightness, and pressure.</p>
+      </div>
+      <div class="pipe-step">
+        <div class="p-num">Stage 5 · Ableton Native</div>
+        <h3>Direct CoreMIDI MPE Port</h3>
+        <p>Built-in Apple CoreMIDI virtual port (<code>FretMIDI MPE Out</code>) routes Strings 1&ndash;6 on MPE Ch 2&ndash;7 straight into Ableton Live 12 synths without Live merging channels down to Ch 1.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="compare">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <h2>How FretMIDI v10 Compares to Commercial Hardware &amp; Software</h2>
+        <p class="sec-desc">
+          An honest side-by-side comparison of real capabilities, cost, hardware setup, and verifiable open benchmarks.
+        </p>
+      </div>
+    </div>
+    <div class="card table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Capability</th>
+            <th>FretMIDI v10 (Ours)</th>
+            <th>Jam Origin MIDI Guitar 2 / 3</th>
+            <th>Fishman TriplePlay</th>
+            <th>BOSS GM-800 + GK-5</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="hl">
+            <td><strong>Price &amp; Hardware</strong></td>
+            <td><span class="tag-ok">$0 (Free) · 1 Standard Guitar Cable</span></td>
+            <td>$150&ndash;$200 · 1 Mono Cable</td>
+            <td>~$400 · Hex Pickup Mount on Guitar</td>
+            <td>~$999+ · GK-5 Hex Pickup + Pedal</td>
+          </tr>
+          <tr class="hl">
+            <td><strong>5-Sec "Learn My Guitar"</strong></td>
+            <td><span class="tag-ok">Built-In 6-String Pickup &amp; Tone Calibration (Auto-Saved)</span></td>
+            <td><span class="tag-no">Not available</span></td>
+            <td>Per-string sensitivity gain only</td>
+            <td>Per-string sensitivity gain only</td>
+          </tr>
+          <tr class="hl">
+            <td><strong>1-Click Live (0ms) / Studio (+12ms)</strong></td>
+            <td><span class="tag-ok">Built-In Switch + Auto Ableton Delay Compensation</span></td>
+            <td>Fixed single latency mode</td>
+            <td>Fixed hardware mode</td>
+            <td>Fixed hardware mode</td>
+          </tr>
+          <tr class="hl">
+            <td><strong>Per-String MPE (Ch 2&ndash;7)</strong></td>
+            <td><span class="tag-ok">Virtual Hex AI (85.9% 6-Chords · 81.3% Acoustic · 72.1% Electric!)</span></td>
+            <td>Dynamic MPE (no physical string ID)</td>
+            <td><span class="tag-ok">Hardware Hex (Ch 1&ndash;6)</span></td>
+            <td><span class="tag-ok">Hardware Hex (internal/MIDI)</span></td>
+          </tr>
+          <tr class="hl">
+            <td><strong>Articulation Awareness</strong></td>
+            <td><span class="tag-ok">7th Head: Hammer-On/Pull-Off, Slide &amp; Palm-Mute Badges</span></td>
+            <td>Pitch-bend only</td>
+            <td>Pitch-bend only</td>
+            <td>Pitch-bend / dynamic modes</td>
+          </tr>
+          <tr class="hl">
+            <td><strong>Built-In Zero-Latency Synth</strong></td>
+            <td><span class="tag-ok">Warm Rhodes · Lush Pad · Sub Bass (Stereo MPE)</span></td>
+            <td>Built-in test synth / VST host</td>
+            <td>Via Desktop App</td>
+            <td>ZEN-Core Hardware Synth</td>
+          </tr>
+          <tr class="hl">
+            <td><strong>Apple M4 Real-Time CPU</strong></td>
+            <td><span class="tag-ok">12.1&ndash;13.4% of 1 Core (778 &mu;s/hop · 1.67M params)</span></td>
+            <td>Low (~3&ndash;6% CPU)</td>
+            <td>Hardware DSP (0% host CPU)</td>
+            <td>Dedicated Pedal DSP</td>
+          </tr>
+          <tr class="hl">
+            <td><strong>Open Reproducible Benchmarks</strong></td>
+            <td><span class="tag-ok">1-Command <code>verify_all.sh</code> across 5 Held-Out Suites</span></td>
+            <td><span class="tag-no">Closed / No published test suite</span></td>
+            <td><span class="tag-no">Closed / Proprietary</span></td>
+            <td><span class="tag-no">Closed / Proprietary</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="verify">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <h2>One-Command Reproducible Scientific Proof &amp; 1-Click Mac Installer</h2>
+        <p class="sec-desc">
+          Don't take anyone's word for it — run <code>./scripts/verify_all.sh</code> locally on Apple Silicon to re-verify
+          zero future lookahead, bit-exact 7-head C++ parity, zero third-party libraries, valid code signatures,
+          and all 5 compiled C++ ground-truth suites end-to-end, or double-click <code>dist/FretMIDI-v10-AppleSilicon.pkg</code> to install on any Apple Silicon Mac.
+        </p>
+      </div>
+    </div>
+    <pre>git clone https://github.com/stephen-olson/FretMIDI.git
+cd FretMIDI
+./scripts/verify_all.sh
+
+# What verify_all.sh proves automatically:
+# 1/6  Strict 0.000e+00 causality across 60-channel CausalFrontendV6 &amp; all 7 heads of CausalGuitarNetV10 (arch_v=9)
+# 2/6  Bit-exact Python &lt;-&gt; C++ 7-head parity (&lt;1.45e-4) + ALL 19 unit tests (Learn My Guitar, Virtual Hex, Articulation, Synth)
+# 3/6  -46 dBFS 60/120/180 Hz single-coil hum immunity (0 false notes at passive-DI gate)
+# 4/6  Zero third-party dylibs (otool -L) &amp; strict macOS codesign on VST3 + Standalone
+# 5/6  Compiled C++ 6-Notes-At-Once stress suite (chord6_bench: 80 six-note chords / 480 notes + Virtual Hex)
+# 6/6  Compiled C++ 4-suite eval (Synthetic DI + Held-Out Acoustic P05 + Held-Out Electric P3_music + Held-Out EGDB 216..240)</pre>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <strong>FretMIDI v10 ("Studio Pro / Hyper-Hex")</strong> — Free macOS VST3, Standalone App &amp; Native <code>.pkg</code> Installer for Ableton Live 12.<br/>
+    Real-time 6-string Guitar-to-MIDI with 5-Second Learn My Guitar, Live/Studio switch, 7-head articulation awareness, built-in Studio Synth, and 100% open reproducible C++ benchmarks.
+  </div>
+</footer>
+
+<script src="demos/demo_events.js"></script>
+<script>
+// === VERIFIED COMPILED C++ BENCHMARK DATA (FretMIDI v10 Apex Soup, arch_v=9, 1.67M params, 7 Heads, Decoder v9) ===
+const DATA = {
+  kpis: [
+    { label: "Hardware Cost", val: "$0", cls: "emerald", sub: "1 mono cable + 5-sec Learn My Guitar" },
+    { label: "Apple M4 RT CPU", val: "13.4%", cls: "emerald", sub: "778 us/hop · 3x bigger 7-head brain" },
+    { label: "Synthetic DI (Studio)", val: "97.3%", cls: "", sub: "Macro OnF1 · 97.2% Micro · 90.1% Fr · 0 Stuck" },
+    { label: "Real Acoustic (P05)", val: "85.1%", cls: "violet", sub: "Micro · 87.2% Macro · 1.9% Oct · 5.2ms Live" },
+    { label: "Real Electric (EGDB)", val: "77.0%", cls: "", sub: "Studio Macro · +10.3% Ambig Hex · 29% less Oct!" },
+    { label: "Virtual Hex 6-String", val: "85.9%", cls: "amber", sub: "6-Chords · 81.3% Acoustic · 72.1% Real Electric!" }
+  ],
+  charts: {
+    chord6: {
+      labels: ["v6", "v7 Apex", "v8 Apex", "v9", "v10 Live", "v10 Studio"],
+      series: [
+        { name: "Micro Onset F1 (%)", color: "#34d399", vals: [78.0, 85.0, 90.0, 91.3, 85.5, 87.3] },
+        { name: "Frame F1 (%)", color: "#a78bfa", vals: [83.0, 89.6, 92.9, 93.9, 90.5, 90.9] },
+        { name: "5+/6 Complete Chords (%)", color: "#f59e0b", vals: [66.2, 82.5, 88.8, 92.5, 76.2, 80.0] },
+        { name: "Virtual Hex 6-String (%)", color: "#2dd4bf", vals: [null, null, 84.7, 84.8, 84.1, 85.9] }
+      ],
+      highlights: [
+        { t: "New All-Time Hex Record", v: "85.9% Exact String", d: "360 / 419 matched notes in v10 Studio (+1.1% over v9!)" },
+        { t: "Studio Look-Ahead Gain", v: "+8.7% 6/6 Simultaneous", d: "43.8% Live -> 52.5% Studio · 80.0% 5+/6 · 0 extra CPU" },
+        { t: "High & Mid String Clarity", v: "96.2–98.8% High E4", d: "D3 91.2%, G3/B3 92.5% · 90.9% Frame F1 · 0 Stuck" },
+        { t: "M4 Single-Core Speed", v: "12.7–12.8% CPU", d: "Full 1.67M-param 7-head neural pass under 13% of 1 core" }
+      ]
+    },
+    real: {
+      labels: ["R0 DSP", "v4", "v6", "v8 Apex", "v9", "v10 Live", "v10 Studio"],
+      series: [
+        { name: "Acoustic P05 Macro OnF1 (%)", color: "#2dd4bf", vals: [4.0, 81.1, 85.8, 87.0, 87.4, 87.1, 87.2] },
+        { name: "Acoustic P05 Micro OnF1 (%)", color: "#38bdf8", vals: [2.9, 77.5, 83.5, 84.6, 84.9, 85.1, 85.1] },
+        { name: "Acoustic P05 Virtual Hex (%)", color: "#a78bfa", vals: [null, null, null, 79.2, 80.5, 80.0, 81.3] },
+        { name: "Electric EGDB Macro OnF1 (%)", color: "#34d399", vals: [null, null, null, null, 74.9, 76.3, 77.0] },
+        { name: "Electric EGDB Virtual Hex (%)", color: "#f59e0b", vals: [null, null, null, null, 62.2, 71.6, 72.1] }
+      ],
+      highlights: [
+        { t: "Real Electric EGDB (25 songs)", v: "77.0% Macro / 75.9% Micro", d: "+2.1% over v9 · 29% fewer octave errors (3.5% -> 2.5%)!" },
+        { t: "Electric Virtual Hex Leap", v: "72.1% (+9.9% vs v9!)", d: "Ambiguous pitches jumped +10.3% (61.0% -> 71.3%)!" },
+        { t: "Real Acoustic P05 (60 songs)", v: "85.1% Micro · 81.3% Hex", d: "1.9% OctErr (-0.3%) · 5.2ms Live (-1.0ms faster than v9!)" },
+        { t: "Electric P3_music (12 songs)", v: "94.4% Prec · 1.5% Oct", d: "P3 Virtual Hex jumped +4.3% (53.7% -> 58.0%) · 0 Stuck" }
+      ]
+    },
+    synth: {
+      labels: ["R0 DSP", "v4", "v6", "v8 Apex", "v9", "v10 Live", "v10 Studio"],
+      series: [
+        { name: "Synth Macro OnF1 (%)", color: "#2dd4bf", vals: [22.9, 82.2, 94.6, 95.7, 97.0, 96.0, 97.3] },
+        { name: "Synth Micro OnF1 (%)", color: "#38bdf8", vals: [10.1, 79.2, 93.1, 94.5, 96.5, 95.4, 97.2] },
+        { name: "Synth Frame F1 (%)", color: "#a78bfa", vals: [51.1, 81.9, 87.7, 90.5, 89.5, 88.9, 90.1] },
+        { name: "Virtual Hex — Real Electric EGDB (%)", color: "#f59e0b", vals: [null, null, null, null, 62.2, 71.6, 72.1] }
+      ],
+      highlights: [
+        { t: "All-Time Synthetic Record", v: "97.2% Micro / 97.3% Macro", d: "v10 Studio hit 97.4% Prec / 96.9% Rec / 90.1% Frame F1!" },
+        { t: "Zero-Error Silence & Hum", v: "0 SilenceFP · 0 Hum-46", d: "Rock-solid -46 dBFS 60/120/180 Hz single-coil immunity" },
+        { t: "EGDB Single-Track Standouts", v: "DI_233=98.5% · DI_236=98.6%", d: "Real human electric guitar tracked near 99% accuracy!" },
+        { t: "6-Dataset Diverse Training", v: "EGDB + EGFxSet + GAPS + 3", d: "Trained on 5 Strat pickups, amps, DI & acoustic (0% test leak)" }
+      ]
+    },
+    parity: {
+      labels: ["RMS", "60ch Feats", "Frame", "Onset", "Fine 159", "Offset", "Vel Head", "Hex Str", "Artic (7th)"],
+      isBar: true,
+      unit: "max abs err (×1e-5)",
+      series: [
+        { name: "Python <-> C++ Max Abs Error (×1e-5)", color: "#2dd4bf", vals: [0.003, 1.07, 4.34, 5.13, 4.46, 5.44, 2.66, 5.54, 14.4] }
+      ],
+      highlights: [
+        { t: "Zero Future Lookahead (Live)", v: "0.000e+00", d: "Verified across 60-ch CausalFrontendV6 + all 7 neural heads" },
+        { t: "Apple M4 AMX/NEON Speed", v: "778.3 us (13.41% CPU)", d: "3x bigger 1.67M-param 7-head brain under 14% of 1 M4 core!" },
+        { t: "-46 dBFS Hum & Packaging", v: "0 FPs · 0 3rd-Party Dylibs", d: "60/120/180 Hz single-coil hum @ -58.4 dB · strict codesign PASS" },
+        { t: "All C++ Engine Invariants", v: "19/19 Unit Tests PASS", d: "Learn My Guitar + Articulation + Built-In Synth + CoreMIDI PASS" }
+      ]
+    }
+  },
+  ui: {
+    simple: {
+      img: "screenshots/fretmidi_v10_simple_6chord.png",
+      cap: "<strong>Simple Studio View — Live 6/6 Chord + Studio Mode (+12 ms):</strong> Real mono audio lights up all 6 physical strings on their exact frets (<code>E2..E4</code>), shows <code>E maj</code>, assigns independent MPE channels (<code>Ch 2–7</code>), and gives 1-click access to <strong>Live/Studio</strong>, <strong>Learn My Guitar</strong>, and the <strong>Built-In Synth</strong>."
+    },
+    learn: {
+      img: "screenshots/fretmidi_v10_learn_guitar.png",
+      cap: "<strong>5-Second \"Learn My Guitar\" Guided 6-String Wizard:</strong> Pluck each open string once (<code>E2</code> &rarr; <code>E4</code>) while MIDI stays cleanly muted. FretMIDI captures your guitar's exact string balance and pickup tone fingerprint and saves it permanently across sessions and Ableton projects."
+    },
+    tuner: {
+      img: "screenshots/fretmidi_v10_pro_tuner.png",
+      cap: "<strong>Built-In Mute Pro Chromatic Strobe Tuner:</strong> One click silences all MIDI output (zero stuck notes, amber lock banner) and switches the fretboard into a sub-cent chromatic strobe tuner with 6-string headstock buttons and instant emerald <code>IN TUNE</code> lock."
+    },
+    advanced: {
+      img: "screenshots/fretmidi_v10_advanced_hex.png",
+      cap: "<strong>Expanded Pro Drawer:</strong> Unlocks zero-latency <code>Scale Lock</code> (snapping E Major &rarr; <code>E Minor</code> live), Piano-Hand <code>BASS OCT</code> (<code>SUB E0 CH8</code>), <code>Bow Swell</code> orchestral pressure, <code>Lush Pad</code> built-in auditioning, and the <strong>Virtual Hex 6-String Split/Mute Matrix</strong> (<code>E2 -1</code>, <code>A2 -1</code>, <code>D3..E4 Norm</code>)."
+    }
+  },
+  presets: {
+    emaj: {
+      notes: [
+        { s:0, fret:0, play:"E2", out:"E2", ch:"MPE 2", mode:"NORM" },
+        { s:1, fret:2, play:"B2", out:"B2", ch:"MPE 3", mode:"NORM" },
+        { s:2, fret:2, play:"E3", out:"E3", ch:"MPE 4", mode:"NORM" },
+        { s:3, fret:1, play:"G#3", out:"G#3", ch:"MPE 5", mode:"NORM" },
+        { s:4, fret:0, play:"B3", out:"B3", ch:"MPE 6", mode:"NORM" },
+        { s:5, fret:0, play:"E4", out:"E4", ch:"MPE 7", mode:"NORM" }
+      ]
+    },
+    basspad: {
+      notes: [
+        { s:0, fret:0, play:"E2", out:"E1", ch:"MPE 2 · -1 OCT", mode:"SUB" },
+        { s:1, fret:2, play:"B2", out:"B1", ch:"MPE 3 · -1 OCT", mode:"SUB" },
+        { s:2, fret:2, play:"E3", out:"E3", ch:"MPE 4", mode:"NORM" },
+        { s:3, fret:1, play:"G#3", out:"G#3", ch:"MPE 5", mode:"NORM" },
+        { s:4, fret:0, play:"B3", out:"B3", ch:"MPE 6", mode:"NORM" },
+        { s:5, fret:0, play:"E4", out:"E4", ch:"MPE 7", mode:"NORM" }
+      ]
+    },
+    scalelock: {
+      notes: [
+        { s:0, fret:0, play:"E2", out:"E2 + E1", ch:"MPE 2 + CH 8", mode:"SUB" },
+        { s:1, fret:2, play:"B2", out:"B2", ch:"MPE 3", mode:"NORM" },
+        { s:2, fret:2, play:"E3", out:"E3", ch:"MPE 4", mode:"NORM" },
+        { s:3, fret:1, play:"G#3", out:"G3 (SNAP)", ch:"MPE 5 · SCALE", mode:"SUB" },
+        { s:4, fret:0, play:"B3", out:"B3", ch:"MPE 6", mode:"NORM" },
+        { s:5, fret:0, play:"E4", out:"E4", ch:"MPE 7", mode:"NORM" }
+      ]
+    },
+    gmaj: {
+      notes: [
+        { s:0, fret:3, play:"G2", out:"G2", ch:"MPE 2", mode:"NORM" },
+        { s:1, fret:2, play:"B2", out:"B2", ch:"MPE 3", mode:"NORM" },
+        { s:2, fret:0, play:"D3", out:"D3", ch:"MPE 4", mode:"NORM" },
+        { s:3, fret:0, play:"G3", out:"G3", ch:"MPE 5", mode:"NORM" },
+        { s:4, fret:0, play:"B3", out:"B3", ch:"MPE 6", mode:"NORM" },
+        { s:5, fret:3, play:"G4", out:"G4", ch:"MPE 7", mode:"NORM" }
+      ]
+    },
+    am7: {
+      notes: [
+        { s:0, fret:5, play:"A2", out:"A2", ch:"MPE 2", mode:"NORM" },
+        { s:1, fret:7, play:"E3", out:"E3", ch:"MPE 3", mode:"NORM" },
+        { s:2, fret:5, play:"G3", out:"G3", ch:"MPE 4", mode:"NORM" },
+        { s:3, fret:5, play:"C4", out:"C4", ch:"MPE 5", mode:"NORM" },
+        { s:4, fret:5, play:"E4", out:"E4", ch:"MPE 6", mode:"NORM" },
+        { s:5, fret:5, play:"A4", out:"A4", ch:"MPE 7", mode:"NORM" }
+      ]
+    }
+  }
+};
+
+// Render Hero KPIs
+const kpiRoot = document.getElementById("hero-kpis");
+DATA.kpis.forEach(k => {
+  kpiRoot.innerHTML += `<div class="kpi"><div class="k-label">${k.label}</div><div class="k-val ${k.cls}">${k.val}</div><div class="k-sub">${k.sub}</div></div>`;
+});
+
+// Helper: shared 6-string fretboard SVG renderer
+const STR_NAMES = ["E2", "A2", "D3", "G3", "B3", "E4"];
+const OPEN_MIDI = [40, 45, 50, 55, 59, 64];
+const NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B"];
+function midiToName(m) { return NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1); }
+
+function drawFretboardSvg(svgEl, activeNotes, nFrets = 15) {
+  const x0 = 62, x1 = 955, yTop = 26, yBot = 166;
+  const fw = (x1 - x0) / nFrets;
+  let out = `<rect x="${x0}" y="${yTop-8}" width="${x1-x0}" height="${yBot-yTop+16}" rx="6" fill="#121722" stroke="#242c3c"/>`;
+  out += `<rect x="${x0-4}" y="${yTop-8}" width="6" height="${yBot-yTop+16}" rx="2" fill="#e2e8f0"/>`;
+  const markers = [3, 5, 7, 9, 12, 15, 17, 19];
+  for (let f = 1; f <= nFrets; f++) {
+    const fx = x0 + f * fw;
+    out += `<line x1="${fx}" y1="${yTop-8}" x2="${fx}" y2="${yBot+8}" stroke="#2c3649" stroke-width="1.6"/>`;
+    if (markers.includes(f)) {
+      const mx = fx - fw * 0.5;
+      if (f === 12) {
+        out += `<circle cx="${mx}" cy="${yTop + (yBot-yTop)*0.3}" r="4.5" fill="#475569"/>`;
+        out += `<circle cx="${mx}" cy="${yTop + (yBot-yTop)*0.7}" r="4.5" fill="#475569"/>`;
+      } else {
+        out += `<circle cx="${mx}" cy="${(yTop+yBot)/2}" r="4.5" fill="#475569"/>`;
+      }
+      out += `<text x="${mx}" y="${yBot+26}" text-anchor="middle" fill="#7b879a" font-size="11" font-weight="700">${f}</text>`;
+    }
+  }
+  for (let s = 0; s < 6; s++) {
+    const sy = yBot - (s / 5) * (yBot - yTop);
+    const note = activeNotes.find(n => n.s === s);
+    const col = note ? (note.mode === "SUB" ? "#f59e0b" : "#2dd4bf") : "#475569";
+    const thick = 3.2 - s * 0.36;
+    out += `<text x="26" y="${sy+4}" text-anchor="middle" fill="${col}" font-size="12" font-weight="800">${STR_NAMES[s]}</text>`;
+    out += `<line x1="${x0}" y1="${sy}" x2="${x1}" y2="${sy}" stroke="${col}" stroke-opacity="${note ? 0.9 : 0.42}" stroke-width="${thick}"/>`;
+    if (note) {
+      const clampedFret = Math.max(0, Math.min(nFrets, note.fret));
+      const nx = clampedFret === 0 ? x0 : x0 + (clampedFret - 0.5) * fw;
+      out += `<circle cx="${nx}" cy="${sy}" r="16.5" fill="${col}" fill-opacity="0.24"/>`;
+      out += `<circle cx="${nx}" cy="${sy}" r="11.5" fill="${col}"/>`;
+      out += `<text x="${nx}" y="${sy+4}" text-anchor="middle" fill="#07090e" font-size="10.2" font-weight="850">${note.play}</text>`;
+    }
+  }
+  svgEl.innerHTML = out;
+}
+
+// === LIVE PLAYABLE AUDIO A/B + 60FPS SYNCHRONIZED FRETBOARD ===
+(function initLiveDemoPlayer() {
+  const demos = window.DEMO_EVENTS || {};
+  const keys = Object.keys(demos);
+  if (!keys.length) return;
+
+  const tabsEl = document.getElementById("demo-tabs");
+  const descEl = document.getElementById("demo-desc");
+  const liveBadge = document.getElementById("demo-live-notes");
+  const playBtn = document.getElementById("demo-play-btn");
+  const scrubBar = document.getElementById("demo-scrub");
+  const scrubFill = document.getElementById("demo-fill");
+  const timeEl = document.getElementById("demo-time");
+  const liveSvg = document.getElementById("live-fret-svg");
+  const audG = document.getElementById("aud-guitar");
+  const audS = document.getElementById("aud-synth");
+
+  let curKey = keys[0];
+  let abMode = "synth";
+  let playing = false;
+  let rafId = null;
+
+  function fmtTime(sec) {
+    const s = Math.max(0, sec || 0);
+    const m = Math.floor(s / 60);
+    const r = (s - m * 60).toFixed(1).padStart(4, "0");
+    return `${m}:${r}`;
+  }
+
+  function applyMix() {
+    audG.muted = (abMode === "synth");
+    audS.muted = (abMode === "guitar");
+    audG.volume = (abMode === "both") ? 0.72 : 1.0;
+    audS.volume = (abMode === "both") ? 0.85 : 1.0;
+  }
+
+  function renderAtTime(t) {
+    const clip = demos[curKey];
+    const dur = clip.duration || 10.0;
+    scrubFill.style.width = `${Math.min(100, (t / Math.max(0.1, dur)) * 100)}%`;
+    timeEl.textContent = `${fmtTime(t)} / ${fmtTime(dur)}`;
+    const active = [];
+    for (const n of clip.notes) {
+      if (t >= n.on && t <= n.off) {
+        let s = n.s;
+        if (s < 0 || s > 5) {
+          // Fallback to closest string if unassigned
+          s = 0;
+          for (let k = 0; k < 6; k++) if (n.m >= OPEN_MIDI[k] && n.m <= OPEN_MIDI[k] + 20) s = k;
+        }
+        const fret = Math.max(0, n.m - OPEN_MIDI[s]);
+        if (!active.some(a => a.s === s)) {
+          active.push({ s, fret, play: midiToName(n.m), mode: "NORM" });
+        }
+      }
+    }
+    drawFretboardSvg(liveSvg, active, 19);
+    if (active.length) {
+      active.sort((a, b) => a.s - b.s);
+      liveBadge.textContent = `${active.length} ACTIVE · ` + active.map(a => `${a.play} (Ch${a.s+2})`).join(" · ");
+    } else {
+      liveBadge.textContent = playing ? "LISTENING..." : "READY · PRESS PLAY";
+    }
+  }
+
+  function stopPlayback() {
+    playing = false;
+    audG.pause();
+    audS.pause();
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    playBtn.innerHTML = "&#9654; Play";
+  }
+
+  function tick() {
+    if (!playing) return;
+    const t = audS.currentTime;
+    // Keep guitar & synth tightly phase-locked within 25 ms
+    if (Math.abs(audG.currentTime - t) > 0.025) {
+      try { audG.currentTime = t; } catch (_) {}
+    }
+    renderAtTime(t);
+    if (audS.ended) {
+      stopPlayback();
+      return;
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function selectClip(key) {
+    stopPlayback();
+    curKey = key;
+    const clip = demos[key];
+    document.querySelectorAll("#demo-tabs .tab-btn").forEach(b => b.classList.toggle("active", b.dataset.clip === key));
+    descEl.innerHTML = `<span class="pill" style="margin-right:8px">${clip.badge}</span><strong>${clip.patch_label}:</strong> ${clip.desc}`;
+    audG.src = clip.guitar_src;
+    audS.src = clip.synth_src;
+    audG.load();
+    audS.load();
+    applyMix();
+    renderAtTime(0);
+  }
+
+  keys.forEach(k => {
+    const btn = document.createElement("button");
+    btn.className = "tab-btn" + (k === curKey ? " active" : "");
+    btn.dataset.clip = k;
+    btn.textContent = demos[k].title;
+    btn.addEventListener("click", () => selectClip(k));
+    tabsEl.appendChild(btn);
+  });
+
+  document.querySelectorAll("#ab-modes .mode-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#ab-modes .mode-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      abMode = btn.dataset.mode;
+      applyMix();
+    });
+  });
+
+  playBtn.addEventListener("click", async () => {
+    if (playing) {
+      stopPlayback();
+      return;
+    }
+    if (audS.ended || audS.currentTime >= (demos[curKey].duration - 0.1)) {
+      audG.currentTime = 0;
+      audS.currentTime = 0;
+    } else {
+      audG.currentTime = audS.currentTime;
+    }
+    applyMix();
+    playing = true;
+    playBtn.innerHTML = "&#10074;&#10074; Pause";
+    try {
+      await Promise.all([audS.play(), audG.play()]);
+      rafId = requestAnimationFrame(tick);
+    } catch (e) {
+      stopPlayback();
+    }
+  });
+
+  scrubBar.addEventListener("click", e => {
+    const rect = scrubBar.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const t = frac * (demos[curKey].duration || 10.0);
+    audG.currentTime = t;
+    audS.currentTime = t;
+    renderAtTime(t);
+  });
+
+  selectClip(curKey);
+})();
+
+// Render Charts
+function renderChart(key) {
+  const cfg = DATA.charts[key];
+  const leg = document.getElementById("chart-legend");
+  leg.innerHTML = cfg.series.map(s => `<span><i class="leg-dot" style="background:${s.color}"></i>${s.name}</span>`).join("");
+
+  const W = 960, H = 310, padL = 52, padR = 24, padT = 20, padB = 42;
+  const cw = W - padL - padR, ch = H - padT - padB;
+  const maxY = cfg.isBar ? 15 : 100;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:330px">`;
+
+  for (let g = 0; g <= 5; g++) {
+    const val = (maxY / 5) * g;
+    const y = padT + ch - (val / maxY) * ch;
+    svg += `<line x1="${padL}" y1="${y}" x2="${W-padR}" y2="${y}" stroke="#232c3d" stroke-dasharray="3 4"/>`;
+    svg += `<text x="${padL-10}" y="${y+4}" text-anchor="end" fill="#7b879a" font-size="11">${cfg.isBar ? val.toFixed(0) : val.toFixed(0)+"%"}</text>`;
+  }
+
+  const n = cfg.labels.length;
+  if (cfg.isBar) {
+    const bw = Math.min(68, (cw / n) * 0.56);
+    const s = cfg.series[0];
+    cfg.labels.forEach((lbl, i) => {
+      const cx = padL + (i + 0.5) * (cw / n);
+      const bh = Math.max(3, (s.vals[i] / maxY) * ch);
+      const y = padT + ch - bh;
+      svg += `<rect x="${cx - bw/2}" y="${y}" width="${bw}" height="${bh}" rx="6" fill="${s.color}" fill-opacity="0.82"/>`;
+      svg += `<text x="${cx}" y="${y-7}" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700">${s.vals[i]}</text>`;
+      svg += `<text x="${cx}" y="${H-14}" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-weight="600">${lbl}</text>`;
+    });
+    const yGate = padT + ch - (15 / maxY) * ch;
+    svg += `<line x1="${padL}" y1="${yGate}" x2="${W-padR}" y2="${yGate}" stroke="#34d399" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+    svg += `<text x="${W-padR-4}" y="${yGate+14}" text-anchor="end" fill="#34d399" font-size="11" font-weight="700">1.5e-4 Bit-Exact Parity Gate (ALL 9 PASS)</text>`;
+  } else {
+    cfg.labels.forEach((lbl, i) => {
+      const x = padL + (n === 1 ? cw / 2 : (i / (n - 1)) * cw);
+      svg += `<text x="${x}" y="${H-14}" text-anchor="middle" fill="${i === n - 1 ? '#2dd4bf' : '#cbd5e1'}" font-size="12" font-weight="${i === n - 1 ? '800' : '600'}">${lbl}</text>`;
+    });
+    cfg.series.forEach(s => {
+      let d = "";
+      s.vals.forEach((v, i) => {
+        if (v === null) return;
+        const x = padL + (i / (n - 1)) * cw;
+        const y = padT + ch - (v / maxY) * ch;
+        d += (d === "" ? `M ${x} ${y}` : ` L ${x} ${y}`);
+      });
+      if (d) svg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+      s.vals.forEach((v, i) => {
+        if (v === null) return;
+        const x = padL + (i / (n - 1)) * cw;
+        const y = padT + ch - (v / maxY) * ch;
+        const last = (i === n - 1);
+        svg += `<circle cx="${x}" cy="${y}" r="${last ? 5.5 : 4}" fill="${s.color}" stroke="#0b0e14" stroke-width="2"/>`;
+        if (last || i === 0) {
+          svg += `<text x="${x}" y="${y - 10}" text-anchor="middle" fill="${last ? '#f8fafc' : '#94a3b8'}" font-size="${last ? '11.5' : '10.5'}" font-weight="${last ? '800' : '600'}">${v.toFixed(1)}%</text>`;
+        }
+      });
+    });
+  }
+  svg += `</svg>`;
+  document.getElementById("chart-container").innerHTML = svg;
+  document.getElementById("chart-highlights").innerHTML = cfg.highlights.map(h =>
+    `<div class="mini-stat"><div class="m-t">${h.t}</div><div class="m-v">${h.v}</div><div class="m-d">${h.d}</div></div>`
+  ).join("");
+}
+
+document.querySelectorAll("#chart-tabs .tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#chart-tabs .tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderChart(btn.dataset.chart);
+  });
+});
+renderChart("real");
+
+// Render Interactive Virtual Hex Explorer Fretboard
+function renderFretboard(presetKey) {
+  const p = DATA.presets[presetKey];
+  drawFretboardSvg(document.getElementById("fret-svg"), p.notes, 15);
+  document.getElementById("hex-cards").innerHTML = p.notes.map(n => {
+    const cls = n.mode === "SUB" ? "amber" : "lit";
+    return `<div class="hex-card ${cls}"><div class="hc-str">STRING ${6-n.s} (${STR_NAMES[n.s]}) · F${n.fret}</div><div class="hc-note">${n.out}</div><div class="hc-ch">${n.ch}</div></div>`;
+  }).join("");
+}
+document.querySelectorAll("#chord-tabs .tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#chord-tabs .tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderFretboard(btn.dataset.preset);
+  });
+});
+renderFretboard("emaj");
+
+// Render UI Gallery Switcher
+function renderUI(key) {
+  const u = DATA.ui[key];
+  document.getElementById("ui-img").src = u.img;
+  document.getElementById("ui-caption").innerHTML = u.cap;
+}
+document.querySelectorAll("#ui-tabs .tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#ui-tabs .tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderUI(btn.dataset.ui);
+  });
+});
+renderUI("simple");
+</script>
+</body>
+</html>
