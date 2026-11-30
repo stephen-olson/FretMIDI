@@ -53,9 +53,31 @@
   .pill.violet { border-color: rgba(167,139,250,0.45); background: rgba(167,139,250,0.14); color: var(--violet); }
   .pill.emerald { border-color: rgba(52,211,153,0.45); background: rgba(52,211,153,0.12); color: var(--emerald); }
   .pill.amber { border-color: rgba(245,158,11,0.45); background: rgba(245,158,11,0.14); color: var(--amber); }
-  .nav-links { display: flex; gap: 18px; font-size: 0.86rem; color: var(--soft); flex-wrap: wrap; }
+  .nav-links { display: flex; align-items: center; gap: 18px; font-size: 0.86rem; color: var(--soft); flex-wrap: wrap; }
   .nav-links a { color: var(--soft); text-decoration: none; transition: color .15s; }
   .nav-links a:hover { color: var(--cyan); }
+  .nav-dl {
+    padding: 6px 14px; border-radius: 999px; font-size: 0.8rem; font-weight: 800;
+    background: linear-gradient(135deg, var(--cyan), var(--teal)); color: #07090e !important;
+    box-shadow: 0 4px 18px rgba(45,212,191,0.28);
+  }
+  .nav-dl:hover { filter: brightness(1.08); }
+  .hero-cta { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; margin: 22px 0 10px; }
+  .cta-primary {
+    display: inline-flex; align-items: center; gap: 9px; text-decoration: none;
+    padding: 13px 26px; border-radius: 12px; font-size: 0.98rem; font-weight: 800;
+    background: linear-gradient(135deg, #2dd4bf, #0ea5e9); color: #061018;
+    box-shadow: 0 10px 30px rgba(45,212,191,0.32); transition: transform .15s, filter .15s;
+  }
+  .cta-primary:hover { transform: translateY(-1px); filter: brightness(1.08); }
+  .cta-secondary {
+    display: inline-flex; align-items: center; gap: 8px; text-decoration: none;
+    padding: 13px 20px; border-radius: 12px; font-size: 0.92rem; font-weight: 700;
+    background: var(--card); border: 1px solid var(--border); color: var(--text);
+    transition: border-color .15s, background .15s;
+  }
+  .cta-secondary:hover { border-color: var(--cyan); background: rgba(45,212,191,0.1); }
+  .cta-note { font-size: 0.78rem; color: var(--muted); margin-bottom: 12px; }
 
   /* Hero */
   header.hero { padding: 58px 0 40px; text-align: center; }
@@ -240,6 +262,7 @@
       <a href="#architecture">How It Works</a>
       <a href="#compare">Compare</a>
       <a href="#verify">Reproduce</a>
+      <a class="nav-dl" href="https://github.com/stephen-olson/FretMIDI/releases/download/v10.0.0/FretMIDI-v10-AppleSilicon.pkg">Download Mac</a>
     </div>
   </div>
 </nav>
@@ -259,6 +282,15 @@
       <strong>Live (0 ms)</strong> and <strong>Studio (+12 ms auto-compensated)</strong> precision in <strong>Ableton Live 12</strong>,
       or play immediately with the built-in Warm Rhodes / Lush Pad / Sub Bass synth.
     </p>
+    <div class="hero-cta">
+      <a class="cta-primary" href="https://github.com/stephen-olson/FretMIDI/releases/download/v10.0.0/FretMIDI-v10-AppleSilicon.pkg">
+        &#8681; Download Free for Mac (.pkg)
+      </a>
+      <a class="cta-secondary" href="https://github.com/stephen-olson/FretMIDI" target="_blank" rel="noopener">
+        View Source on GitHub
+      </a>
+    </div>
+    <p class="cta-note">v10.0.0 · Apple Silicon macOS (VST3 + Standalone App) · 15 MB · Right-click &rarr; Open on first install</p>
     <div class="kpi-grid" id="hero-kpis"></div>
   </div>
 </header>
