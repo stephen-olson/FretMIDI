@@ -1,6 +1,10 @@
 #pragma once
 
+#if defined(__APPLE__) && !defined(FRETMIDI_USE_PORTABLE_SHIM)
 #include <Accelerate/Accelerate.h>
+#else
+#include "AccelerateShim.h"
+#endif
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>
 #define FRETMIDI_USE_NEON 1
@@ -110,6 +114,24 @@ public:
     static inline float silu1Neon(float x) { return vgetq_lane_f32(silu4Neon(vdupq_n_f32(x)), 0); }
     static inline float sigmoid1Neon(float x) { return vgetq_lane_f32(sigmoid4Neon(vdupq_n_f32(x)), 0); }
     static inline float tanh1Neon(float x) { return vgetq_lane_f32(tanh4Neon(vdupq_n_f32(x)), 0); }
+#elif defined(__wasm_simd128__)
+    static inline v128_t exp4Wasm(v128_t x) {
+        x = wasm_f32x4_max(wasm_f32x4_splat(-87.33654475f), wasm_f32x4_min(wasm_f32x4_splat(88.37626266f), x));
+        const v128_t kf = wasm_f32x4_nearest(wasm_f32x4_mul(x, wasm_f32x4_splat(1.4426950408889634f)));
+        const v128_t ki = wasm_i32x4_trunc_sat_f32x4(kf);
+        v128_t r = wasm_f32x4_sub(x, wasm_f32x4_mul(kf, wasm_f32x4_splat(0.693359375f)));
+        r = wasm_f32x4_sub(r, wasm_f32x4_mul(kf, wasm_f32x4_splat(-2.12194440e-4f)));
+        const v128_t r2 = wasm_f32x4_mul(r, r);
+        const v128_t p01 = wasm_f32x4_add(wasm_f32x4_splat(1.0f), r);
+        const v128_t p23 = wasm_f32x4_add(wasm_f32x4_splat(0.50000000e+0f), wasm_f32x4_mul(wasm_f32x4_splat(1.66666667e-1f), r));
+        const v128_t p45 = wasm_f32x4_add(wasm_f32x4_splat(4.16666667e-2f), wasm_f32x4_mul(wasm_f32x4_splat(8.33333333e-3f), r));
+        const v128_t p = wasm_f32x4_add(p01, wasm_f32x4_mul(r2, wasm_f32x4_add(p23, wasm_f32x4_mul(r2, p45))));
+        const v128_t pow2i = wasm_i32x4_shl(wasm_i32x4_add(ki, wasm_i32x4_splat(127)), 23);
+        return wasm_f32x4_mul(p, pow2i);
+    }
+    static inline v128_t silu4Wasm(v128_t v) {
+        return wasm_f32x4_div(v, wasm_f32x4_add(wasm_f32x4_splat(1.0f), exp4Wasm(wasm_f32x4_neg(v))));
+    }
 #endif
 
     // Add per-channel scalar bias b[c] to each row c of (C, F) matrix
@@ -1308,6 +1330,22 @@ private:
                 for (; f < F; ++f) {
                     row[f] = silu1Neon(row[f] + b + res[f]);
                 }
+#elif defined(__wasm_simd128__)
+                const v128_t vb = wasm_f32x4_splat(b);
+                int f = 0;
+                for (; f + 7 < F; f += 8) {
+                    v128_t v0 = wasm_f32x4_add(wasm_f32x4_add(wasm_v128_load(row + f), vb), wasm_v128_load(res + f));
+                    v128_t v1 = wasm_f32x4_add(wasm_f32x4_add(wasm_v128_load(row + f + 4), vb), wasm_v128_load(res + f + 4));
+                    wasm_v128_store(row + f, silu4Wasm(v0));
+                    wasm_v128_store(row + f + 4, silu4Wasm(v1));
+                }
+                for (; f + 3 < F; f += 4) {
+                    wasm_v128_store(row + f, silu4Wasm(wasm_f32x4_add(wasm_f32x4_add(wasm_v128_load(row + f), vb), wasm_v128_load(res + f))));
+                }
+                for (; f < F; ++f) {
+                    const float v = row[f] + b + res[f];
+                    row[f] = v / (1.0f + std::exp(-v));
+                }
 #else
                 for (int f = 0; f < F; ++f) {
                     const float v = row[f] + b + res[f];
@@ -1337,6 +1375,20 @@ private:
                 }
                 for (; f < F; ++f) {
                     row[f] = silu1Neon(row[f] + b);
+                }
+#elif defined(__wasm_simd128__)
+                const v128_t vb = wasm_f32x4_splat(b);
+                int f = 0;
+                for (; f + 7 < F; f += 8) {
+                    wasm_v128_store(row + f, silu4Wasm(wasm_f32x4_add(wasm_v128_load(row + f), vb)));
+                    wasm_v128_store(row + f + 4, silu4Wasm(wasm_f32x4_add(wasm_v128_load(row + f + 4), vb)));
+                }
+                for (; f + 3 < F; f += 4) {
+                    wasm_v128_store(row + f, silu4Wasm(wasm_f32x4_add(wasm_v128_load(row + f), vb)));
+                }
+                for (; f < F; ++f) {
+                    const float v = row[f] + b;
+                    row[f] = v / (1.0f + std::exp(-v));
                 }
 #else
                 for (int f = 0; f < F; ++f) {

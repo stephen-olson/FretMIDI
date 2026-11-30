@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# FretMIDI v10 — Native macOS 1-Click .pkg Installer Builder (Apple Silicon)
+# FretMIDI v11 — Native macOS 1-Click .pkg Installer Builder (Apple Silicon)
 # Bundles BOTH:
 #   - FretMIDI.vst3  -> /Library/Audio/Plug-Ins/VST3/FretMIDI.vst3  (or ~/Library/Audio/Plug-Ins/VST3/)
 #   - FretMIDI.app   -> /Applications/FretMIDI.app
@@ -12,9 +12,9 @@ BUILD_ART="$ROOT_DIR/build/FretMIDI_artefacts/Release"
 VST3_SRC="$BUILD_ART/VST3/FretMIDI.vst3"
 APP_SRC="$BUILD_ART/Standalone/FretMIDI.app"
 DIST_DIR="$ROOT_DIR/dist"
-STAGE_DIR="/tmp/fretmidi_v10_pkg_stage"
-VERSION="10.0.0"
-OUT_PKG="$DIST_DIR/FretMIDI-v10-AppleSilicon.pkg"
+STAGE_DIR="/tmp/fretmidi_v11_pkg_stage"
+VERSION="11.0.0"
+OUT_PKG="$DIST_DIR/FretMIDI-v11-AppleSilicon.pkg"
 
 if [ ! -d "$VST3_SRC" ] || [ ! -d "$APP_SRC" ]; then
     echo "ERROR: Built VST3 or Standalone .app not found under $BUILD_ART"
@@ -59,12 +59,12 @@ ul { padding-left: 20px; }
 li { margin-bottom: 6px; }
 </style></head>
 <body>
-<h1>Welcome to FretMIDI v10 — Studio Pro &amp; Virtual Hexaphonic Guitar-to-MIDI</h1>
-<p>Plug any standard electric or acoustic guitar straight into your Mac — no special hex pickup required.</p>
+<h1>Welcome to FretMIDI v11 — Zero-Calibration Hyper-Core Guitar-to-MIDI</h1>
+<p>Plug any standard electric or acoustic guitar straight into your Mac — no hex pickup and no calibration required.</p>
 <ul>
   <li><strong>FretMIDI.vst3</strong> — Installed to <code>/Library/Audio/Plug-Ins/VST3/</code> for Ableton Live 12 &amp; any VST3 DAW</li>
   <li><strong>FretMIDI.app</strong> — Installed to <code>/Applications/</code> with built-in Studio Synth (Warm Rhodes, Lush Pad, Sub Bass) &amp; CoreMIDI MPE output</li>
-  <li><strong>5-Second Learn My Guitar</strong> — Pluck your 6 open strings once so FretMIDI remembers your exact guitar's pickup balance &amp; string tone</li>
+  <li><strong>Zero-Calibration Auto-Leveling</strong> — Automatically adapts in real time from quiet single-coils to hot humbuckers with zero hum boost</li>
   <li><strong>1-Click Live (0 ms) vs Studio (+12 ms)</strong> — Instant live feel or studio recording precision with automatic Ableton latency compensation</li>
   <li><strong>Articulation-Aware 7-Head Engine</strong> — Recognizes hammer-ons/pull-offs, slides, and palm-mutes with 6-string per-string pitch bends</li>
 </ul>
@@ -75,7 +75,7 @@ HTML
 cat > "$STAGE_DIR/distribution.xml" << 'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>FretMIDI v10 (Studio Pro Guitar-to-MIDI)</title>
+    <title>FretMIDI v11 (Zero-Calibration Guitar-to-MIDI)</title>
     <welcome file="welcome.html" mime-type="text/html"/>
     <options customize="allow" require-scripts="false" hostArchitectures="arm64"/>
     <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="true"/>
@@ -89,8 +89,8 @@ cat > "$STAGE_DIR/distribution.xml" << 'XML'
     <choice id="choice_app" title="FretMIDI Standalone App" description="Standalone macOS app with built-in Rhodes/Pad/Bass audition synth and CoreMIDI MPE output." selected="true">
         <pkg-ref id="com.fretmidi.standalone"/>
     </choice>
-    <pkg-ref id="com.fretmidi.vst3" version="10.0.0" onConclusion="none">FretMIDI_VST3.pkg</pkg-ref>
-    <pkg-ref id="com.fretmidi.standalone" version="10.0.0" onConclusion="none">FretMIDI_Standalone.pkg</pkg-ref>
+    <pkg-ref id="com.fretmidi.vst3" version="11.0.0" onConclusion="none">FretMIDI_VST3.pkg</pkg-ref>
+    <pkg-ref id="com.fretmidi.standalone" version="11.0.0" onConclusion="none">FretMIDI_Standalone.pkg</pkg-ref>
 </installer-gui-script>
 XML
 

@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FretMIDI Live — Real-Time Guitar-to-MIDI in Your Browser</title>
+<style>
+  :root {
+    --bg: #07090e;
+    --bg2: #0b0e14;
+    --card: #121722;
+    --card-deep: #0e121b;
+    --border: #232c3d;
+    --cyan: #2dd4bf;
+    --teal: #0ea5e9;
+    --emerald: #34d399;
+    --amber: #f59e0b;
+    --violet: #a78bfa;
+    --rose: #f43f5e;
+    --text: #f8fafc;
+    --soft: #cbd5e1;
+    --muted: #7b879a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(ellipse 90% 45% at 50% -5%, rgba(45,212,191,0.14), transparent 65%),
+                linear-gradient(180deg, var(--bg2) 0%, var(--bg) 100%);
+    color: var(--text);
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+  nav {
+    position: sticky; top: 0; z-index: 40;
+    backdrop-filter: blur(14px);
+    background: rgba(11, 14, 20, 0.86);
+    border-bottom: 1px solid rgba(35, 44, 61, 0.85);
+  }
+  .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 60px; gap: 12px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.15rem; letter-spacing: -0.02em; text-decoration: none; color: var(--text); }
+  .brand span.midi { color: var(--cyan); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em;
+    border: 1px solid rgba(45,212,191,0.5); background: rgba(45,212,191,0.14); color: var(--cyan);
+  }
+  .pill.emerald { border-color: rgba(52,211,153,0.45); background: rgba(52,211,153,0.14); color: var(--emerald); }
+  .pill.amber { border-color: rgba(245,158,11,0.45); background: rgba(245,158,11,0.14); color: var(--amber); }
+  .nav-links { display: flex; align-items: center; gap: 16px; font-size: 0.85rem; }
+  .nav-links a { color: var(--soft); text-decoration: none; font-weight: 600; }
+  .nav-links a:hover { color: var(--cyan); }
+  .nav-dl {
+    padding: 6px 14px; border-radius: 999px; font-size: 0.8rem; font-weight: 800;
+    background: linear-gradient(135deg, var(--cyan), var(--teal)); color: #07090e !important;
+  }
+
+  .hero { padding: 34px 0 22px; text-align: center; }
+  h1 { font-size: clamp(1.85rem, 3.8vw, 2.75rem); font-weight: 850; letter-spacing: -0.03em; margin-bottom: 10px; }
+  .grad { background: linear-gradient(95deg, #f8fafc 0%, #2dd4bf 55%, #38bdf8 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { max-width: 680px; margin: 0 auto; color: var(--soft); font-size: 0.98rem; }
+
+  .studio-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 18px;
+    padding: 22px; box-shadow: 0 20px 60px rgba(0,0,0,0.42); margin: 18px 0 28px;
+  }
+  .top-bar {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    padding-bottom: 18px; border-bottom: 1px solid rgba(35,44,61,0.75); margin-bottom: 18px;
+  }
+  .btn-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .btn {
+    border: 1px solid var(--border); background: var(--card-deep); color: var(--text);
+    padding: 10px 18px; border-radius: 11px; font-size: 0.9rem; font-weight: 750;
+    cursor: pointer; transition: all .15s; display: inline-flex; align-items: center; gap: 8px;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--cyan); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-start {
+    background: linear-gradient(135deg, #2dd4bf, #0ea5e9); color: #061018; border: none;
+    box-shadow: 0 8px 26px rgba(45,212,191,0.3); padding: 11px 22px; font-size: 0.96rem;
+  }
+  .btn-start.live {
+    background: linear-gradient(135deg, #f43f5e, #e11d48); color: #fff;
+    box-shadow: 0 8px 24px rgba(244,63,94,0.32);
+  }
+  .btn-demo.active {
+    background: rgba(167,139,250,0.18); border-color: var(--violet); color: var(--violet);
+  }
+  .status-bar { display: flex; align-items: center; gap: 10px; font-size: 0.82rem; color: var(--soft); flex-wrap: wrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.on { background: var(--emerald); box-shadow: 0 0 10px var(--emerald); }
+  .dot.loading { background: var(--amber); animation: pulse 1s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  /* Fretboard Canvas */
+  .fret-wrap {
+    background: #090d14; border: 1px solid #1e2838; border-radius: 14px;
+    padding: 14px; margin-bottom: 18px; position: relative;
+  }
+  .fret-head {
+    display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;
+    font-size: 0.8rem; color: var(--soft); flex-wrap: wrap; gap: 10px;
+  }
+  .active-notes { display: flex; align-items: center; gap: 7px; min-height: 26px; flex-wrap: wrap; }
+  .note-chip {
+    padding: 2px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 800;
+    background: rgba(45,212,191,0.16); border: 1px solid rgba(45,212,191,0.5); color: var(--cyan);
+  }
+  .artic-badge {
+    padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 800;
+    background: rgba(245,158,11,0.16); border: 1px solid rgba(245,158,11,0.5); color: var(--amber);
+  }
+  canvas#fretboard { width: 100%; height: 195px; display: block; border-radius: 8px; }
+
+  /* Meters */
+  .meter-row {
+    display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center;
+    margin-top: 10px; font-size: 0.78rem; color: var(--muted);
+  }
+  .meter-track { height: 7px; background: #141b28; border-radius: 999px; overflow: hidden; border: 1px solid #222c3e; }
+  .meter-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #2dd4bf, #34d399, #f59e0b); transition: width 40ms linear; }
+
+  /* Controls Grid */
+  .ctrl-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px;
+  }
+  .ctrl-box {
+    background: var(--card-deep); border: 1px solid var(--border); border-radius: 13px; padding: 14px;
+  }
+  .ctrl-label { font-size: 0.72rem; font-weight: 750; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 9px; display: flex; justify-content: space-between; }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+  .seg button {
+    flex: 1; min-width: 60px; padding: 7px 10px; border-radius: 8px; font-size: 0.8rem; font-weight: 700;
+    background: #141a26; color: var(--soft); border: 1px solid #242f42; cursor: pointer; transition: all .12s;
+  }
+  .seg button.active {
+    background: rgba(45,212,191,0.18); border-color: var(--cyan); color: var(--cyan);
+  }
+  select, input[type="range"] {
+    width: 100%; background: #141a26; color: var(--text); border: 1px solid #263247;
+    border-radius: 8px; padding: 8px 10px; font-size: 0.84rem;
+  }
+  input[type="range"] { padding: 0; accent-color: var(--cyan); cursor: pointer; }
+
+  .tips {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px;
+    margin-bottom: 44px;
+  }
+  .tip {
+    background: rgba(18,23,34,0.72); border: 1px solid var(--border); border-radius: 14px; padding: 16px;
+    font-size: 0.86rem; color: var(--soft);
+  }
+  .tip strong { color: var(--text); display: block; margin-bottom: 4px; }
+  footer { text-align: center; padding: 24px 0 36px; color: var(--muted); font-size: 0.82rem; border-top: 1px solid rgba(35,44,61,0.5); }
+  footer a { color: var(--cyan); text-decoration: none; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html">
+      <span>Fret<span class="midi">MIDI</span></span>
+      <span class="pill">LIVE IN BROWSER</span>
+    </a>
+    <div class="nav-links">
+      <a href="index.html">Overview &amp; Benchmarks</a>
+      <a href="https://github.com/stephen-olson/FretMIDI" target="_blank" rel="noopener">GitHub</a>
+      <a class="nav-dl" href="https://github.com/stephen-olson/FretMIDI/releases/latest">Download Mac VST3</a>
+    </div>
+  </div>
+</nav>
+
+<div class="wrap">
+  <section class="hero">
+    <h1>Plug In Your Guitar. <span class="grad">Play Any Synth Right Here.</span></h1>
+    <p class="sub">
+      Runs the real C++ FretMIDI neural engine locally on your computer via WebAssembly &mdash; no install, no cloud,
+      no calibration needed. Use your audio interface, built-in mic, or test it right now with a built-in guitar riff.
+    </p>
+  </section>
+
+  <div class="studio-card">
+    <div class="top-bar">
+      <div class="btn-row">
+        <button id="btnStart" class="btn btn-start">&#9654; Start Live Guitar</button>
+        <button id="btnDemo" class="btn btn-demo">&#127928; Test Sample Guitar</button>
+        <select id="demoClipSelect" style="width:auto; padding:9px 12px; font-weight:650;">
+          <option value="demos/electric_p3_guitar.m4a">Electric DI Riff</option>
+          <option value="demos/chord6_guitar.m4a">6-String Chords</option>
+          <option value="demos/acoustic_gs05_guitar.m4a">Acoustic Fingerpicking</option>
+          <option value="demos/bends_mpe_guitar.m4a">Expressive Bends</option>
+        </select>
+        <button id="btnPanic" class="btn" disabled>All Notes Off</button>
+      </div>
+      <div class="status-bar">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">Ready &mdash; click Start Live Guitar or Test With Sample Guitar</span>
+      </div>
+    </div>
+
+    <div class="fret-wrap">
+      <div class="fret-head">
+        <div>
+          <strong style="color:var(--text);">Live 6-String Virtual Fretboard</strong>
+          <span style="color:var(--muted); margin-left:8px;">Auto-Leveling ON &bull; Zero Calibration</span>
+        </div>
+        <div id="activeNotes" class="active-notes">
+          <span style="color:var(--muted); font-size:0.78rem;">Play a note or chord...</span>
+        </div>
+      </div>
+      <canvas id="fretboard" width="1040" height="200"></canvas>
+      <div class="meter-row">
+        <div class="meter-track"><div id="meterFill" class="meter-fill"></div></div>
+        <div id="meterLabel">Input: &mdash; dB &nbsp;|&nbsp; Auto-Level: 1.0&times;</div>
+      </div>
+    </div>
+
+    <div class="ctrl-grid">
+      <div class="ctrl-box">
+        <div class="ctrl-label"><span>Built-In Synth Sound</span></div>
+        <div class="seg" id="patchSeg">
+          <button data-patch="1" class="active">Rhodes</button>
+          <button data-patch="2">Lush Pad</button>
+          <button data-patch="3">Sub Bass</button>
+          <button data-patch="0">Off</button>
+        </div>
+      </div>
+
+      <div class="ctrl-box">
+        <div class="ctrl-label"><span>Tracking Mode</span><span id="modeNote" style="color:var(--cyan);">0 ms extra</span></div>
+        <div class="seg" id="modeSeg">
+          <button data-studio="0" class="active">Live (Fastest)</button>
+          <button data-studio="1">Studio (+12 ms)</button>
+        </div>
+      </div>
+
+      <div class="ctrl-box">
+        <div class="ctrl-label"><span>Guitar Audio Input</span></div>
+        <select id="inputSelect"><option value="">Default Microphone / Audio Interface</option></select>
+      </div>
+
+      <div class="ctrl-box">
+        <div class="ctrl-label"><span>Web MIDI Output</span><span id="midiStatus" style="color:var(--muted);">Optional</span></div>
+        <select id="midiOutSelect"><option value="">Browser Synth Only</option></select>
+      </div>
+
+      <div class="ctrl-box">
+        <div class="ctrl-label"><span>Noise Gate</span><span id="gateVal">-58 dB</span></div>
+        <input id="gateSlider" type="range" min="-70" max="-28" step="1" value="-58" />
+      </div>
+
+      <div class="ctrl-box">
+        <div class="ctrl-label"><span>Monitor &amp; Octave</span></div>
+        <div class="seg" style="margin-bottom:8px;">
+          <button id="btnDry">Hear Guitar: OFF</button>
+          <button data-oct="-1">-1 Oct</button>
+          <button data-oct="0" class="active">0</button>
+          <button data-oct="1">+1 Oct</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="tips">
+    <div class="tip">
+      <strong>Use Headphones With a Mic</strong>
+      If you use your laptop mic instead of a guitar cable, wear headphones so the synth sound doesn&rsquo;t feed back into the mic.
+    </div>
+    <div class="tip">
+      <strong>Works With Any Guitar Automatically</strong>
+      FretMIDI&rsquo;s built-in auto-leveler adapts to quiet single-coils, hot humbuckers, and acoustic guitars in milliseconds &mdash; no calibration step needed.
+    </div>
+    <div class="tip">
+      <strong>Want Lowest Possible Latency in Ableton Live?</strong>
+      The free <a href="https://github.com/stephen-olson/FretMIDI/releases/latest" style="color:var(--cyan);">Mac VST3 &amp; Standalone app</a> runs natively on Apple Silicon at ~13% of 1 CPU core with full MPE &amp; zero browser overhead.
+    </div>
+  </div>
+</div>
+
+<footer>
+  <div class="wrap">
+    100% local in-browser WebAssembly &mdash; your audio never leaves your device. &bull;
+    <a href="index.html">Back to FretMIDI Home</a> &bull;
+    <a href="https://github.com/stephen-olson/FretMIDI" target="_blank" rel="noopener">MIT Open Source</a>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  const STR_NAMES = ['E2','A2','D3','G3','B3','E4'];
+  const STR_OPEN = [40, 45, 50, 55, 59, 64];
+  const STR_COLORS = ['#f43f5e','#f59e0b','#eab308','#34d399','#38bdf8','#a78bfa'];
+  const ARTIC_NAMES = ['', 'HO/PO', 'SLIDE', 'MUTE'];
+
+  const $ = (id) => document.getElementById(id);
+  const btnStart = $('btnStart');
+  const btnDemo = $('btnDemo');
+  const btnPanic = $('btnPanic');
+  const btnDry = $('btnDry');
+  const statusDot = $('statusDot');
+  const statusText = $('statusText');
+  const activeNotesEl = $('activeNotes');
+  const meterFill = $('meterFill');
+  const meterLabel = $('meterLabel');
+  const inputSelect = $('inputSelect');
+  const midiOutSelect = $('midiOutSelect');
+  const midiStatus = $('midiStatus');
+  const gateSlider = $('gateSlider');
+  const gateVal = $('gateVal');
+  const canvas = $('fretboard');
+  const ctx = canvas.getContext('2d');
+
+  let audioCtx = null;
+  let workletNode = null;
+  let micStream = null;
+  let micSource = null;
+  let demoSource = null;
+  let demoPlaying = false;
+  let liveRunning = false;
+  let dryThru = false;
+  let wasmCache = null;
+  let weightsCache = null;
+  let midiAccess = null;
+  let selectedMidiOut = null;
+
+  let telem = new Float32Array(40);
+
+  function setStatus(state, text) {
+    statusDot.className = 'dot' + (state === 'on' ? ' on' : state === 'loading' ? ' loading' : '');
+    statusText.textContent = text;
+  }
+
+  function midiName(m) {
+    const oct = Math.floor(m / 12) - 1;
+    return NOTE_NAMES[((m % 12) + 12) % 12] + oct;
+  }
+
+  async function refreshAudioDevices() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+    try {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const cur = inputSelect.value;
+      inputSelect.innerHTML = '<option value="">Default Microphone / Audio Interface</option>';
+      devs.filter(d => d.kind === 'audioinput').forEach((d, idx) => {
+        const opt = document.createElement('option');
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `Audio Input ${idx + 1}`;
+        inputSelect.appendChild(opt);
+      });
+      if (cur) inputSelect.value = cur;
+    } catch (_) {}
+  }
+
+  async function initWebMidi() {
+    if (!navigator.requestMIDIAccess) {
+      midiStatus.textContent = 'Chrome/Edge for MIDI';
+      return;
+    }
+    try {
+      midiAccess = await navigator.requestMIDIAccess();
+      const updateOuts = () => {
+        const prev = midiOutSelect.value;
+        midiOutSelect.innerHTML = '<option value="">Browser Synth Only</option>';
+        for (const out of midiAccess.outputs.values()) {
+          const opt = document.createElement('option');
+          opt.value = out.id;
+          opt.textContent = out.name || 'MIDI Output';
+          midiOutSelect.appendChild(opt);
+        }
+        if (prev) midiOutSelect.value = prev;
+        selectedMidiOut = midiAccess.outputs.get(midiOutSelect.value) || null;
+        midiStatus.textContent = midiAccess.outputs.size > 0 ? `${midiAccess.outputs.size} port(s)` : 'No ports';
+      };
+      updateOuts();
+      midiAccess.onstatechange = updateOuts;
+    } catch (_) {
+      midiStatus.textContent = 'Unavailable';
+    }
+  }
+
+  function sendWebMidi(count, events) {
+    if (!selectedMidiOut || count <= 0) return;
+    for (let i = 0; i < count; ++i) {
+      const type = events[i * 4 + 0];
+      const ch = Math.max(0, Math.min(15, (events[i * 4 + 1] | 0) - 1));
+      const a = events[i * 4 + 2] | 0;
+      const b = events[i * 4 + 3] | 0;
+      if (type === 0) selectedMidiOut.send([0x90 | ch, a & 0x7f, b & 0x7f]);
+      else if (type === 1) selectedMidiOut.send([0x80 | ch, a & 0x7f, 0]);
+      else if (type === 2) selectedMidiOut.send([0xE0 | ch, a & 0x7f, (a >> 7) & 0x7f]);
+      else if (type === 3) selectedMidiOut.send([0xD0 | ch, b & 0x7f]);
+      else if (type === 4) selectedMidiOut.send([0xB0 | ch, 74, b & 0x7f]);
+    }
+  }
+
+  async function ensureEngine() {
+    if (audioCtx && workletNode) {
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
+      return;
+    }
+    setStatus('loading', 'Downloading local FretMIDI neural engine...');
+    if (!wasmCache || !weightsCache) {
+      const [wRes, mRes] = await Promise.all([
+        fetch('wasm/fretmidi_wasm.wasm'),
+        fetch('wasm/fretmidi_browser.fmw'),
+      ]);
+      if (!wRes.ok) throw new Error('Could not load wasm/fretmidi_wasm.wasm');
+      if (!mRes.ok) throw new Error('Could not load wasm/fretmidi_browser.fmw');
+      [wasmCache, weightsCache] = await Promise.all([wRes.arrayBuffer(), mRes.arrayBuffer()]);
+    }
+
+    setStatus('loading', 'Starting real-time audio engine...');
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    await audioCtx.audioWorklet.addModule('wasm/fretmidi-worklet.js');
+
+    workletNode = new AudioWorkletNode(audioCtx, 'fretmidi-processor', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+    });
+    workletNode.connect(audioCtx.destination);
+
+    await new Promise((resolve, reject) => {
+      const onMsg = (e) => {
+        const d = e.data;
+        if (!d) return;
+        if (d.type === 'ready') {
+          workletNode.port.onmessage = handleWorkletMsg;
+          resolve(d);
+        } else if (d.type === 'error') {
+          reject(new Error(d.message));
+        }
+      };
+      workletNode.port.onmessage = onMsg;
+      const wasmCopy = wasmCache.slice(0);
+      const weightsCopy = weightsCache.slice(0);
+      workletNode.port.postMessage(
+        { type: 'init', wasmBytes: wasmCopy, weightsBytes: weightsCopy },
+        [wasmCopy, weightsCopy]
+      );
+    });
+
+    btnPanic.disabled = false;
+  }
+
+  function handleWorkletMsg(e) {
+    const d = e.data;
+    if (!d) return;
+    if (d.type === 'telemetry') {
+      telem = d.data;
+      updateMetricsUI();
+    } else if (d.type === 'midi') {
+      sendWebMidi(d.count, d.events);
+    } else if (d.type === 'error') {
+      setStatus('err', 'Error: ' + d.message);
+    }
+  }
+
+  function stopDemo() {
+    if (demoSource) {
+      try { demoSource.stop(); } catch (_) {}
+      try { demoSource.disconnect(); } catch (_) {}
+      demoSource = null;
+    }
+    demoPlaying = false;
+    btnDemo.classList.remove('active');
+    btnDemo.textContent = '🎸 Test With Sample Guitar';
+  }
+
+  function stopMic() {
+    if (micSource) {
+      try { micSource.disconnect(); } catch (_) {}
+      micSource = null;
+    }
+    if (micStream) {
+      micStream.getTracks().forEach(t => t.stop());
+      micStream = null;
+    }
+    liveRunning = false;
+    btnStart.classList.remove('live');
+    btnStart.textContent = '▶ Start Live Guitar';
+  }
+
+  async function startLiveGuitar() {
+    if (liveRunning) {
+      stopMic();
+      if (workletNode) workletNode.port.postMessage({ type: 'panic' });
+      setStatus('off', 'Stopped');
+      return;
+    }
+    try {
+      stopDemo();
+      await ensureEngine();
+      const devId = inputSelect.value;
+      const constraints = {
+        audio: {
+          deviceId: devId ? { exact: devId } : undefined,
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: { ideal: 2 },
+        }
+      };
+      micStream = await navigator.mediaDevices.getUserMedia(constraints);
+      await refreshAudioDevices();
+      micSource = audioCtx.createMediaStreamSource(micStream);
+      micSource.connect(workletNode);
+      liveRunning = true;
+      btnStart.classList.add('live');
+      btnStart.textContent = '■ Stop Live Guitar';
+      const latMs = audioCtx.baseLatency ? Math.round(audioCtx.baseLatency * 1000) : 5;
+      setStatus('on', `Live @ ${(audioCtx.sampleRate/1000).toFixed(1)} kHz (~${latMs + 6} ms engine)`);
+    } catch (err) {
+      setStatus('off', 'Mic/Interface error: ' + err.message);
+    }
+  }
+
+  async function toggleDemoGuitar() {
+    if (demoPlaying) {
+      stopDemo();
+      if (workletNode) workletNode.port.postMessage({ type: 'panic' });
+      setStatus('off', 'Sample stopped');
+      return;
+    }
+    try {
+      stopMic();
+      await ensureEngine();
+      setStatus('loading', 'Loading real electric guitar clip...');
+      const clipUrl = $('demoClipSelect').value || 'demos/electric_p3_guitar.m4a';
+      const resp = await fetch(clipUrl);
+      if (!resp.ok) throw new Error('Could not load sample guitar clip');
+      const arr = await resp.arrayBuffer();
+      const buf = await audioCtx.decodeAudioData(arr);
+      demoSource = audioCtx.createBufferSource();
+      demoSource.buffer = buf;
+      demoSource.loop = true;
+      demoSource.connect(workletNode);
+      demoSource.start();
+      demoPlaying = true;
+      btnDemo.classList.add('active');
+      btnDemo.textContent = '■ Stop Sample Guitar';
+      setStatus('on', 'Running real electric guitar clip live through WASM engine');
+    } catch (err) {
+      setStatus('off', 'Demo error: ' + err.message);
+    }
+  }
+
+  function updateMetricsUI() {
+    const rms = telem[0] || 0;
+    const gain = telem[1] || 1;
+    const db = rms > 1e-6 ? 20 * Math.log10(rms) : -80;
+    const pct = Math.max(0, Math.min(100, ((db + 65) / 60) * 100));
+    meterFill.style.width = pct.toFixed(1) + '%';
+    meterLabel.textContent = `Input: ${db > -75 ? db.toFixed(1) : '—'} dB  |  Auto-Level: ${gain.toFixed(2)}×`;
+
+    const chips = [];
+    for (let k = 0; k < 6; ++k) {
+      if (telem[4 + k] > 0.5) {
+        const m = Math.round(telem[10 + k]);
+        const s = Math.round(telem[16 + k]);
+        const a = Math.round(telem[34 + k]);
+        const col = (s >= 0 && s < 6) ? STR_COLORS[s] : '#2dd4bf';
+        const strTag = (s >= 0 && s < 6) ? `${STR_NAMES[s]} ` : '';
+        chips.push(`<span class="note-chip" style="border-color:${col};color:${col};background:${col}22;">${strTag}${midiName(m)}</span>`);
+        if (a > 0 && a < 4) {
+          chips.push(`<span class="artic-badge">${ARTIC_NAMES[a]}</span>`);
+        }
+      }
+    }
+    activeNotesEl.innerHTML = chips.length
+      ? chips.join('')
+      : '<span style="color:var(--muted); font-size:0.78rem;">Play a note or chord...</span>';
+  }
+
+  function drawFretboard() {
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const padL = 50, padR = 20, padT = 22, padB = 24;
+    const fbW = W - padL - padR, fbH = H - padT - padB;
+    const nFrets = 20;
+
+    // Subtle rosewood/ebony gradient board
+    const bg = ctx.createLinearGradient(0, padT, 0, H - padB);
+    bg.addColorStop(0, '#131926');
+    bg.addColorStop(1, '#0c1018');
+    ctx.fillStyle = bg;
+    ctx.fillRect(padL, padT, fbW, fbH);
+
+    // Fret lines & position markers
+    const markers = new Set([3, 5, 7, 9, 12, 15, 17, 19]);
+    for (let f = 0; f <= nFrets; ++f) {
+      const x = padL + (f / nFrets) * fbW;
+      ctx.strokeStyle = f === 0 ? '#94a3b8' : '#243045';
+      ctx.lineWidth = f === 0 ? 4 : 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + fbH);
+      ctx.stroke();
+
+      if (markers.has(f)) {
+        const cx = padL + ((f - 0.5) / nFrets) * fbW;
+        ctx.fillStyle = 'rgba(148,163,184,0.18)';
+        if (f === 12) {
+          ctx.beginPath(); ctx.arc(cx, padT + fbH * 0.30, 5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(cx, padT + fbH * 0.70, 5, 0, Math.PI * 2); ctx.fill();
+        } else {
+          ctx.beginPath(); ctx.arc(cx, padT + fbH * 0.5, 5, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = '#64748b';
+        ctx.font = '600 11px -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(String(f), cx, H - 6);
+      }
+    }
+
+    // 6 strings (top = high E4 index 5, bottom = low E2 index 0)
+    for (let s = 0; s < 6; ++s) {
+      const y = padT + ((5 - s) / 5) * fbH;
+      ctx.strokeStyle = 'rgba(148,163,184,0.34)';
+      ctx.lineWidth = 1.1 + (5 - s) * 0.35;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + fbW, y);
+      ctx.stroke();
+
+      ctx.fillStyle = STR_COLORS[s];
+      ctx.font = '700 12px -apple-system, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(STR_NAMES[s], padL - 12, y + 4);
+    }
+
+    // Active glowing notes
+    for (let k = 0; k < 6; ++k) {
+      if (telem[4 + k] <= 0.5) continue;
+      const m = Math.round(telem[10 + k]);
+      let s = Math.round(telem[16 + k]);
+      if (s < 0 || s > 5) {
+        // Fallback nearest comfortable string
+        let bestS = 0, bestF = 99;
+        for (let cand = 0; cand < 6; ++cand) {
+          const f = m - STR_OPEN[cand];
+          if (f >= 0 && f <= nFrets && f < bestF) { bestF = f; bestS = cand; }
+        }
+        s = bestS;
+      }
+      const fret = Math.max(0, Math.min(nFrets, m - STR_OPEN[s]));
+      const bend = telem[22 + k] || 0;
+      const vel = Math.max(0.35, telem[28 + k] || 0.7);
+      const x = fret === 0 ? padL : padL + ((fret - 0.5) / nFrets) * fbW;
+      const y = padT + ((5 - s) / 5) * fbH - Math.max(-14, Math.min(14, bend * 6));
+      const col = STR_COLORS[s];
+
+      ctx.save();
+      ctx.shadowColor = col;
+      ctx.shadowBlur = 16 * vel;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(x, y, 10 + 3 * vel, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = '#061018';
+      ctx.font = '800 10px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(midiName(m), x, y + 3.5);
+    }
+
+    requestAnimationFrame(drawFretboard);
+  }
+
+  // Event wiring
+  $('demoClipSelect').addEventListener('change', async () => {
+    if (demoPlaying) {
+      stopDemo();
+      await toggleDemoGuitar();
+    }
+  });
+
+  btnStart.addEventListener('click', startLiveGuitar);
+  btnDemo.addEventListener('click', toggleDemoGuitar);
+  btnPanic.addEventListener('click', () => workletNode && workletNode.port.postMessage({ type: 'panic' }));
+
+  $('patchSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-patch]');
+    if (!b) return;
+    $('patchSeg').querySelectorAll('button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    if (workletNode) workletNode.port.postMessage({ type: 'patch', value: Number(b.dataset.patch) });
+  });
+
+  $('modeSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-studio]');
+    if (!b) return;
+    $('modeSeg').querySelectorAll('button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    const st = Number(b.dataset.studio);
+    $('modeNote').textContent = st ? '+12 ms lookahead' : '0 ms extra';
+    if (workletNode) workletNode.port.postMessage({ type: 'studio', value: st });
+  });
+
+  document.querySelectorAll('button[data-oct]').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('button[data-oct]').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      if (workletNode) workletNode.port.postMessage({ type: 'octave', value: Number(b.dataset.oct) });
+    });
+  });
+
+  btnDry.addEventListener('click', () => {
+    dryThru = !dryThru;
+    btnDry.classList.toggle('active', dryThru);
+    btnDry.textContent = dryThru ? 'Hear Guitar: ON' : 'Hear Guitar: OFF';
+    if (workletNode) workletNode.port.postMessage({ type: 'dryThru', value: dryThru });
+  });
+
+  gateSlider.addEventListener('input', () => {
+    gateVal.textContent = gateSlider.value + ' dB';
+    if (workletNode) workletNode.port.postMessage({ type: 'gateDb', value: Number(gateSlider.value) });
+  });
+
+  midiOutSelect.addEventListener('change', () => {
+    selectedMidiOut = midiAccess ? (midiAccess.outputs.get(midiOutSelect.value) || null) : null;
+  });
+
+  inputSelect.addEventListener('change', async () => {
+    if (liveRunning) {
+      stopMic();
+      await startLiveGuitar();
+    }
+  });
+
+  refreshAudioDevices();
+  initWebMidi();
+  requestAnimationFrame(drawFretboard);
+})();
+</script>
+</body>
+</html>

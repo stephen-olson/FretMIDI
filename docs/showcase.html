@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>FretMIDI v10 — Studio Pro &amp; Virtual Hexaphonic 6-String Guitar-to-MIDI</title>
+<title>FretMIDI v11 — Zero-Calibration Hyper-Core 6-String Guitar-to-MIDI (Mac + Live Web App)</title>
 <style>
   :root {
     --bg: #07090e;
@@ -252,17 +252,16 @@
   <div class="wrap nav-inner">
     <div class="brand">
       Fret<span class="midi">MIDI</span>
-      <span class="pill">v10 STUDIO PRO</span>
+      <span class="pill">v11 HYPER-CORE</span>
     </div>
     <div class="nav-links">
-      <a href="#live-demo">Hear It Live</a>
+      <a href="live.html" style="color:var(--emerald); font-weight:800;">&#9889; Try Live in Browser</a>
+      <a href="#live-demo">Audio A/B</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#hex">Virtual Hex</a>
       <a href="#ui">Studio UI</a>
-      <a href="#architecture">How It Works</a>
       <a href="#compare">Compare</a>
-      <a href="#verify">Reproduce</a>
-      <a class="nav-dl" href="https://github.com/stephen-olson/FretMIDI/releases/download/v10.0.0/FretMIDI-v10-AppleSilicon.pkg">Download Mac</a>
+      <a class="nav-dl" href="https://github.com/stephen-olson/FretMIDI/releases/download/v11.0.0/FretMIDI-v11-AppleSilicon.pkg">Download Mac</a>
     </div>
   </div>
 </nav>
@@ -270,27 +269,29 @@
 <header class="hero">
   <div class="wrap">
     <div class="hero-eyebrow">
-      <span class="pill">5-SEC LEARN MY GUITAR</span>
+      <span class="pill emerald">ZERO-CALIBRATION AUTO-LEVELING</span>
+      <span class="pill">LIVE IN BROWSER (WASM)</span>
       <span class="pill violet">1-CLICK LIVE (0ms) / STUDIO (+12ms)</span>
-      <span class="pill emerald">7-HEAD ARTICULATION-AWARE ENGINE</span>
-      <span class="pill amber">BUILT-IN MPE SYNTH + 1-CLICK .PKG</span>
+      <span class="pill amber">7-HEAD ENGINE + BUILT-IN MPE SYNTH</span>
     </div>
-    <h1><span class="grad">FretMIDI v10</span><br/>Studio Pro 6-String Guitar-to-MIDI</h1>
+    <h1><span class="grad">FretMIDI v11</span><br/>Zero-Calibration 6-String Guitar-to-MIDI</h1>
     <p class="hero-sub">
-      Plug any ordinary electric or acoustic guitar straight into your Mac with one standard cable — no special hex pickup required.
-      Spend <strong>5 seconds plucking your 6 open strings</strong> so FretMIDI learns your exact guitar, switch effortlessly between
-      <strong>Live (0 ms)</strong> and <strong>Studio (+12 ms auto-compensated)</strong> precision in <strong>Ableton Live 12</strong>,
-      or play immediately with the built-in Warm Rhodes / Lush Pad / Sub Bass synth.
+      Plug any ordinary electric or acoustic guitar straight into your Mac or browser with one standard cable &mdash;
+      <strong>no hex pickup and no calibration required.</strong> FretMIDI v11&rsquo;s built-in Peak-Hold Auto-Leveler adapts automatically
+      from whisper-quiet single-coils to hot humbuckers with zero hum boost, setting new all-time records across real acoustic, real electric, and synthetic guitar suites.
     </p>
     <div class="hero-cta">
-      <a class="cta-primary" href="https://github.com/stephen-olson/FretMIDI/releases/download/v10.0.0/FretMIDI-v10-AppleSilicon.pkg">
+      <a class="cta-primary" href="live.html" style="background:linear-gradient(135deg,#34d399,#2dd4bf);">
+        &#9889; Try Live in Browser (No Install)
+      </a>
+      <a class="cta-primary" href="https://github.com/stephen-olson/FretMIDI/releases/download/v11.0.0/FretMIDI-v11-AppleSilicon.pkg">
         &#8681; Download Free for Mac (.pkg)
       </a>
       <a class="cta-secondary" href="https://github.com/stephen-olson/FretMIDI" target="_blank" rel="noopener">
         View Source on GitHub
       </a>
     </div>
-    <p class="cta-note">v10.0.0 · Apple Silicon macOS (VST3 + Standalone App) · 15 MB · Right-click &rarr; Open on first install</p>
+    <p class="cta-note">v11.0.0 &middot; Live WebAssembly App (Chrome / Safari / Edge) &middot; Apple Silicon Mac VST3 + Standalone (15 MB)</p>
     <div class="kpi-grid" id="hero-kpis"></div>
   </div>
 </header>
@@ -299,11 +300,11 @@
   <div class="wrap">
     <div class="sec-head">
       <div>
-        <h2>Hear &amp; Watch It Live — Real Guitar vs. FretMIDI v10 Synth</h2>
+        <h2>Hear &amp; Watch It Live — Real Guitar vs. FretMIDI v11 Synth</h2>
         <p class="sec-desc">
           Zero tricks, zero studio cleanup: every synth track below was rendered directly in real time by the compiled C++
-          <strong>FretMIDI v10</strong> 7-head engine + its built-in <code>PreviewSynth</code> from the raw mono guitar audio.
-          Hit Play and flip instantly between <strong>Original Guitar</strong>, <strong>FretMIDI v10 Synth</strong>, and <strong>Both Layered</strong> while watching all 6 strings light up live!
+          <strong>FretMIDI v11</strong> 7-head engine + its built-in <code>PreviewSynth</code> from the raw mono guitar audio.
+          Hit Play and flip instantly between <strong>Original Guitar</strong>, <strong>FretMIDI v11 Synth</strong>, and <strong>Both Layered</strong> while watching all 6 strings light up live!
         </p>
       </div>
     </div>
@@ -317,7 +318,7 @@
         <button class="play-btn" id="demo-play-btn">&#9654; Play</button>
         <div class="mode-group" id="ab-modes">
           <button class="mode-btn amber" data-mode="guitar">Original Guitar</button>
-          <button class="mode-btn active" data-mode="synth">FretMIDI v10 Synth</button>
+          <button class="mode-btn active" data-mode="synth">FretMIDI v11 Synth</button>
           <button class="mode-btn violet" data-mode="both">Both Layered</button>
         </div>
         <div class="scrub-wrap">
@@ -338,7 +339,7 @@
   <div class="wrap">
     <div class="sec-head">
       <div>
-        <h2>Verified Compiled C++ Progression (Round 0 &rarr; FretMIDI v10 Live &amp; Studio)</h2>
+        <h2>Verified Compiled C++ Progression (Round 0 &rarr; FretMIDI v11 Live &amp; Studio)</h2>
         <p class="sec-desc">
           Every number below is measured directly on the compiled C++20 Apple Accelerate engine (<code>FretMIDIBenchCLI</code>)
           with <strong>strict zero test leakage</strong> — the held-out real acoustic recordings (GuitarSet Player 05, 60 tracks),
@@ -461,7 +462,7 @@
   <div class="wrap">
     <div class="sec-head">
       <div>
-        <h2>How FretMIDI v10 Compares to Commercial Hardware &amp; Software</h2>
+        <h2>How FretMIDI v11 Compares to Commercial Hardware &amp; Software</h2>
         <p class="sec-desc">
           An honest side-by-side comparison of real capabilities, cost, hardware setup, and verifiable open benchmarks.
         </p>
@@ -472,7 +473,7 @@
         <thead>
           <tr>
             <th>Capability</th>
-            <th>FretMIDI v10 (Ours)</th>
+            <th>FretMIDI v11 (Ours)</th>
             <th>Jam Origin MIDI Guitar 2 / 3</th>
             <th>Fishman TriplePlay</th>
             <th>BOSS GM-800 + GK-5</th>
@@ -487,11 +488,18 @@
             <td>~$999+ · GK-5 Hex Pickup + Pedal</td>
           </tr>
           <tr class="hl">
-            <td><strong>5-Sec "Learn My Guitar"</strong></td>
-            <td><span class="tag-ok">Built-In 6-String Pickup &amp; Tone Calibration (Auto-Saved)</span></td>
+            <td><strong>Zero-Calibration Auto-Leveling</strong></td>
+            <td><span class="tag-ok">Built-In Peak-Hold Auto-Leveler (0 ms lag · 0 hum boost)</span></td>
+            <td>Manual gain / gate</td>
+            <td>Per-string sensitivity gain only</td>
+            <td>Per-string sensitivity gain only</td>
+          </tr>
+          <tr class="hl">
+            <td><strong>Live Browser WebAssembly App</strong></td>
+            <td><span class="tag-ok">Runs locally in browser (<code>live.html</code> · 44.6% RT CPU · Web MIDI)</span></td>
+            <td><span class="tag-no">Desktop install only</span></td>
             <td><span class="tag-no">Not available</span></td>
-            <td>Per-string sensitivity gain only</td>
-            <td>Per-string sensitivity gain only</td>
+            <td><span class="tag-no">Hardware only</span></td>
           </tr>
           <tr class="hl">
             <td><strong>1-Click Live (0ms) / Studio (+12ms)</strong></td>
@@ -502,7 +510,7 @@
           </tr>
           <tr class="hl">
             <td><strong>Per-String MPE (Ch 2&ndash;7)</strong></td>
-            <td><span class="tag-ok">Virtual Hex AI (85.9% 6-Chords · 81.3% Acoustic · 72.1% Electric!)</span></td>
+            <td><span class="tag-ok">Virtual Hex AI (83.9% 6-Chords · 81.8% Acoustic · 75.6% Electric!)</span></td>
             <td>Dynamic MPE (no physical string ID)</td>
             <td><span class="tag-ok">Hardware Hex (Ch 1&ndash;6)</span></td>
             <td><span class="tag-ok">Hardware Hex (internal/MIDI)</span></td>
@@ -523,7 +531,7 @@
           </tr>
           <tr class="hl">
             <td><strong>Apple M4 Real-Time CPU</strong></td>
-            <td><span class="tag-ok">12.1&ndash;13.4% of 1 Core (778 &mu;s/hop · 1.67M params)</span></td>
+            <td><span class="tag-ok">12.0&ndash;13.4% of 1 Core (734&ndash;775 &mu;s/hop · 1.67M params)</span></td>
             <td>Low (~3&ndash;6% CPU)</td>
             <td>Hardware DSP (0% host CPU)</td>
             <td>Dedicated Pedal DSP</td>
@@ -549,7 +557,7 @@
         <p class="sec-desc">
           Don't take anyone's word for it — run <code>./scripts/verify_all.sh</code> locally on Apple Silicon to re-verify
           zero future lookahead, bit-exact 7-head C++ parity, zero third-party libraries, valid code signatures,
-          and all 5 compiled C++ ground-truth suites end-to-end, or double-click <code>dist/FretMIDI-v10-AppleSilicon.pkg</code> to install on any Apple Silicon Mac.
+          and all 5 compiled C++ ground-truth suites end-to-end, or double-click <code>dist/FretMIDI-v11-AppleSilicon.pkg</code> to install on any Apple Silicon Mac.
         </p>
       </div>
     </div>
@@ -558,8 +566,8 @@ cd FretMIDI
 ./scripts/verify_all.sh
 
 # What verify_all.sh proves automatically:
-# 1/6  Strict 0.000e+00 causality across 60-channel CausalFrontendV6 &amp; all 7 heads of CausalGuitarNetV10 (arch_v=9)
-# 2/6  Bit-exact Python &lt;-&gt; C++ 7-head parity (&lt;1.45e-4) + ALL 19 unit tests (Learn My Guitar, Virtual Hex, Articulation, Synth)
+# 1/6  Strict 0.000e+00 causality across CausalAutoLeveler + 60-ch FrontendV6 &amp; all 7 heads (arch_v=9)
+# 2/6  Bit-exact Python &lt;-&gt; C++ 7-head parity (&lt;1.42e-4) + ALL 20 unit tests (AutoLeveler, Learn Guitar, Virtual Hex, Synth)
 # 3/6  -46 dBFS 60/120/180 Hz single-coil hum immunity (0 false notes at passive-DI gate)
 # 4/6  Zero third-party dylibs (otool -L) &amp; strict macOS codesign on VST3 + Standalone
 # 5/6  Compiled C++ 6-Notes-At-Once stress suite (chord6_bench: 80 six-note chords / 480 notes + Virtual Hex)
@@ -569,68 +577,68 @@ cd FretMIDI
 
 <footer>
   <div class="wrap">
-    <strong>FretMIDI v10 ("Studio Pro / Hyper-Hex")</strong> — Free macOS VST3, Standalone App &amp; Native <code>.pkg</code> Installer for Ableton Live 12.<br/>
-    Real-time 6-string Guitar-to-MIDI with 5-Second Learn My Guitar, Live/Studio switch, 7-head articulation awareness, built-in Studio Synth, and 100% open reproducible C++ benchmarks.
+    <strong>FretMIDI v11 ("Zero-Calibration Hyper-Core")</strong> — Free macOS VST3, Standalone App, <code>.pkg</code> Installer &amp; Live WebAssembly App.<br/>
+    Real-time 6-string Guitar-to-MIDI with Peak-Hold Zero-Calibration Auto-Leveling, Live/Studio switch, 7-head articulation awareness, built-in Studio Synth, and 100% open reproducible C++ benchmarks.
   </div>
 </footer>
 
 <script src="demos/demo_events.js"></script>
 <script>
-// === VERIFIED COMPILED C++ BENCHMARK DATA (FretMIDI v10 Apex Soup, arch_v=9, 1.67M params, 7 Heads, Decoder v9) ===
+// === VERIFIED COMPILED C++ BENCHMARK DATA (FretMIDI v11 Hyper-Core, arch_v=9, 1.67M params, 7 Heads, CausalAutoLeveler) ===
 const DATA = {
   kpis: [
-    { label: "Hardware Cost", val: "$0", cls: "emerald", sub: "1 mono cable + 5-sec Learn My Guitar" },
-    { label: "Apple M4 RT CPU", val: "13.4%", cls: "emerald", sub: "778 us/hop · 3x bigger 7-head brain" },
-    { label: "Synthetic DI (Studio)", val: "97.3%", cls: "", sub: "Macro OnF1 · 97.2% Micro · 90.1% Fr · 0 Stuck" },
-    { label: "Real Acoustic (P05)", val: "85.1%", cls: "violet", sub: "Micro · 87.2% Macro · 1.9% Oct · 5.2ms Live" },
-    { label: "Real Electric (EGDB)", val: "77.0%", cls: "", sub: "Studio Macro · +10.3% Ambig Hex · 29% less Oct!" },
-    { label: "Virtual Hex 6-String", val: "85.9%", cls: "amber", sub: "6-Chords · 81.3% Acoustic · 72.1% Real Electric!" }
+    { label: "Hardware Cost", val: "$0", cls: "emerald", sub: "1 mono cable · Zero calibration needed" },
+    { label: "Apple M4 RT CPU", val: "12.0%", cls: "emerald", sub: "734–775 us/hop · Live Web app 44.6% RT" },
+    { label: "Synthetic DI (Studio)", val: "98.4%", cls: "", sub: "Macro OnF1 · 97.8% Micro · 91.2% Fr · 0.0% Oct!" },
+    { label: "Real Acoustic (P05)", val: "85.7%", cls: "violet", sub: "Micro · 87.5% Macro · 4.7ms Live · 81.8% Hex!" },
+    { label: "Real Electric (EGDB)", val: "77.8%", cls: "", sub: "Studio Macro · 75.6% Hex (+13.9% Ambig vs v9!)" },
+    { label: "Zero-Cal Auto-Level", val: "+6.3%", cls: "amber", sub: "Instant quiet passive single-coil lift · 0 hum FPs" }
   ],
   charts: {
     chord6: {
-      labels: ["v6", "v7 Apex", "v8 Apex", "v9", "v10 Live", "v10 Studio"],
+      labels: ["v6", "v7 Apex", "v8 Apex", "v9", "v10 Stud", "v11 Live", "v11 Stud"],
       series: [
-        { name: "Micro Onset F1 (%)", color: "#34d399", vals: [78.0, 85.0, 90.0, 91.3, 85.5, 87.3] },
-        { name: "Frame F1 (%)", color: "#a78bfa", vals: [83.0, 89.6, 92.9, 93.9, 90.5, 90.9] },
-        { name: "5+/6 Complete Chords (%)", color: "#f59e0b", vals: [66.2, 82.5, 88.8, 92.5, 76.2, 80.0] },
-        { name: "Virtual Hex 6-String (%)", color: "#2dd4bf", vals: [null, null, 84.7, 84.8, 84.1, 85.9] }
+        { name: "Micro Onset F1 (%)", color: "#34d399", vals: [78.0, 85.0, 90.0, 91.3, 87.3, 85.6, 86.9] },
+        { name: "Frame F1 (%)", color: "#a78bfa", vals: [83.0, 89.6, 92.9, 93.9, 90.9, 90.8, 91.3] },
+        { name: "5+/6 Complete Chords (%)", color: "#f59e0b", vals: [66.2, 82.5, 88.8, 92.5, 80.0, 78.8, 86.2] },
+        { name: "Virtual Hex 6-String (%)", color: "#2dd4bf", vals: [null, null, 84.7, 84.8, 85.9, 82.5, 83.9] }
       ],
       highlights: [
-        { t: "New All-Time Hex Record", v: "85.9% Exact String", d: "360 / 419 matched notes in v10 Studio (+1.1% over v9!)" },
-        { t: "Studio Look-Ahead Gain", v: "+8.7% 6/6 Simultaneous", d: "43.8% Live -> 52.5% Studio · 80.0% 5+/6 · 0 extra CPU" },
-        { t: "High & Mid String Clarity", v: "96.2–98.8% High E4", d: "D3 91.2%, G3/B3 92.5% · 90.9% Frame F1 · 0 Stuck" },
-        { t: "M4 Single-Core Speed", v: "12.7–12.8% CPU", d: "Full 1.67M-param 7-head neural pass under 13% of 1 core" }
+        { t: "Zero-Calibration Passive Lift", v: "+6.3% Quiet Single-Coil", d: "Track 06 jumped 73.3% -> 79.6% with zero calibration!" },
+        { t: "5+/6 Complete Chords", v: "86.2% (+6.2% vs v10!)", d: "69/80 chords at 5+/6 · 100% on 01_block, 03, 04, 05!" },
+        { t: "High & Mid String Clarity", v: "98.8% High E4", d: "G3/B3 93.8% · D3 91.2% · 91.3% Frame F1 · 0 Stuck" },
+        { t: "M4 Single-Core Speed", v: "12.2% CPU", d: "Full 1.67M-param 7-head neural pass under 13% of 1 core" }
       ]
     },
     real: {
-      labels: ["R0 DSP", "v4", "v6", "v8 Apex", "v9", "v10 Live", "v10 Studio"],
+      labels: ["R0 DSP", "v4", "v6", "v8 Apex", "v9", "v10 Stud", "v11 Live", "v11 Stud"],
       series: [
-        { name: "Acoustic P05 Macro OnF1 (%)", color: "#2dd4bf", vals: [4.0, 81.1, 85.8, 87.0, 87.4, 87.1, 87.2] },
-        { name: "Acoustic P05 Micro OnF1 (%)", color: "#38bdf8", vals: [2.9, 77.5, 83.5, 84.6, 84.9, 85.1, 85.1] },
-        { name: "Acoustic P05 Virtual Hex (%)", color: "#a78bfa", vals: [null, null, null, 79.2, 80.5, 80.0, 81.3] },
-        { name: "Electric EGDB Macro OnF1 (%)", color: "#34d399", vals: [null, null, null, null, 74.9, 76.3, 77.0] },
-        { name: "Electric EGDB Virtual Hex (%)", color: "#f59e0b", vals: [null, null, null, null, 62.2, 71.6, 72.1] }
+        { name: "Acoustic P05 Macro OnF1 (%)", color: "#2dd4bf", vals: [4.0, 81.1, 85.8, 87.0, 87.4, 87.2, 87.5, 87.5] },
+        { name: "Acoustic P05 Micro OnF1 (%)", color: "#38bdf8", vals: [2.9, 77.5, 83.5, 84.6, 84.9, 85.1, 85.7, 85.7] },
+        { name: "Acoustic P05 Virtual Hex (%)", color: "#a78bfa", vals: [null, null, null, 79.2, 80.5, 81.3, 81.5, 81.8] },
+        { name: "Electric EGDB Macro OnF1 (%)", color: "#34d399", vals: [null, null, null, null, 74.9, 77.0, 77.1, 77.8] },
+        { name: "Electric EGDB Virtual Hex (%)", color: "#f59e0b", vals: [null, null, null, null, 62.2, 72.1, 73.1, 75.6] }
       ],
       highlights: [
-        { t: "Real Electric EGDB (25 songs)", v: "77.0% Macro / 75.9% Micro", d: "+2.1% over v9 · 29% fewer octave errors (3.5% -> 2.5%)!" },
-        { t: "Electric Virtual Hex Leap", v: "72.1% (+9.9% vs v9!)", d: "Ambiguous pitches jumped +10.3% (61.0% -> 71.3%)!" },
-        { t: "Real Acoustic P05 (60 songs)", v: "85.1% Micro · 81.3% Hex", d: "1.9% OctErr (-0.3%) · 5.2ms Live (-1.0ms faster than v9!)" },
-        { t: "Electric P3_music (12 songs)", v: "94.4% Prec · 1.5% Oct", d: "P3 Virtual Hex jumped +4.3% (53.7% -> 58.0%) · 0 Stuck" }
+        { t: "Real Electric EGDB (25 songs)", v: "77.8% Macro / 76.7% Micro", d: "+2.9% over v9 · +0.8% over v10 · DI_236 = 99.1%!" },
+        { t: "Electric Virtual Hex Record", v: "75.6% (+13.4% vs v9!)", d: "Ambiguous pitches hit 74.9% (+13.9% vs v9, +3.6% vs v10!)" },
+        { t: "Real Acoustic P05 (60 songs)", v: "85.7% Micro · 81.8% Hex", d: "87.5% Macro · 4.7ms Live median latency (fastest ever!)" },
+        { t: "Electric P3_music (12 songs)", v: "93.6% Prec · 59.2% Hex", d: "All-time P3 Virtual Hex record · 1.9% Oct · 0 Stuck" }
       ]
     },
     synth: {
-      labels: ["R0 DSP", "v4", "v6", "v8 Apex", "v9", "v10 Live", "v10 Studio"],
+      labels: ["R0 DSP", "v4", "v6", "v8 Apex", "v9", "v10 Stud", "v11 Live", "v11 Stud"],
       series: [
-        { name: "Synth Macro OnF1 (%)", color: "#2dd4bf", vals: [22.9, 82.2, 94.6, 95.7, 97.0, 96.0, 97.3] },
-        { name: "Synth Micro OnF1 (%)", color: "#38bdf8", vals: [10.1, 79.2, 93.1, 94.5, 96.5, 95.4, 97.2] },
-        { name: "Synth Frame F1 (%)", color: "#a78bfa", vals: [51.1, 81.9, 87.7, 90.5, 89.5, 88.9, 90.1] },
-        { name: "Virtual Hex — Real Electric EGDB (%)", color: "#f59e0b", vals: [null, null, null, null, 62.2, 71.6, 72.1] }
+        { name: "Synth Macro OnF1 (%)", color: "#2dd4bf", vals: [22.9, 82.2, 94.6, 95.7, 97.0, 97.3, 96.9, 98.4] },
+        { name: "Synth Micro OnF1 (%)", color: "#38bdf8", vals: [10.1, 79.2, 93.1, 94.5, 96.5, 97.2, 96.1, 97.8] },
+        { name: "Synth Frame F1 (%)", color: "#a78bfa", vals: [51.1, 81.9, 87.7, 90.5, 89.5, 90.1, 89.3, 91.2] },
+        { name: "Virtual Hex — Real Electric EGDB (%)", color: "#f59e0b", vals: [null, null, null, null, 62.2, 72.1, 73.1, 75.6] }
       ],
       highlights: [
-        { t: "All-Time Synthetic Record", v: "97.2% Micro / 97.3% Macro", d: "v10 Studio hit 97.4% Prec / 96.9% Rec / 90.1% Frame F1!" },
-        { t: "Zero-Error Silence & Hum", v: "0 SilenceFP · 0 Hum-46", d: "Rock-solid -46 dBFS 60/120/180 Hz single-coil immunity" },
-        { t: "EGDB Single-Track Standouts", v: "DI_233=98.5% · DI_236=98.6%", d: "Real human electric guitar tracked near 99% accuracy!" },
-        { t: "6-Dataset Diverse Training", v: "EGDB + EGFxSet + GAPS + 3", d: "Trained on 5 Strat pickups, amps, DI & acoustic (0% test leak)" }
+        { t: "All-Time Synthetic Record", v: "98.4% Macro / 97.8% Micro", d: "11/14 tracks at 100.0% · 91.2% Frame F1 · 0.0% OctErr!" },
+        { t: "Zero-Error Silence & Hum", v: "0 SilenceFP · 0 Hum-46", d: "Rock-solid -46 dBFS 60/120/180 Hz immunity with Auto-Leveler" },
+        { t: "EGDB Single-Track Standouts", v: "DI_236=99.1% · DI_233=98.5%", d: "Real human electric guitar tracked near 99.1% accuracy!" },
+        { t: "Live Browser WebAssembly", v: "44.6% RT CPU · 6/6 Chords", d: "232 KB WASM128 + 2.6 MB model runs locally in any browser!" }
       ]
     },
     parity: {
@@ -638,31 +646,31 @@ const DATA = {
       isBar: true,
       unit: "max abs err (×1e-5)",
       series: [
-        { name: "Python <-> C++ Max Abs Error (×1e-5)", color: "#2dd4bf", vals: [0.003, 1.07, 4.34, 5.13, 4.46, 5.44, 2.66, 5.54, 14.4] }
+        { name: "Python <-> C++ Max Abs Error (×1e-5)", color: "#2dd4bf", vals: [0.003, 1.07, 4.51, 5.48, 5.27, 6.15, 2.70, 5.25, 14.2] }
       ],
       highlights: [
-        { t: "Zero Future Lookahead (Live)", v: "0.000e+00", d: "Verified across 60-ch CausalFrontendV6 + all 7 neural heads" },
-        { t: "Apple M4 AMX/NEON Speed", v: "778.3 us (13.41% CPU)", d: "3x bigger 1.67M-param 7-head brain under 14% of 1 M4 core!" },
+        { t: "Zero Future Lookahead (Live)", v: "0.000e+00", d: "Verified across CausalAutoLeveler + 60-ch Frontend + all 7 heads" },
+        { t: "Apple M4 AMX/NEON Speed", v: "734–775 us (12.0–13.4%)", d: "1.67M-param 7-head brain at 12.0% of 1 M4 core!" },
         { t: "-46 dBFS Hum & Packaging", v: "0 FPs · 0 3rd-Party Dylibs", d: "60/120/180 Hz single-coil hum @ -58.4 dB · strict codesign PASS" },
-        { t: "All C++ Engine Invariants", v: "19/19 Unit Tests PASS", d: "Learn My Guitar + Articulation + Built-In Synth + CoreMIDI PASS" }
+        { t: "All C++ Engine Invariants", v: "20/20 Unit Tests PASS", d: "AutoLeveler + Learn Guitar + Articulation + Built-In Synth + CoreMIDI" }
       ]
     }
   },
   ui: {
     simple: {
-      img: "screenshots/fretmidi_v10_simple_6chord.png",
-      cap: "<strong>Simple Studio View — Live 6/6 Chord + Studio Mode (+12 ms):</strong> Real mono audio lights up all 6 physical strings on their exact frets (<code>E2..E4</code>), shows <code>E maj</code>, assigns independent MPE channels (<code>Ch 2–7</code>), and gives 1-click access to <strong>Live/Studio</strong>, <strong>Learn My Guitar</strong>, and the <strong>Built-In Synth</strong>."
+      img: "screenshots/fretmidi_v11_simple_6chord.png",
+      cap: "<strong>Simple Studio View — Live 6/6 Chord + Studio Mode (+12 ms):</strong> Real mono audio lights up all 6 physical strings on their exact frets (<code>E2..E4</code>), shows <code>E maj</code>, assigns independent MPE channels (<code>Ch 2–7</code>), and tracks automatically with zero calibration required."
     },
     learn: {
-      img: "screenshots/fretmidi_v10_learn_guitar.png",
-      cap: "<strong>5-Second \"Learn My Guitar\" Guided 6-String Wizard:</strong> Pluck each open string once (<code>E2</code> &rarr; <code>E4</code>) while MIDI stays cleanly muted. FretMIDI captures your guitar's exact string balance and pickup tone fingerprint and saves it permanently across sessions and Ableton projects."
+      img: "screenshots/fretmidi_v11_learn_guitar.png",
+      cap: "<strong>Optional 5-Second \"Learn My Guitar\" Guided 6-String Wizard:</strong> Already works out-of-the-box via Zero-Calibration Auto-Leveling; optionally pluck your 6 open strings once to save a custom per-string tone fingerprint across Ableton projects."
     },
     tuner: {
-      img: "screenshots/fretmidi_v10_pro_tuner.png",
+      img: "screenshots/fretmidi_v11_pro_tuner.png",
       cap: "<strong>Built-In Mute Pro Chromatic Strobe Tuner:</strong> One click silences all MIDI output (zero stuck notes, amber lock banner) and switches the fretboard into a sub-cent chromatic strobe tuner with 6-string headstock buttons and instant emerald <code>IN TUNE</code> lock."
     },
     advanced: {
-      img: "screenshots/fretmidi_v10_advanced_hex.png",
+      img: "screenshots/fretmidi_v11_advanced_hex.png",
       cap: "<strong>Expanded Pro Drawer:</strong> Unlocks zero-latency <code>Scale Lock</code> (snapping E Major &rarr; <code>E Minor</code> live), Piano-Hand <code>BASS OCT</code> (<code>SUB E0 CH8</code>), <code>Bow Swell</code> orchestral pressure, <code>Lush Pad</code> built-in auditioning, and the <strong>Virtual Hex 6-String Split/Mute Matrix</strong> (<code>E2 -1</code>, <code>A2 -1</code>, <code>D3..E4 Norm</code>)."
     }
   },

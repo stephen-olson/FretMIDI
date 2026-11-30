@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# FretMIDI v10 ("Studio Pro / Hyper-Hex") — One-Command Reproducible Verification Suite
+# FretMIDI v11 ("Hyper-Core / Zero-Calibration Apex") — One-Command Reproducible Verification Suite
 # Proves:
-#   1. Strict 0.000e+00 causality across CausalFrontendV6 (60ch) and all 7 heads of CausalGuitarNetV10 (arch_v=9)
-#   2. Bit-exact Python <-> C++ 7-head parity (<1.5e-4), M4 RT speed, & all 12..12f Learn Guitar / Virtual Hex / Synth invariants
+#   1. Strict 0.000e+00 causality across CausalAutoLeveler, CausalFrontendV6 (60ch) & all 7 heads of CausalGuitarNetV11 (arch_v=9)
+#   2. Bit-exact Python <-> C++ 7-head parity (<1.5e-4), M4 RT speed, & all 12..12g AutoLeveler / Learn Guitar / Virtual Hex / Synth invariants
 #   3. -46 dBFS 60/120/180 Hz single-coil hum immunity (0 false triggers at -58.4 dB passive-DI gate)
 #   4. Zero third-party dylibs (otool -L) & valid macOS code signatures on installed VST3 + Standalone
 #   5. Compiled C++ benchmarks across ALL 5 ground-truth suites (Live 0ms & Studio +11.6ms) + Virtual Hexaphonic 6-string accuracy
@@ -12,12 +12,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 echo "======================================================================"
-echo "1/6  Strict Causality Check (CausalFrontendV6 60ch + CausalGuitarNetV10 7-Head)"
+echo "1/6  Strict Causality Check (CausalAutoLeveler + FrontendV6 60ch + 7-Head Net)"
 echo "======================================================================"
 python3 - <<'PY'
 import sys, torch, numpy as np
 sys.path.insert(0, "ml")
-from frontend import CausalFrontendV6, SR, HOP
+from frontend import CausalFrontendV6, SR, HOP, causal_auto_level
 from model import build_model
 
 fe = CausalFrontendV6(SR)
@@ -25,11 +25,14 @@ rng = np.random.default_rng(7)
 a1 = (0.25 * rng.standard_normal(48 * HOP)).astype(np.float32)
 a2 = a1.copy()
 a2[20 * HOP:] = (0.25 * rng.standard_normal(28 * HOP)).astype(np.float32)
-f1, r1 = fe.extract(a1)
-f2, r2 = fe.extract(a2)
+l1, lr1 = causal_auto_level(a1)
+l2, lr2 = causal_auto_level(a2)
+lvl_leak = max(float(np.max(np.abs(l1[:20 * HOP] - l2[:20 * HOP]))), float(np.max(np.abs(lr1[:20] - lr2[:20]))))
+f1, r1 = fe.extract(l1)
+f2, r2 = fe.extract(l2)
 fe_leak = max(float(np.max(np.abs(f1[:20] - f2[:20]))), float(np.max(np.abs(r1[:20] - r2[:20]))))
 
-ckpt = torch.load("checkpoints/causal_guitar_v10_final.pt", map_location="cpu", weights_only=True)
+ckpt = torch.load("checkpoints/causal_guitar_v11_final.pt", map_location="cpu", weights_only=True)
 model = build_model(arch_version=int(ckpt["arch_version"]), c_fine=int(ckpt["c_fine"]), c_semi=int(ckpt["c_semi"])).eval()
 model.load_state_dict(ckpt["model"])
 x1 = torch.from_numpy(f1).unsqueeze(0)
@@ -39,9 +42,10 @@ with torch.no_grad():
     o2 = model(x2)
 nn_leak = max(float((t1[:, :20] - t2[:, :20]).abs().max().item()) for t1, t2 in zip(o1, o2))
 print(f"Model arch_version:             {int(ckpt['arch_version'])} (60-ch CausalFrontendV6, {len(o1)} heads)")
+print(f"AutoLeveler causal leakage:     {lvl_leak:.3e}  (PASS == 0.000e+00)")
 print(f"Frontend causal future leakage: {fe_leak:.3e}  (PASS == 0.000e+00)")
 print(f"7-Head Neural causal leakage:   {nn_leak:.3e}  (PASS == 0.000e+00)")
-assert fe_leak == 0.0 and nn_leak == 0.0
+assert lvl_leak == 0.0 and fe_leak == 0.0 and nn_leak == 0.0
 PY
 
 echo ""

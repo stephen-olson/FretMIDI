@@ -6,6 +6,7 @@
 #include <cstring>
 #include <vector>
 
+#include "CausalAutoLeveler.h"
 #include "CausalFrontend.h"
 #include "MidiStateMachine.h"
 #include "Resampler.h"
@@ -53,6 +54,7 @@ public:
 
     void reset() {
         resampler.reset();
+        autoLeveler.reset();
         frontend.reset();
         net.reset();
         midiSM.reset();
@@ -160,8 +162,16 @@ public:
                           0, numSamples - 1)
                     : 0;
 
-                float hopRms = 0.0f;
-                frontend.pushHopAndExtract(hopFifo.data(), featBuf.data(), hopRms, inCh);
+                float rawHopRms = 0.0f;
+                float leveledRms = 0.0f;
+                if (autoLevelEnabled) {
+                    autoLeveler.processHop128(hopFifo.data(), leveledHop.data(), rawHopRms);
+                    frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
+                } else {
+                    frontend.pushHopAndExtract(hopFifo.data(), featBuf.data(), rawHopRms, inCh);
+                    leveledRms = rawHopRms;
+                }
+                const float hopRms = rawHopRms;
                 lastRms = hopRms;
                 lastBrightness = frontend.getLastBrightness();
 
@@ -281,8 +291,16 @@ public:
             idx += take;
             if (fifoCount == CausalFrontend::HOP) {
                 fifoCount = 0;
-                float hopRms = 0.0f;
-                frontend.pushHopAndExtract(hopFifo.data(), featBuf.data(), hopRms, inCh);
+                float rawHopRms = 0.0f;
+                float leveledRms = 0.0f;
+                if (autoLevelEnabled) {
+                    autoLeveler.processHop128(hopFifo.data(), leveledHop.data(), rawHopRms);
+                    frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
+                } else {
+                    frontend.pushHopAndExtract(hopFifo.data(), featBuf.data(), rawHopRms, inCh);
+                    leveledRms = rawHopRms;
+                }
+                const float hopRms = rawHopRms;
                 lastRms = hopRms;
                 lastBrightness = frontend.getLastBrightness();
                 if (hasTimbre) extractTimbre53x4(featBuf.data(), rawTimbre53x4.data());
@@ -336,8 +354,16 @@ public:
             if (fifoCount == CausalFrontend::HOP) {
                 fifoCount = 0;
 
-                float hopRms = 0.0f;
-                frontend.pushHopAndExtract(hopFifo.data(), featBuf.data(), hopRms, inCh);
+                float rawHopRms = 0.0f;
+                float leveledRms = 0.0f;
+                if (autoLevelEnabled) {
+                    autoLeveler.processHop128(hopFifo.data(), leveledHop.data(), rawHopRms);
+                    frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
+                } else {
+                    frontend.pushHopAndExtract(hopFifo.data(), featBuf.data(), rawHopRms, inCh);
+                    leveledRms = rawHopRms;
+                }
+                const float hopRms = rawHopRms;
                 lastRms = hopRms;
                 lastBrightness = frontend.getLastBrightness();
 
@@ -401,6 +427,7 @@ public:
 
     float getLastHopRms() const { return lastRms; }
     float getLastBrightness() const { return lastBrightness; }
+    float getAutoLevelGain() const { return autoLeveler.getCurrentGain(); }
 
     CausalFrontend& getFrontend() { return frontend; }
     StreamingNet& getNet() { return net; }
@@ -409,7 +436,10 @@ public:
 private:
     double hostSR{44100.0};
     CausalResampler resampler;
+    CausalAutoLeveler autoLeveler;
     CausalFrontend frontend;
+    bool autoLevelEnabled{true};
+    std::array<float, CausalFrontend::HOP> leveledHop{};
     StreamingNet net;
     MidiStateMachine midiSM;
 

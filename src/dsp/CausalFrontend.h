@@ -1,6 +1,10 @@
 #pragma once
 
+#if defined(__APPLE__) && !defined(FRETMIDI_USE_PORTABLE_SHIM)
 #include <Accelerate/Accelerate.h>
+#else
+#include "AccelerateShim.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>

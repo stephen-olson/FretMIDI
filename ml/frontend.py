@@ -1123,6 +1123,44 @@ class CausalFrontendV6(CausalFrontendV5):
         return feats, rms
 
 
+def causal_auto_level(
+    audio: np.ndarray,
+    target_rms: float = 0.090,
+    gate_rms: float = 0.0075,
+    relax_rms: float = 0.0055,
+    min_gain: float = 0.55,
+    max_gain: float = 4.00,
+    hop: int = HOP,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Bit-exact Python mirror of C++ `fretmidi::CausalAutoLeveler::processHop128` (0 future samples!).
+    Peak-Hold Rig-Level Tracker (fast 130ms attack, slow 2.3s release -> zero tail pumping!).
+    Returns `(leveled_audio, raw_hop_rms)` so the neural frontend receives level-consistent audio
+    across passive single-coil (-37 dBFS) & hot humbucker (-14 dBFS) guitars while the Noise Gate
+    stays physically anchored to raw unboosted RMS (0 false triggers on -46 dBFS hum!).
+    """
+    x = np.asarray(audio, dtype=np.float32)
+    n_frames = len(x) // hop
+    out = x.copy()
+    raw_rms_arr = np.zeros(n_frames, dtype=np.float32)
+    env = float(target_rms)
+    gain = 1.0
+    for f in range(n_frames):
+        i0 = f * hop
+        blk = x[i0 : i0 + hop]
+        raw_rms = float(math.sqrt(float(np.mean(blk.astype(np.float64) ** 2)) + 1e-12))
+        raw_rms_arr[f] = raw_rms
+        if raw_rms > gate_rms:
+            alpha = 0.060 if raw_rms > env else 0.0070
+            env = (1.0 - alpha) * env + alpha * raw_rms
+            tgt_g = min(max(target_rms / max(env, 1e-4), min_gain), max_gain)
+            gain = 0.94 * gain + 0.06 * tgt_g
+        elif raw_rms < relax_rms and gain > 1.8:
+            gain = 0.996 * gain + 0.004 * 1.8
+        out[i0 : i0 + hop] = np.clip(blk * np.float32(gain), -0.98, 0.98)
+    return out, raw_rms_arr
+
+
 def resample_linear(audio: np.ndarray, src_sr: int, dst_sr: int = SR) -> np.ndarray:
     if src_sr == dst_sr:
         return audio.astype(np.float32)

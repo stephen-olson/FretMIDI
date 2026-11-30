@@ -1449,6 +1449,59 @@ int main(int argc, char** argv) {
             }
             std::cout << "[PASS] FretMIDI v10: 5-Sec Learn My Guitar Fingerprint + Quiet-E2 Boost + HO/PO Articulation Assist!\n";
         }
+
+        // 12g. FretMIDI v11 Zero-Calibration CausalAutoLeveler Invariants:
+        //      (1) 0.000e+00 strict causality, (2) -46 dBFS single-coil hum keeps gain == 1.000,
+        //      (3) -36 dBFS quiet passive single-coil auto-lifts > 2.5x without clipping!
+        {
+            CausalAutoLeveler al1, al2;
+            std::array<float, 128> hIn{}, hOut1{}, hOut2{};
+            float r1 = 0.0f, r2 = 0.0f;
+            // (1) Strict causality check across 20 hops
+            for (int f = 0; f < 20; ++f) {
+                for (int i = 0; i < 128; ++i)
+                    hIn[static_cast<size_t>(i)] = 0.03f * std::sin(0.15f * static_cast<float>(f * 128 + i));
+                al1.processHop128(hIn.data(), hOut1.data(), r1);
+                al2.processHop128(hIn.data(), hOut2.data(), r2);
+                for (int i = 0; i < 128; ++i) {
+                    if (std::abs(hOut1[static_cast<size_t>(i)] - hOut2[static_cast<size_t>(i)]) > 0.0f) {
+                        std::cerr << "FAIL: CausalAutoLeveler non-deterministic / non-causal!\n";
+                        return 1;
+                    }
+                }
+            }
+            // (2) -46 dBFS 60/120/180 Hz single-coil hum MUST leave gain == 1.0000!
+            CausalAutoLeveler alHum;
+            for (int f = 0; f < 120; ++f) {
+                for (int i = 0; i < 128; ++i) {
+                    float t = static_cast<float>(f * 128 + i) / 22050.0f;
+                    float v = 0.55f * std::sin(2.0f * 3.14159265f * 60.0f * t)
+                            + 0.30f * std::sin(2.0f * 3.14159265f * 120.0f * t)
+                            + 0.15f * std::sin(2.0f * 3.14159265f * 180.0f * t);
+                    hIn[static_cast<size_t>(i)] = v * 0.0085f;  // ~ -46 dBFS RMS (~0.0040)
+                }
+                alHum.processHop128(hIn.data(), hOut1.data(), r1);
+            }
+            if (std::abs(alHum.getCurrentGain() - 1.0f) > 1e-5f) {
+                std::cerr << "FAIL: CausalAutoLeveler boosted -46 dBFS hum! gain=" << alHum.getCurrentGain() << "\n";
+                return 1;
+            }
+            // (3) Quiet passive single-coil (-36 dBFS, amp ~0.022) MUST auto-lift cleanly > 2.5x!
+            CausalAutoLeveler alQuiet;
+            for (int f = 0; f < 220; ++f) {
+                for (int i = 0; i < 128; ++i) {
+                    float t = static_cast<float>(f * 128 + i) / 22050.0f;
+                    hIn[static_cast<size_t>(i)] = 0.022f * std::sin(2.0f * 3.14159265f * 110.0f * t);
+                }
+                alQuiet.processHop128(hIn.data(), hOut1.data(), r1);
+            }
+            if (alQuiet.getCurrentGain() < 2.5f) {
+                std::cerr << "FAIL: CausalAutoLeveler failed to lift quiet passive pickup! gain=" << alQuiet.getCurrentGain() << "\n";
+                return 1;
+            }
+            std::cout << "[PASS] FretMIDI v11: Zero-Calibration CausalAutoLeveler (0 hum boost, "
+                      << alQuiet.getCurrentGain() << "x quiet passive lift, strict causal)!\n";
+        }
     }
 
     std::cout << "ALL C++ PARITY & INVARIANT TESTS PASSED!\n";

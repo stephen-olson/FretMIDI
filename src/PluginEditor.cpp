@@ -1205,7 +1205,7 @@ void FretMIDIEditor::drawHeader(juce::Graphics& g, juce::Rectangle<int> area) {
     g.drawText("MIDI", 62, 9, 60, 26, juce::Justification::centredLeft);
 
     const int archV = proc.getEngineArchVersion();
-    const juce::String verText = (archV >= 9) ? "v10"
+    const juce::String verText = (archV >= 9) ? "v11"
                                : ((archV >= 8) ? "v9" : ((archV >= 6) ? "v8" : ((archV == 5) ? "v7" : "v6")));
     const juce::Colour verCol  = (archV >= 8) ? kAccentCyan
                                : ((archV >= 6) ? kAccentViolet : ((archV == 5) ? kAccentGreen : kAccentTeal));
