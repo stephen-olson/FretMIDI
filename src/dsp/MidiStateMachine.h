@@ -79,11 +79,11 @@ public:
         int offsetHoldFrames{2};
         int offHoldFrames{2};           // Crisp release without 1-frame dropout
         int silenceOffFrames{2};
-        float reattackThresh{0.52f};    // v10 Apex Soup Val-tuned Decoder v9
+        float reattackThresh{0.48f};    // v12 Val-tuned fast fingerstyle reattack
         float crossStrReattackBoost{0.04f};  // extra re-attack margin ONLY when 1..2 other strings fire
         float chordChangeReattackDrop{0.06f}; // Decoder v7.1: LOWER reattack_thresh when >=3 other strings fire (chord change!)
-        int reattackMinAgeFrames{10};
-        int reopenCooldownFrames{7};
+        int reattackMinAgeFrames{6};    // ~35ms -> tracks fast 17 notes/sec Travis picking & classical tremolo!
+        int reopenCooldownFrames{5};    // ~29ms after close
         int minNoteFrames{3};
         BendMode bendMode{BendMode::MPE};
         int pitchBendRange{48};         // Ableton Live MPE default = +-48 semitones
@@ -144,6 +144,8 @@ public:
         bool studioMode{false};              // false = strict 0.000e+00 Live Mode; true = +11.6ms 2-hop Studio Quality Mode!
         float articLegatoBoost{0.08f};       // Onset/frame assist when ArticHead detects Hammer-On/Pull-Off or Slide
         float articMuteReleaseBoost{0.06f};  // Crisp offset-head assist when ArticHead detects Palm-Mute
+        // FretMIDI v12: Co-Strum Chord Completeness Assist (+9.0% 4-note chord Recall!)
+        float chordStrumFrameDrop{0.08f};
         std::array<StringMode, 6> stringMode{
             StringMode::Normal, StringMode::Normal, StringMode::Normal,
             StringMode::Normal, StringMode::Normal, StringMode::Normal
@@ -203,6 +205,7 @@ public:
         lastClosedFrame.fill(-1000);
         lastDropFrame.fill(-1000);
         strumWindowPickedFrame.fill(-1000);
+        lastPickedStrumFrame = -1000;
         prevRms = 0.0f;
         frameCounter = 0;
         handFret = 3.0f;
@@ -526,6 +529,19 @@ public:
             const int sLo = std::clamp(cfg.minMidiNote - MIDI_MIN, 0, N_SEMITONES - 1);
             const int sHi = std::clamp(cfg.maxMidiNote - MIDI_MIN, 0, N_SEMITONES - 1);
 
+            const bool recentStrum = (lastPickedStrumFrame >= 0 && (frameCounter - lastPickedStrumFrame) <= 5);
+            int nStrumAnchors = 0;
+            int firstStrumAnchorS = -1;
+            if (cfg.chordStrumFrameDrop > 0.0f && maxV > 1 && !recentStrum) {
+                for (int sChk = sLo; sChk <= sHi; ++sChk) {
+                    if (!exactClaimed[sChk] && oMem[sChk] >= cfg.onsetThresh && frameProb[sChk] >= cfg.frameOnThresh) {
+                        if (firstStrumAnchorS < 0) firstStrumAnchorS = sChk;
+                        nStrumAnchors++;
+                        if (nStrumAnchors >= 2) break;
+                    }
+                }
+            }
+
             for (int s = sLo; s <= sHi; ++s) {
                 if (exactClaimed[s]) {
                     frameStreak[s] = 0;
@@ -595,10 +611,20 @@ public:
                     ((curOp + fVal) >= cfg.fastJointSum) &&
                     (fVal >= prevFrame[static_cast<size_t>(s)] - 0.02f);
 
+                const bool inStrumForS =
+                    (cfg.chordStrumFrameDrop > 0.0f && maxV > 1) &&
+                    (recentStrum || nStrumAnchors >= 2 || (nStrumAnchors == 1 && firstStrumAnchorS != s));
+                const bool strumAssistOk =
+                    inStrumForS &&
+                    (oVal >= cfg.onsetThresh + 0.04f) &&
+                    (fVal >= cfg.frameOnThresh - cfg.chordStrumFrameDrop) &&
+                    (fVal >= prevFrame[static_cast<size_t>(s)] - 0.02f);
+
                 const bool pickedReady =
                     ((oVal >= cfg.onsetThresh) &&
                      (frameStreak[s] >= cfg.confirmFrames ||
                       fastJointOk ||
+                      strumAssistOk ||
                       (frameStreak[s] >= 1 && oVal >= cfg.fastOnsetThresh && fVal >= cfg.frameOnThresh + 0.04f) ||
                       (oVal >= 0.88f && fVal >= 0.82f)) &&
                      (!recentlyClosed || onsetProb[s] >= cfg.reattackThresh)) ||
@@ -903,6 +929,7 @@ public:
                 if (nAccepted < MAX_VOICES) {
                     acceptedBatch[static_cast<size_t>(nAccepted++)] = c;
                     picked[c.semi] = true;
+                    if (!c.isLegato) lastPickedStrumFrame = frameCounter;
                     if (!activeOrPicked[c.semi]) {
                         activeOrPicked[c.semi] = true;
                         activeOrPickedCount++;
@@ -1060,6 +1087,7 @@ public:
                 }
             }
         } else {
+            lastPickedStrumFrame = -1000;
             frameStreak.fill(0);
             legatoStreak.fill(0);
             hopoStreak.fill(0);
@@ -1758,6 +1786,7 @@ private:
     std::array<int, N_SEMITONES> lastClosedFrame{};
     std::array<int, N_SEMITONES> lastDropFrame{};
     std::array<int, N_SEMITONES> strumWindowPickedFrame{};
+    int lastPickedStrumFrame{-1000};
     float prevRms{0.0f};
     int frameCounter{0};
     float handFret{3.0f};

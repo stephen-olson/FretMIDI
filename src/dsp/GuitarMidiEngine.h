@@ -1,9 +1,13 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#if !defined(__EMSCRIPTEN__)
+#include <thread>
+#endif
 #include <vector>
 
 #include "CausalAutoLeveler.h"
@@ -24,6 +28,15 @@ namespace fretmidi {
 class GuitarMidiEngine {
 public:
     static constexpr int MAX_OUT_EVENTS = 512;  // Headroom for 6-string chord swaps on 2048-sample DAW buffers
+    static constexpr int MAX_AUX_BRAINS = 2;    // Primary (Titan 3.9M) + up to 2 parallel aux brains (v11 + v9)
+
+    GuitarMidiEngine() = default;
+    GuitarMidiEngine(const GuitarMidiEngine&) = delete;
+    GuitarMidiEngine& operator=(const GuitarMidiEngine&) = delete;
+
+    ~GuitarMidiEngine() {
+        stopAuxWorker();
+    }
 
     struct TimestampedMidiEvent {
         int sampleOffset{0};
@@ -42,6 +55,59 @@ public:
         return net.loadFromMemory(data, sizeBytes);
     }
 
+    /**
+     * Load an auxiliary brain (slot 0 or 1) for real-time Multi-Brain Parallel Ensemble!
+     * Runs concurrently on a persistent lock-free worker thread on native macOS (zero extra latency,
+     * zero audio-thread heap allocations!). Weight is auto-normalized across loaded brains.
+     */
+    bool loadAuxBrain(int slot, const uint8_t* data, size_t sizeBytes, float weight) {
+        if (slot < 0 || slot >= MAX_AUX_BRAINS || !data || sizeBytes == 0) return false;
+        stopAuxWorker();
+        const bool ok = auxNets[static_cast<size_t>(slot)].loadFromMemory(data, sizeBytes);
+        auxLoaded[static_cast<size_t>(slot)] = ok;
+        auxWeights[static_cast<size_t>(slot)] = ok ? std::max(0.0f, weight) : 0.0f;
+        refreshEnsembleState();
+        return ok;
+    }
+
+    void clearAuxBrains() {
+        stopAuxWorker();
+        for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
+            auxLoaded[static_cast<size_t>(k)] = false;
+            auxWeights[static_cast<size_t>(k)] = 0.0f;
+        }
+        primaryWeight = 1.0f;
+        hasAuxBrains = false;
+    }
+
+    void setEnsembleWeights(float wPrimary, float wAux0, float wAux1 = 0.0f) {
+        const float w0 = std::max(0.0f, wPrimary);
+        const float w1 = auxLoaded[0] ? std::max(0.0f, wAux0) : 0.0f;
+        const float w2 = auxLoaded[1] ? std::max(0.0f, wAux1) : 0.0f;
+        const float sum = w0 + w1 + w2;
+        if (sum > 1e-6f) {
+            primaryWeight = w0 / sum;
+            auxWeights[0] = w1 / sum;
+            auxWeights[1] = w2 / sum;
+        }
+    }
+
+    void setParallelEnsemble(bool enable) {
+        useParallelAux = enable;
+        if (hasAuxBrains) {
+            if (enable) startAuxWorkerIfNeeded();
+            else stopAuxWorker();
+        }
+    }
+
+    int getEnsembleBrainCount() const {
+        int n = net.isLoaded() ? 1 : 0;
+        for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
+            if (auxLoaded[static_cast<size_t>(k)] && auxWeights[static_cast<size_t>(k)] > 0.0f) n++;
+        }
+        return n;
+    }
+
     bool isReady() const { return net.isLoaded(); }
     int getArchVersion() const { return net.getArchVersion(); }
 
@@ -57,6 +123,9 @@ public:
         autoLeveler.reset();
         frontend.reset();
         net.reset();
+        for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
+            if (auxLoaded[static_cast<size_t>(k)]) auxNets[static_cast<size_t>(k)].reset();
+        }
         midiSM.reset();
         resetTunerState();
         studioCount = 0;
@@ -179,11 +248,7 @@ public:
                     extractTimbre53x4(featBuf.data(), rawTimbre53x4.data());
                 }
 
-                net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
-                         true, hasOffset ? offsetProb.data() : nullptr,
-                         hasHexVel ? stringProb.data() : nullptr,
-                         hasHexVel ? velProb.data() : nullptr,
-                         hasArtic ? articProb.data() : nullptr);
+                runNeuralHop(hasOffset, hasHexVel, hasArtic);
 
                 std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> hopEvs{};
                 int nEv = 0;
@@ -456,6 +521,221 @@ private:
     std::array<float, CausalFrontend::N_SEMITONES> velProb{};
     std::array<float, CausalFrontend::N_SEMITONES * 4> articProb{};
     std::array<float, CausalFrontend::N_SEMITONES * 4> rawTimbre53x4{};
+
+    // FretMIDI v12 Lock-Free Parallel Multi-Brain Ensemble State (zero audio-thread allocations!)
+    std::array<StreamingNet, MAX_AUX_BRAINS> auxNets{};
+    std::array<bool, MAX_AUX_BRAINS> auxLoaded{false, false};
+    std::array<float, MAX_AUX_BRAINS> auxWeights{0.0f, 0.0f};
+    float primaryWeight{1.0f};
+    bool hasAuxBrains{false};
+    bool useParallelAux{true};
+
+    struct AuxOutBuf {
+        std::array<float, CausalFrontend::N_SEMITONES> fp{};
+        std::array<float, CausalFrontend::N_SEMITONES> op{};
+        std::array<float, CausalFrontend::N_BINS> cp{};
+        std::array<float, CausalFrontend::N_SEMITONES> offp{};
+        std::array<float, CausalFrontend::N_SEMITONES * 6> strp{};
+        std::array<float, CausalFrontend::N_SEMITONES> velp{};
+        std::array<float, CausalFrontend::N_SEMITONES * 4> artp{};
+    };
+    std::array<AuxOutBuf, MAX_AUX_BRAINS> auxOut{};
+
+#if !defined(__EMSCRIPTEN__)
+    std::thread auxWorker;
+    std::atomic<uint32_t> auxJobGen{0};
+    std::atomic<uint32_t> auxDoneGen{0};
+    std::atomic<bool> auxStopFlag{false};
+    bool auxReqOffset{false};
+    bool auxReqHexVel{false};
+    bool auxReqArtic{false};
+
+    void runAuxBrainsInline(bool hasOffset, bool hasHexVel, bool hasArtic) {
+        for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
+            const size_t ku = static_cast<size_t>(k);
+            if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) continue;
+            auto& bn = auxNets[ku];
+            auto& bo = auxOut[ku];
+            bn.step(featBuf.data(), bo.fp.data(), bo.op.data(), bo.cp.data(), true,
+                    (hasOffset && bn.hasOffsetHead()) ? bo.offp.data() : nullptr,
+                    (hasHexVel && bn.hasHexAndVelHeads()) ? bo.strp.data() : nullptr,
+                    (hasHexVel && bn.hasHexAndVelHeads()) ? bo.velp.data() : nullptr,
+                    (hasArtic && bn.hasArticHead()) ? bo.artp.data() : nullptr);
+        }
+    }
+
+    void startAuxWorkerIfNeeded() {
+        if (!hasAuxBrains || !useParallelAux || auxWorker.joinable()) return;
+        auxStopFlag.store(false, std::memory_order_release);
+        const uint32_t initSeen = auxJobGen.load(std::memory_order_acquire);
+        auxWorker = std::thread([this, initSeen]() {
+            uint32_t seen = initSeen;
+            while (true) {
+                uint32_t cur = auxJobGen.load(std::memory_order_acquire);
+                while (cur == seen && !auxStopFlag.load(std::memory_order_acquire)) {
+                    auxJobGen.wait(seen, std::memory_order_acquire);
+                    cur = auxJobGen.load(std::memory_order_acquire);
+                }
+                if (auxStopFlag.load(std::memory_order_acquire)) break;
+                seen = cur;
+                runAuxBrainsInline(auxReqOffset, auxReqHexVel, auxReqArtic);
+                auxDoneGen.store(cur, std::memory_order_release);
+                auxDoneGen.notify_one();
+            }
+        });
+    }
+
+    void stopAuxWorker() {
+        if (!auxWorker.joinable()) return;
+        auxStopFlag.store(true, std::memory_order_release);
+        auxJobGen.fetch_add(1, std::memory_order_release);
+        auxJobGen.notify_one();
+        auxWorker.join();
+        auxDoneGen.store(auxJobGen.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    }
+#else
+    void runAuxBrainsInline(bool hasOffset, bool hasHexVel, bool hasArtic) {
+        for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
+            const size_t ku = static_cast<size_t>(k);
+            if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) continue;
+            auto& bn = auxNets[ku];
+            auto& bo = auxOut[ku];
+            bn.step(featBuf.data(), bo.fp.data(), bo.op.data(), bo.cp.data(), true,
+                    (hasOffset && bn.hasOffsetHead()) ? bo.offp.data() : nullptr,
+                    (hasHexVel && bn.hasHexAndVelHeads()) ? bo.strp.data() : nullptr,
+                    (hasHexVel && bn.hasHexAndVelHeads()) ? bo.velp.data() : nullptr,
+                    (hasArtic && bn.hasArticHead()) ? bo.artp.data() : nullptr);
+        }
+    }
+    void startAuxWorkerIfNeeded() {}
+    void stopAuxWorker() {}
+#endif
+
+    void refreshEnsembleState() {
+        hasAuxBrains = false;
+        float auxSum = 0.0f;
+        for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
+            if (auxLoaded[static_cast<size_t>(k)] && auxWeights[static_cast<size_t>(k)] > 0.0f) {
+                hasAuxBrains = true;
+                auxSum += auxWeights[static_cast<size_t>(k)];
+            }
+        }
+        if (hasAuxBrains) {
+            primaryWeight = std::max(0.05f, 1.0f - auxSum);
+            const float inv = 1.0f / (primaryWeight + auxSum);
+            primaryWeight *= inv;
+            for (int k = 0; k < MAX_AUX_BRAINS; ++k) auxWeights[static_cast<size_t>(k)] *= inv;
+            startAuxWorkerIfNeeded();
+        } else {
+            primaryWeight = 1.0f;
+        }
+    }
+
+    void runNeuralHop(bool hasOffset, bool hasHexVel, bool hasArtic) {
+        if (!hasAuxBrains) {
+            net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
+                     true, hasOffset ? offsetProb.data() : nullptr,
+                     hasHexVel ? stringProb.data() : nullptr,
+                     hasHexVel ? velProb.data() : nullptr,
+                     hasArtic ? articProb.data() : nullptr);
+            return;
+        }
+
+#if !defined(__EMSCRIPTEN__)
+        uint32_t gen = 0;
+        const bool parallel = useParallelAux && auxWorker.joinable();
+        if (parallel) {
+            auxReqOffset = hasOffset;
+            auxReqHexVel = hasHexVel;
+            auxReqArtic = hasArtic;
+            gen = auxJobGen.fetch_add(1, std::memory_order_release) + 1;
+            auxJobGen.notify_one();
+        }
+#endif
+
+        // Run Primary Brain (Titan 3.89M) concurrently on audio thread!
+        net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
+                 true, hasOffset ? offsetProb.data() : nullptr,
+                 hasHexVel ? stringProb.data() : nullptr,
+                 hasHexVel ? velProb.data() : nullptr,
+                 hasArtic ? articProb.data() : nullptr);
+
+#if !defined(__EMSCRIPTEN__)
+        if (parallel) {
+            // Aux brains (~1.08ms) typically finish BEFORE Titan (~1.50ms) -> 0 wait!
+            for (int spin = 0; spin < 256 && auxDoneGen.load(std::memory_order_acquire) != gen; ++spin) {}
+            while (true) {
+                const uint32_t done = auxDoneGen.load(std::memory_order_acquire);
+                if (done == gen) break;
+                auxDoneGen.wait(done, std::memory_order_acquire);
+            }
+        } else {
+            runAuxBrainsInline(hasOffset, hasHexVel, hasArtic);
+        }
+#else
+        runAuxBrainsInline(hasOffset, hasHexVel, hasArtic);
+#endif
+
+        // Fast exact weighted blend across all active brains
+        const float w0 = primaryWeight;
+        const float w1 = (auxLoaded[0] && auxWeights[0] > 0.0f) ? auxWeights[0] : 0.0f;
+        const float w2 = (auxLoaded[1] && auxWeights[1] > 0.0f) ? auxWeights[1] : 0.0f;
+
+        for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+            const size_t su = static_cast<size_t>(s);
+            frameProb[su] = w0 * frameProb[su]
+                          + (w1 > 0.0f ? w1 * auxOut[0].fp[su] : 0.0f)
+                          + (w2 > 0.0f ? w2 * auxOut[1].fp[su] : 0.0f);
+            onsetProb[su] = w0 * onsetProb[su]
+                          + (w1 > 0.0f ? w1 * auxOut[0].op[su] : 0.0f)
+                          + (w2 > 0.0f ? w2 * auxOut[1].op[su] : 0.0f);
+        }
+        for (int b = 0; b < CausalFrontend::N_BINS; ++b) {
+            const size_t bu = static_cast<size_t>(b);
+            fineProb[bu] = w0 * fineProb[bu]
+                         + (w1 > 0.0f ? w1 * auxOut[0].cp[bu] : 0.0f)
+                         + (w2 > 0.0f ? w2 * auxOut[1].cp[bu] : 0.0f);
+        }
+        if (hasOffset) {
+            const float o1 = (w1 > 0.0f && auxNets[0].hasOffsetHead()) ? w1 : 0.0f;
+            const float o2 = (w2 > 0.0f && auxNets[1].hasOffsetHead()) ? w2 : 0.0f;
+            const float inv = 1.0f / (w0 + o1 + o2);
+            for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+                const size_t su = static_cast<size_t>(s);
+                offsetProb[su] = (w0 * offsetProb[su]
+                               + (o1 > 0.0f ? o1 * auxOut[0].offp[su] : 0.0f)
+                               + (o2 > 0.0f ? o2 * auxOut[1].offp[su] : 0.0f)) * inv;
+            }
+        }
+        if (hasHexVel) {
+            const float h1 = (w1 > 0.0f && auxNets[0].hasHexAndVelHeads()) ? w1 : 0.0f;
+            const float h2 = (w2 > 0.0f && auxNets[1].hasHexAndVelHeads()) ? w2 : 0.0f;
+            const float inv = 1.0f / (w0 + h1 + h2);
+            for (int i = 0; i < CausalFrontend::N_SEMITONES * 6; ++i) {
+                const size_t iu = static_cast<size_t>(i);
+                stringProb[iu] = (w0 * stringProb[iu]
+                               + (h1 > 0.0f ? h1 * auxOut[0].strp[iu] : 0.0f)
+                               + (h2 > 0.0f ? h2 * auxOut[1].strp[iu] : 0.0f)) * inv;
+            }
+            for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+                const size_t su = static_cast<size_t>(s);
+                velProb[su] = (w0 * velProb[su]
+                            + (h1 > 0.0f ? h1 * auxOut[0].velp[su] : 0.0f)
+                            + (h2 > 0.0f ? h2 * auxOut[1].velp[su] : 0.0f)) * inv;
+            }
+        }
+        if (hasArtic) {
+            const float a1 = (w1 > 0.0f && auxNets[0].hasArticHead()) ? w1 : 0.0f;
+            const float a2 = (w2 > 0.0f && auxNets[1].hasArticHead()) ? w2 : 0.0f;
+            const float inv = 1.0f / (w0 + a1 + a2);
+            for (int i = 0; i < CausalFrontend::N_SEMITONES * 4; ++i) {
+                const size_t iu = static_cast<size_t>(i);
+                articProb[iu] = (w0 * articProb[iu]
+                              + (a1 > 0.0f ? a1 * auxOut[0].artp[iu] : 0.0f)
+                              + (a2 > 0.0f ? a2 * auxOut[1].artp[iu] : 0.0f)) * inv;
+            }
+        }
+    }
 
     struct StudioHopFrame {
         std::array<float, CausalFrontend::N_SEMITONES> fp{};

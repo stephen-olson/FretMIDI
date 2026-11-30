@@ -55,11 +55,11 @@ class DecoderConfig:
     offset_hold_frames: int = 2        # consecutive offset-head frames for crisp mute release
     off_hold_frames: int = 2           # crisp release while avoiding 1-frame dropout
     silence_off_frames: int = 2        # crisp silence release (0 stuck notes!)
-    reattack_thresh: float = 0.52      # fresh onset peak on active note -> retrigger (v10 Apex Soup Val-tuned Decoder v9)
+    reattack_thresh: float = 0.48      # fresh onset peak on active note -> retrigger (v12 fast fingerstyle!)
     cross_str_reattack_boost: float = 0.04  # extra re-attack margin ONLY when 1..2 other strings fire
     chord_change_reattack_drop: float = 0.06  # v8: LOWER reattack_thresh when >=3 other strings fire (full chord change!)
-    reattack_min_age_frames: int = 10  # ~58 ms
-    reopen_cooldown_frames: int = 7    # ~40 ms after close before non-reattack reopen
+    reattack_min_age_frames: int = 6   # ~35 ms (allows 16th-note 17 notes/sec rapid same-note fingerpicking!)
+    reopen_cooldown_frames: int = 5    # ~29 ms after close before non-reattack reopen
     min_note_frames: int = 3
     bend_tracking: bool = True
     max_bend_semitones: float = 3.2
@@ -103,6 +103,8 @@ class DecoderConfig:
     studio_mode: bool = False
     artic_legato_boost: float = 0.08
     artic_mute_release_boost: float = 0.06
+    # FretMIDI v12: Co-Strum Chord Completeness Assist (0.0 = off; rescues softer 3rd/4th chord strings during active strums!)
+    chord_strum_frame_drop: float = 0.08
 
 
 @dataclass
@@ -337,6 +339,7 @@ def decode_predictions(
     prev_frame = np.zeros(N_SEMITONES, dtype=np.float32)
     last_closed_frame = np.full(N_SEMITONES, -1000, dtype=np.int32)
     last_drop_frame = np.full(N_SEMITONES, -1000, dtype=np.int32)
+    last_picked_strum_frame = -1000
     low_end = int(np.clip(cfg.low_pitch_cutoff_midi - MIDI_MIN + 1, 0, N_SEMITONES))
     hand_fret = 3.0
     hand_conf = 0.0 if cfg.adaptive_hand else 1.0
@@ -570,6 +573,17 @@ def decode_predictions(
         # 2. Detect confirmed new note onsets
         # ------------------------------------------------------------------
         if cur_rms >= cfg.noise_gate_rms:
+            recent_strum = (last_picked_strum_frame >= 0 and (t - last_picked_strum_frame) <= 5)
+            n_strum_anchors = 0
+            first_strum_anchor_s = -1
+            if cfg.chord_strum_frame_drop > 0.0 and max_v > 1 and not recent_strum:
+                for s_chk in range(N_SEMITONES):
+                    if s_chk not in exact_claimed and float(o_mem[s_chk]) >= cfg.onset_thresh and float(fp[s_chk]) >= cfg.frame_on_thresh:
+                        if first_strum_anchor_s < 0:
+                            first_strum_anchor_s = s_chk
+                        n_strum_anchors += 1
+                        if n_strum_anchors >= 2:
+                            break
             candidates: List[Tuple[float, int, bool, float]] = []
             for s in range(N_SEMITONES):
                 if s in exact_claimed:
@@ -637,12 +651,24 @@ def decode_predictions(
                     and f_val >= float(prev_frame[s]) - 0.02
                 )
 
+                in_strum_for_s = (
+                    (cfg.chord_strum_frame_drop > 0.0 and max_v > 1)
+                    and (recent_strum or n_strum_anchors >= 2 or (n_strum_anchors == 1 and first_strum_anchor_s != s))
+                )
+                strum_assist_ok = (
+                    in_strum_for_s
+                    and o_val >= (cfg.onset_thresh + 0.04)
+                    and f_val >= (cfg.frame_on_thresh - cfg.chord_strum_frame_drop)
+                    and f_val >= float(prev_frame[s]) - 0.02
+                )
+
                 picked_ready = (
                     (
                         o_val >= cfg.onset_thresh
                         and (
                             frame_streak[s] >= cfg.confirm_frames
                             or fast_joint_ok
+                            or strum_assist_ok
                             or (frame_streak[s] >= 1 and o_val >= cfg.fast_onset_thresh and f_val >= cfg.frame_on_thresh + 0.04)
                             or (o_val >= 0.88 and f_val >= 0.82)
                         )
@@ -838,6 +864,8 @@ def decode_predictions(
                 accepted_batch.append((score, s, is_legato, o_val))
                 picked_this_frame.add(s)
                 active_or_picked.add(s)
+                if not is_legato:
+                    last_picked_strum_frame = t
 
             # Optimal 1-Note-Per-Physical-String Bipartite Assignment + Causal Hand-Position & Chord-Span Prior!
             if accepted_batch:
@@ -922,6 +950,7 @@ def decode_predictions(
                         )
                     )
         else:
+            last_picked_strum_frame = -1000
             frame_streak[:] = 0
             legato_streak[:] = 0
             hopo_streak[:] = 0

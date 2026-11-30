@@ -1305,7 +1305,13 @@ class CausalGuitarNetV10(CausalGuitarNetV9):
 
 def build_model(arch_version: int = 1, c_fine: int = 40, c_semi: int = 64, c_in: int = N_CHANNELS) -> nn.Module:
     if arch_version == 9:
-        return CausalGuitarNetV10(c_in=N_CHANNELS_V6 if c_in == N_CHANNELS else c_in, c_fine=c_fine, c_semi=c_semi)
+        c_in_eff = N_CHANNELS_V6 if c_in == N_CHANNELS else c_in
+        if c_semi >= 192:
+            return CausalGuitarNetV10(
+                c_in=c_in_eff, c_fine=c_fine, c_semi=c_semi,
+                c_skip=32, num_heads=12, n_late_attn=5,
+            )
+        return CausalGuitarNetV10(c_in=c_in_eff, c_fine=c_fine, c_semi=c_semi)
     if arch_version == 8:
         return CausalGuitarNetV9(c_in=N_CHANNELS_V6 if c_in == N_CHANNELS else c_in, c_fine=c_fine, c_semi=c_semi)
     if arch_version == 7:

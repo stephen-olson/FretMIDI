@@ -1318,7 +1318,7 @@ int main(int argc, char** argv) {
             std::cout << "[PASS] Decoder v8 unit tests: 15-zone causal HMM hand tracker & rapid-rise electric legato catcher!\n";
         }
 
-        // 12e. Built-In Zero-Allocation MPE Studio Audition Synth unit test (Off/Rhodes/LushPad/SubBass)
+        // 12e. Built-In Zero-Allocation MPE Multi-Layer Studio Synth (Off/Rhodes/LushPad/SubBass/Vangelis/EtherealCat + Multi-Layer)
         {
             PreviewSynth syn;
             syn.prepare(44100.0);
@@ -1333,10 +1333,19 @@ int main(int argc, char** argv) {
                 std::cerr << "FAIL: PreviewSynth Off patch emitted non-zero audio!\n";
                 return 1;
             }
-            // All 3 musical patches must produce bounded finite stereo audio on 6-string MPE chords + bends!
-            for (int p = 1; p <= 3; ++p) {
+            // All 5 individual patches + Vangelis|Cat + All 5 stacked simultaneously must produce bounded finite stereo audio!
+            const uint32_t testMasks[7] = {
+                PreviewSynth::MaskRhodes,
+                PreviewSynth::MaskLushPad,
+                PreviewSynth::MaskSubBass,
+                PreviewSynth::MaskVangelis,
+                PreviewSynth::MaskEtherealCat,
+                PreviewSynth::MaskVangelis | PreviewSynth::MaskEtherealCat,
+                PreviewSynth::MaskAll,
+            };
+            for (int mi = 0; mi < 7; ++mi) {
                 syn.reset();
-                syn.setPatch(static_cast<PreviewSynth::Patch>(p));
+                syn.setPatchMask(testMasks[mi]);
                 syn.setPitchBendRange(48);
                 const int chord[6] = {40, 47, 52, 56, 59, 64};
                 for (int k = 0; k < 6; ++k) {
@@ -1346,19 +1355,19 @@ int main(int argc, char** argv) {
                     syn.handleMidiEvent({MidiStateMachine::EventType::NoteOn, 2 + k, chord[k], 105, k});
                 }
                 float peak = 0.0f;
-                for (int blk = 0; blk < 20; ++blk) {
+                for (int blk = 0; blk < 28; ++blk) {
                     outL.fill(0.0f); outR.fill(0.0f);
                     syn.renderAndAdd(outL.data(), outR.data(), 256);
                     for (int i = 0; i < 256; ++i) {
                         if (!std::isfinite(outL[i]) || !std::isfinite(outR[i])) {
-                            std::cerr << "FAIL: PreviewSynth patch " << p << " produced NaN/Inf!\n";
+                            std::cerr << "FAIL: PreviewSynth mask " << testMasks[mi] << " produced NaN/Inf!\n";
                             return 1;
                         }
                         peak = std::max(peak, std::max(std::abs(outL[i]), std::abs(outR[i])));
                     }
                 }
                 if (peak < 0.02f || peak > 1.001f) {
-                    std::cerr << "FAIL: PreviewSynth patch " << p << " out-of-range peak=" << peak << "\n";
+                    std::cerr << "FAIL: PreviewSynth mask " << testMasks[mi] << " out-of-range peak=" << peak << "\n";
                     return 1;
                 }
                 syn.allNotesOff();
@@ -1367,13 +1376,13 @@ int main(int argc, char** argv) {
                     syn.renderAndAdd(outL.data(), outR.data(), 256);
                 }
                 float tailPeak = 0.0f;
-                for (int i = 0; i < 256; ++i) tailPeak = std::max(tailPeak, std::abs(outL[i]));
+                for (int i = 0; i < 256; ++i) tailPeak = std::max(tailPeak, std::max(std::abs(outL[i]), std::abs(outR[i])));
                 if (tailPeak > 1e-3f) {
-                    std::cerr << "FAIL: PreviewSynth patch " << p << " stuck voice after allNotesOff! tail=" << tailPeak << "\n";
+                    std::cerr << "FAIL: PreviewSynth mask " << testMasks[mi] << " stuck voice/tail after allNotesOff! tail=" << tailPeak << "\n";
                     return 1;
                 }
             }
-            std::cout << "[PASS] Built-In Zero-Alloc MPE Studio Synth (Off/WarmRhodes/LushPad/SubBass, 6-string MPE + clean release)!\n";
+            std::cout << "[PASS] Built-In Zero-Alloc Multi-Layer Synth (Rhodes/Pad/Bass/Vangelis/EtherealCat + Multi-Layer + clean release)!\n";
         }
 
         // 12f. FretMIDI v10: 5-Sec "Learn My Guitar" Fingerprint Wizard + GuitarProfile + Articulation-Aware + Studio Mode!

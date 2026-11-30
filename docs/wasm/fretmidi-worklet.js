@@ -75,6 +75,9 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
       case 'patch':
         this.mod._fm_set_patch(msg.value | 0);
         break;
+      case 'patchMask':
+        this.mod._fm_set_patch_mask(msg.value | 0);
+        break;
       case 'studio':
         this.mod._fm_set_studio(msg.value ? 1 : 0);
         break;
@@ -161,9 +164,10 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
       this._emitMidi(nEv);
     }
 
-    // Stream lightweight 40-float fretboard telemetry at ~30 fps (every 12 blocks @ 48kHz)
+    // Stream lightweight 40-float fretboard telemetry IMMEDIATELY on any note event (0-block visual lag!)
+    // plus every 3 blocks (~8 ms / 125 Hz) for ultra-smooth pitch bends & level meter.
     this.frameCounter++;
-    if (this.frameCounter >= 12) {
+    if (nEv > 0 || this.frameCounter >= 3) {
       this.frameCounter = 0;
       const tIdx = this.telemPtr >> 2;
       const snap = new Float32Array(40);

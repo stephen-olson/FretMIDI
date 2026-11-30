@@ -106,11 +106,13 @@ int main(int argc, char** argv) {
 
     std::unique_ptr<FretMIDIEditor> editor(static_cast<FretMIDIEditor*>(proc.createEditor()));
 
-    // 1. Simple Studio View — Live 6/6 Open E Major Virtual Hexaphonic Chord + Studio Mode + Built-In Rhodes Synth!
+    // 1. Simple Studio View — Live 6/6 Open E Major Virtual Hexaphonic Chord + Studio Mode + Layered Rhodes + Cat!
     setParam("hexStringMpe", 1.0f);
     setParam("emitTimbre", 1.0f);
     setParam("studioMode", 1.0f);         // Show Studio +12ms badge!
-    setParam("previewSynthPatch", 1.0f);  // Warm Rhodes
+    setParam("synthRhodes", 1.0f);        // Warm Rhodes
+    setParam("synthVangelis", 1.0f);      // + Vangelis CS-80
+    setParam("synthCat", 1.0f);           // + Ethereal Cat layered!
     // Feed up to t=0.62s (middle of Chord 0: full 6/6 Open E Major ringing cleanly!)
     feedAudio(proc, chordWav, wavSr, static_cast<size_t>(wavSr * 0.62));
     editor->syncForSnapshot(false);
@@ -164,7 +166,10 @@ int main(int argc, char** argv) {
     proc.prepareToPlay(static_cast<double>(wavSr), 128);
     setParam("hexStringMpe", 1.0f);
     setParam("studioMode", 0.0f);
-    setParam("previewSynthPatch", 2.0f);  // Lush Pad
+    setParam("synthRhodes", 0.0f);
+    setParam("synthPad", 1.0f);           // Lush Pad
+    setParam("synthVangelis", 1.0f);      // + Vangelis
+    setParam("synthCat", 0.0f);
     setParam("bassOctave", 1.0f);
     setParam("scaleType", 2.0f);     // Minor
     setParam("scaleRoot", 4.0f);     // E

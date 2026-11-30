@@ -129,6 +129,7 @@ private:
         std::atomic<float>* virtualMpeOut{nullptr};
         std::atomic<float>* dryThru{nullptr};
         std::atomic<float>* previewSynthPatch{nullptr};
+        std::array<std::atomic<float>*, 5> synthLayer{};
         std::atomic<float>* inputGainDb{nullptr};
         std::atomic<float>* octaveShift{nullptr};
         std::atomic<float>* velocityMode{nullptr};

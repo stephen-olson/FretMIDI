@@ -39,10 +39,30 @@ juce_add_plugin(FretMIDI
 target_sources(FretMIDI PRIVATE
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
+    src/dsp/ModelWeightsBin.cpp
+)
+
+set(FRETMIDI_PRIMARY_BIN "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/model_weights.bin")
+set(FRETMIDI_AUX0_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/docs/wasm/fretmidi_browser.fmw")
+set(FRETMIDI_AUX1_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/model_weights_v11.bin")
+set(FRETMIDI_HAS_AUX0 1)
+set(FRETMIDI_HAS_AUX1 0)
+
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ModelWeightsPaths.h"
+"#pragma once
+#define FRETMIDI_PRIMARY_BIN \"${FRETMIDI_PRIMARY_BIN}\"
+#define FRETMIDI_AUX0_BIN    \"${FRETMIDI_AUX0_BIN}\"
+#define FRETMIDI_AUX1_BIN    \"${FRETMIDI_AUX1_BIN}\"
+#define FRETMIDI_HAS_AUX0    ${FRETMIDI_HAS_AUX0}
+#define FRETMIDI_HAS_AUX1    ${FRETMIDI_HAS_AUX1}
+")
+set_source_files_properties(src/dsp/ModelWeightsBin.cpp PROPERTIES
+    OBJECT_DEPENDS "${FRETMIDI_PRIMARY_BIN};${FRETMIDI_AUX0_BIN}"
 )
 
 target_include_directories(FretMIDI PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_BINARY_DIR}
 )
 
 target_compile_definitions(FretMIDI PUBLIC
@@ -71,14 +91,14 @@ target_link_libraries(FretMIDI
 # Zero-Dependency Headless C++ Parity Tests & Ground-Truth Benchmark CLI
 # (Compiles in <2s without JUCE so we can verify C++ engine directly!)
 # ============================================================================
-add_executable(FretMIDIParityTests tests/ParityAndUnitTests.cpp)
-target_include_directories(FretMIDIParityTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_executable(FretMIDIParityTests tests/ParityAndUnitTests.cpp src/dsp/ModelWeightsBin.cpp)
+target_include_directories(FretMIDIParityTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(FretMIDIParityTests PRIVATE ACCELERATE_NEW_LAPACK=1)
 target_compile_options(FretMIDIParityTests PRIVATE -O3 -Wall -Wextra)
 target_link_libraries(FretMIDIParityTests PRIVATE "-framework Accelerate")
 
-add_executable(FretMIDIBenchCLI tests/BenchCLI.cpp)
-target_include_directories(FretMIDIBenchCLI PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_executable(FretMIDIBenchCLI tests/BenchCLI.cpp src/dsp/ModelWeightsBin.cpp)
+target_include_directories(FretMIDIBenchCLI PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(FretMIDIBenchCLI PRIVATE ACCELERATE_NEW_LAPACK=1)
 target_compile_options(FretMIDIBenchCLI PRIVATE -O3 -Wall -Wextra)
 target_link_libraries(FretMIDIBenchCLI PRIVATE "-framework Accelerate")
@@ -88,8 +108,9 @@ target_sources(FretMIDISnapshot PRIVATE
     tests/UISnapshot.cpp
     src/PluginProcessor.cpp
     src/PluginEditor.cpp
+    src/dsp/ModelWeightsBin.cpp
 )
-target_include_directories(FretMIDISnapshot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(FretMIDISnapshot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(FretMIDISnapshot PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0

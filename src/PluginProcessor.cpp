@@ -135,6 +135,12 @@ FretMIDIProcessor::FretMIDIProcessor()
     params.virtualMpeOut     = apvts.getRawParameterValue("virtualMpeOut");
     params.dryThru           = apvts.getRawParameterValue("dryThru");
     params.previewSynthPatch = apvts.getRawParameterValue("previewSynthPatch");
+    static constexpr const char* kSynthLayerIds[5] = {
+        "synthRhodes", "synthPad", "synthBass", "synthVangelis", "synthCat"
+    };
+    for (int i = 0; i < 5; ++i) {
+        params.synthLayer[static_cast<size_t>(i)] = apvts.getRawParameterValue(kSynthLayerIds[i]);
+    }
     params.inputGainDb       = apvts.getRawParameterValue("inputGainDb");
     params.octaveShift   = apvts.getRawParameterValue("octaveShift");
     params.velocityMode  = apvts.getRawParameterValue("velocityMode");
@@ -150,7 +156,19 @@ FretMIDIProcessor::FretMIDIProcessor()
     }
 
     engine.loadWeights(fretmidi::MODEL_WEIGHTS_DATA, fretmidi::MODEL_WEIGHTS_SIZE);
+    if (fretmidi::AUX_WEIGHTS_0_DATA != nullptr && fretmidi::AUX_WEIGHTS_0_SIZE > 0) {
+        engine.loadAuxBrain(0, fretmidi::AUX_WEIGHTS_0_DATA, fretmidi::AUX_WEIGHTS_0_SIZE, 0.35f);
+    }
+    if (fretmidi::AUX_WEIGHTS_1_DATA != nullptr && fretmidi::AUX_WEIGHTS_1_SIZE > 0) {
+        engine.loadAuxBrain(1, fretmidi::AUX_WEIGHTS_1_DATA, fretmidi::AUX_WEIGHTS_1_SIZE, 0.25f);
+    }
     loadGuitarProfileFromDisk();
+
+    if (wrapperType == wrapperType_Standalone) {
+        if (auto* pRh = apvts.getParameter("synthRhodes")) {
+            pRh->setValueNotifyingHost(1.0f);
+        }
+    }
 
 #if JUCE_MAC
     getSharedMpePort().acquire();
@@ -408,7 +426,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretMIDIProcessor::createPar
 
     p.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"previewSynthPatch", 1}, "Built-In Synth",
-        juce::StringArray{"Off (MIDI Only)", "Warm Rhodes", "Lush Pad", "Sub Bass"}, 0));
+        juce::StringArray{"Off (MIDI Only)", "Warm Rhodes", "Lush Pad", "Sub Bass", "Vangelis", "Ethereal Cat"}, 0));
+
+    p.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{"synthRhodes", 1}, "Synth: Warm Rhodes", false));
+    p.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{"synthPad", 1}, "Synth: Lush Pad", false));
+    p.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{"synthBass", 1}, "Synth: Sub Bass", false));
+    p.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{"synthVangelis", 1}, "Synth: Vangelis", false));
+    p.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{"synthCat", 1}, "Synth: Ethereal Cat", false));
 
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"inputGainDb", 1}, "Input Gain (dB)",
@@ -528,7 +557,10 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.offsetThresh = std::clamp(0.54f + delta * 0.4f, 0.42f, 0.90f);
     cfg.fastOnsetThresh = std::clamp(0.52f + delta * 0.7f, 0.30f, 0.86f);
     cfg.legatoFrameThresh = std::clamp(0.90f + delta * 0.6f, 0.60f, 0.98f);
-    cfg.reattackThresh = std::clamp(0.52f + delta * 0.8f, 0.28f, 0.86f);
+    cfg.reattackThresh = std::clamp(0.48f + delta * 0.8f, 0.28f, 0.86f);
+    cfg.reattackMinAgeFrames = 6;
+    cfg.reopenCooldownFrames = 5;
+    cfg.chordStrumFrameDrop = 0.08f;
     cfg.crossStrReattackBoost = 0.04f;
     cfg.chordChangeReattackDrop = 0.06f;
     cfg.offHoldFrames = 2;
@@ -640,8 +672,14 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     }
 
     engine.setConfig(cfg);
-    int synthIdx = std::clamp(static_cast<int>(params.previewSynthPatch->load(std::memory_order_relaxed)), 0, 3);
-    previewSynth.setPatch(static_cast<fretmidi::PreviewSynth::Patch>(synthIdx));
+    uint32_t synthMask = 0u;
+    for (int i = 0; i < 5; ++i) {
+        if (params.synthLayer[static_cast<size_t>(i)] != nullptr &&
+            params.synthLayer[static_cast<size_t>(i)]->load(std::memory_order_relaxed) > 0.5f) {
+            synthMask |= (1u << static_cast<unsigned>(i));
+        }
+    }
+    previewSynth.setPatchMask(synthMask);
     previewSynth.setPitchBendRange(cfg.pitchBendRange);
 }
 
@@ -805,8 +843,8 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         for (int ch = numInCh; ch < numOutCh; ++ch) buffer.clear(ch, 0, numSamples);
     }
 
-    // Built-in Zero-Latency MPE Studio Audition Synth (sample-accurate event interleaving, 0 allocs!)
-    if (previewSynth.getPatch() != fretmidi::PreviewSynth::Patch::Off && numOutCh >= 1) {
+    // Built-in Zero-Latency MPE Multi-Layer Studio Synth (sample-accurate event interleaving, 0 allocs!)
+    if (previewSynth.isEnabled() && numOutCh >= 1) {
         float* outL = buffer.getWritePointer(0);
         float* outR = (numOutCh >= 2) ? buffer.getWritePointer(1) : nullptr;
         int curSamp = 0;
@@ -943,6 +981,22 @@ void FretMIDIProcessor::setStateInformation(const void* data, int sizeInBytes) {
             xml->removeChildElement(gp, true);
         }
         apvts.replaceState(juce::ValueTree::fromXml(*xml));
+        // Migrate legacy single-patch states cleanly onto the new multi-layer synth switches
+        bool anyLayer = false;
+        static constexpr const char* kSynthIds[5] = {
+            "synthRhodes", "synthPad", "synthBass", "synthVangelis", "synthCat"
+        };
+        for (int i = 0; i < 5; ++i) {
+            if (*apvts.getRawParameterValue(kSynthIds[i]) > 0.5f) anyLayer = true;
+        }
+        if (!anyLayer) {
+            int legacy = std::clamp(static_cast<int>(*apvts.getRawParameterValue("previewSynthPatch")), 0, 5);
+            if (legacy >= 1 && legacy <= 5) {
+                if (auto* lp = apvts.getParameter(kSynthIds[legacy - 1])) {
+                    lp->setValueNotifyingHost(1.0f);
+                }
+            }
+        }
     }
 }
 

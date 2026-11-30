@@ -83,17 +83,17 @@ private:
     juce::TextButton learnResetButton{"Reset Profile"};
     bool showAdvanced{false};
 
-    // Core Simple-View Controls (Row 1: Input/Gate/Sens/Built-In Synth/Hear Guitar)
+    // Core Simple-View Controls (Row 1: Input/Gate/Sens/Multi-Layer Synths/Hear Guitar)
     juce::Slider inputGainSlider;
     juce::Slider gateSlider;
     juce::Slider sensSlider;
-    juce::ComboBox synthPatchBox;
+    std::array<juce::TextButton, 5> synthPills;
     juce::ToggleButton dryThruButton{"Hear Guitar"};
 
     juce::Label gainLabel{"", "INPUT GAIN"};
     juce::Label gateLabel{"", "NOISE GATE"};
     juce::Label sensLabel{"", "SENSITIVITY"};
-    juce::Label synthLabel{"", "BUILT-IN SYNTH"};
+    juce::Label synthLabel{"", "SYNTHS (LAYER ANY)"};
 
     // Simple-View Performance Strip (Row 2: Octave Shift, Velocity Feel, BASS OCT, Smart Sustain Hold, Slide)
     juce::Label octaveLabel{"", "OCTAVE SHIFT"};
@@ -148,9 +148,10 @@ private:
 
     std::unique_ptr<ComboAtt> modeAtt, tuningAtt, splitZoneAtt, inputProfileAtt;
     std::unique_ptr<ComboAtt> bendModeAtt, bendRangeAtt, deadzoneAtt, midiChannelAtt;
-    std::unique_ptr<ComboAtt> scaleTypeAtt, scaleRootAtt, pressureModeAtt, synthPatchAtt;
+    std::unique_ptr<ComboAtt> scaleTypeAtt, scaleRootAtt, pressureModeAtt;
     std::unique_ptr<SliderAtt> gateAtt, sensAtt, gainAtt;
     std::unique_ptr<ButtonAtt> dryThruAtt, timbreAtt, hexMpeAtt, virtualMpeAtt;
+    std::array<std::unique_ptr<ButtonAtt>, 5> synthLayerAtt;
 
     // Live UI telemetry cache (updated at 30 Hz on message thread)
     std::array<FretMIDIProcessor::VoiceUI, fretmidi::MidiStateMachine::MAX_VOICES> cachedVoices{};
@@ -171,6 +172,7 @@ private:
     bool cachedSustainActive{false};
     bool cachedTunerMode{false};
     bool cachedBassOctEnabled{false};
+    uint32_t cachedSynthMask{0u};
     int cachedOctaveIdx{2};
     int cachedVelocityIdx{0};
     int cachedTuningIdx{0};

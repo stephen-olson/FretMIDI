@@ -89,6 +89,9 @@ int main(int argc, char** argv) {
 
     std::string wavPath = argv[1];
     std::string extWeightsPath;
+    std::string aux0Path, aux1Path;
+    float aux0W = 0.35f, aux1W = 0.25f;
+    bool useEmbeddedAux = true;
     bool monoMode = false;
     float gateDb = -58.4f;  // Matches v8 Cycle-2 Val-tuned noiseGateRms=0.0012f
     float sens = 0.50f;
@@ -106,13 +109,21 @@ int main(int argc, char** argv) {
     float rapidFrameOverride = -1.0f;
     float rapidDeltaOverride = -1.0f;
     float rapidOnsetOverride = -1.0f;
+    int reattackAgeOverride = -1;
+    int reopenCooldownOverride = -1;
+    float chordStrumDropOverride = -1.0f;
+    float fastFrameOnOverride = -1.0f;
+    float fastJointSumOverride = -1.0f;
     bool studioMode = false;
 
     for (int i = 2; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--mono") monoMode = true;
         else if (arg == "--studio") studioMode = true;
+        else if (arg == "--no-aux") useEmbeddedAux = false;
         else if (arg == "--weights" && i + 1 < argc) extWeightsPath = argv[++i];
+        else if (arg == "--aux0" && i + 2 < argc) { aux0Path = argv[++i]; aux0W = std::stof(argv[++i]); }
+        else if (arg == "--aux1" && i + 2 < argc) { aux1Path = argv[++i]; aux1W = std::stof(argv[++i]); }
         else if (arg == "--gate-db" && i + 1 < argc) gateDb = std::stof(argv[++i]);
         else if (arg == "--sens" && i + 1 < argc) sens = std::stof(argv[++i]);
         else if (arg == "--min-midi" && i + 1 < argc) minMidi = std::stoi(argv[++i]);
@@ -122,6 +133,11 @@ int main(int argc, char** argv) {
         else if (arg == "--offset" && i + 1 < argc) offsetOverride = std::stof(argv[++i]);
         else if (arg == "--legato" && i + 1 < argc) legatoOverride = std::stof(argv[++i]);
         else if (arg == "--reattack" && i + 1 < argc) reattackOverride = std::stof(argv[++i]);
+        else if (arg == "--reattack-age" && i + 1 < argc) reattackAgeOverride = std::stoi(argv[++i]);
+        else if (arg == "--reopen-cooldown" && i + 1 < argc) reopenCooldownOverride = std::stoi(argv[++i]);
+        else if (arg == "--chord-strum-drop" && i + 1 < argc) chordStrumDropOverride = std::stof(argv[++i]);
+        else if (arg == "--fast-frame-on" && i + 1 < argc) fastFrameOnOverride = std::stof(argv[++i]);
+        else if (arg == "--fast-joint-sum" && i + 1 < argc) fastJointSumOverride = std::stof(argv[++i]);
         else if (arg == "--confirm" && i + 1 < argc) confirmOverride = std::stoi(argv[++i]);
         else if (arg == "--oct-confirm" && i + 1 < argc) octConfirmOverride = std::stoi(argv[++i]);
         else if (arg == "--hmm-hand" && i + 1 < argc) hmmHandOverride = std::stoi(argv[++i]);
@@ -139,19 +155,41 @@ int main(int argc, char** argv) {
     }
 
     GuitarMidiEngine engine;
-    if (!extWeightsPath.empty()) {
-        std::ifstream wf(extWeightsPath, std::ios::binary | std::ios::ate);
-        if (!wf) { std::cerr << "Failed to open weights: " << extWeightsPath << "\n"; return 1; }
-        std::vector<uint8_t> wb(static_cast<size_t>(wf.tellg()));
+    auto loadBin = [](const std::string& p, std::vector<uint8_t>& out) -> bool {
+        std::ifstream wf(p, std::ios::binary | std::ios::ate);
+        if (!wf) return false;
+        out.resize(static_cast<size_t>(wf.tellg()));
         wf.seekg(0);
-        wf.read(reinterpret_cast<char*>(wb.data()), static_cast<std::streamsize>(wb.size()));
-        if (!engine.loadWeights(wb.data(), wb.size())) {
+        return static_cast<bool>(wf.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size())));
+    };
+    if (!extWeightsPath.empty()) {
+        std::vector<uint8_t> wb;
+        if (!loadBin(extWeightsPath, wb) || !engine.loadWeights(wb.data(), wb.size())) {
             std::cerr << "Failed to load external weights: " << extWeightsPath << "\n";
             return 1;
         }
     } else if (!engine.loadWeights(MODEL_WEIGHTS_DATA, MODEL_WEIGHTS_SIZE)) {
         std::cerr << "Failed to load embedded weights\n";
         return 1;
+    } else if (useEmbeddedAux) {
+        if (AUX_WEIGHTS_0_DATA != nullptr && AUX_WEIGHTS_0_SIZE > 0) {
+            engine.loadAuxBrain(0, AUX_WEIGHTS_0_DATA, AUX_WEIGHTS_0_SIZE, aux0W);
+        }
+        if (AUX_WEIGHTS_1_DATA != nullptr && AUX_WEIGHTS_1_SIZE > 0) {
+            engine.loadAuxBrain(1, AUX_WEIGHTS_1_DATA, AUX_WEIGHTS_1_SIZE, aux1W);
+        }
+    }
+    if (!aux0Path.empty()) {
+        std::vector<uint8_t> wb;
+        if (!loadBin(aux0Path, wb) || !engine.loadAuxBrain(0, wb.data(), wb.size(), aux0W)) {
+            std::cerr << "Failed to load aux0 weights: " << aux0Path << "\n"; return 1;
+        }
+    }
+    if (!aux1Path.empty()) {
+        std::vector<uint8_t> wb;
+        if (!loadBin(aux1Path, wb) || !engine.loadAuxBrain(1, wb.data(), wb.size(), aux1W)) {
+            std::cerr << "Failed to load aux1 weights: " << aux1Path << "\n"; return 1;
+        }
     }
 
     constexpr int kBlockSize = 128;
@@ -182,6 +220,11 @@ int main(int argc, char** argv) {
     if (rapidFrameOverride >= 0.0f) cfg.rapidRiseFrameThresh = rapidFrameOverride;
     if (rapidDeltaOverride >= 0.0f) cfg.rapidRiseDelta = rapidDeltaOverride;
     if (rapidOnsetOverride >= 0.0f) cfg.rapidRiseOnsetMin = rapidOnsetOverride;
+    if (reattackAgeOverride >= 1) cfg.reattackMinAgeFrames = reattackAgeOverride;
+    if (reopenCooldownOverride >= 1) cfg.reopenCooldownFrames = reopenCooldownOverride;
+    if (chordStrumDropOverride >= 0.0f) cfg.chordStrumFrameDrop = chordStrumDropOverride;
+    if (fastFrameOnOverride >= 0.0f) cfg.fastFrameOnThresh = fastFrameOnOverride;
+    if (fastJointSumOverride >= 0.0f) cfg.fastJointSum = fastJointSumOverride;
     cfg.minMidiNote = minMidi;
     cfg.studioMode = studioMode;
     cfg.bendMode = MidiStateMachine::BendMode::MPE;

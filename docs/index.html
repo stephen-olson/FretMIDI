@@ -93,16 +93,18 @@
   .meter-fill { height: 100%; width: 0%; background: var(--accent); transition: width 40ms linear; }
 
   .controls {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px;
+    display: grid; grid-template-columns: 1.55fr 0.72fr 1fr 1fr; gap: 12px;
   }
+  @media (max-width: 760px) { .controls { grid-template-columns: 1fr; } }
   .ctrl label {
     display: block; font-size: 0.72rem; font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.06em; color: var(--muted); margin-bottom: 6px;
   }
   .seg { display: flex; gap: 5px; }
   .seg button {
-    flex: 1; padding: 7px 8px; border-radius: 8px; font-size: 0.8rem; font-weight: 650;
+    flex: 1; padding: 7px 6px; border-radius: 8px; font-size: 0.78rem; font-weight: 650;
     background: var(--panel2); color: var(--soft); border: 1px solid var(--border); cursor: pointer;
+    white-space: nowrap;
   }
   .seg button.active { border-color: var(--accent); color: var(--accent); background: rgba(45,212,191,0.1); }
   select {
@@ -174,12 +176,13 @@
 
       <div class="controls">
         <div class="ctrl">
-          <label>Synth Sound</label>
+          <label>Synths (Click Multiple to Layer)</label>
           <div class="seg" id="patchSeg">
-            <button data-patch="1" class="active">Rhodes</button>
-            <button data-patch="2">Pad</button>
-            <button data-patch="3">Bass</button>
-            <button data-patch="0">Off</button>
+            <button data-bit="1" class="active">Rhodes</button>
+            <button data-bit="2">Pad</button>
+            <button data-bit="4">Bass</button>
+            <button data-bit="8">Vangelis</button>
+            <button data-bit="16">Cat</button>
           </div>
         </div>
 
@@ -240,7 +243,7 @@
 
   let audioCtx = null, worklet = null, micStream = null, micSrc = null, demoSrc = null;
   let wasmBuf = null, weightsBuf = null, midiAccess = null, midiOut = null;
-  let live = false, demo = false, dry = false;
+  let live = false, demo = false, dry = false, patchMask = 1;
   let telem = new Float32Array(40);
 
   const setStatus = (state, msg) => {
@@ -310,7 +313,7 @@
       if (!w.ok || !m.ok) throw new Error('Engine files failed to load.');
       [wasmBuf, weightsBuf] = await Promise.all([w.arrayBuffer(), m.arrayBuffer()]);
     }
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 0 });
     await audioCtx.audioWorklet.addModule('wasm/fretmidi-worklet.js');
     worklet = new AudioWorkletNode(audioCtx, 'fretmidi-processor', {
       numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
@@ -325,6 +328,7 @@
       const wc = wasmBuf.slice(0), mc = weightsBuf.slice(0);
       worklet.port.postMessage({ type: 'init', wasmBytes: wc, weightsBytes: mc }, [wc, mc]);
     });
+    worklet.port.postMessage({ type: 'patchMask', value: patchMask });
     btnPanic.disabled = false;
   }
 
@@ -380,6 +384,7 @@
         audio: {
           deviceId: id ? { exact: id } : undefined,
           echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+          latency: { ideal: 0.005 },
         }
       });
       await refreshInputs();
@@ -499,11 +504,12 @@
     worklet?.port.postMessage({ type: 'dryThru', value: dry });
   };
   $('patchSeg').onclick = (e) => {
-    const b = e.target.closest('button[data-patch]');
+    const b = e.target.closest('button[data-bit]');
     if (!b) return;
-    $('patchSeg').querySelectorAll('button').forEach(x => x.classList.remove('active'));
-    b.classList.add('active');
-    worklet?.port.postMessage({ type: 'patch', value: Number(b.dataset.patch) });
+    const bit = Number(b.dataset.bit) | 0;
+    patchMask ^= bit;
+    b.classList.toggle('active', (patchMask & bit) !== 0);
+    worklet?.port.postMessage({ type: 'patchMask', value: patchMask });
   };
   $('modeSeg').onclick = (e) => {
     const b = e.target.closest('button[data-studio]');

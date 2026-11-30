@@ -520,15 +520,21 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     styleSlider(inputGainSlider, gainLabel, " dB");
     styleSlider(gateSlider, gateLabel, " dB");
     styleSlider(sensSlider, sensLabel, "");
-    for (int i = 0; i < 4; ++i) {
-        static constexpr const char* kSynthItems[4] = {"Off (MIDI Only)", "Warm Rhodes", "Lush Pad", "Sub Bass"};
-        synthPatchBox.addItem(kSynthItems[i], i + 1);
+    static constexpr const char* kSynthLabels[5] = {"Rhodes", "Pad", "Bass", "Vangelis", "Cat"};
+    static constexpr const char* kSynthTips[5] = {
+        "Warm Rhodes: classic FM electric piano bell tines + stereo auto-pan.",
+        "Lush Pad: 3-osc analog pad modulated by Slide CC74 & MPE Pressure.",
+        "Sub Bass: deep octave-down analog bass foundation.",
+        "Vangelis CS-80: sweeping Blade Runner resonant synth brass + hall shimmer.",
+        "Ethereal Cat: heavenly musical feline meows + +12st angelic shimmer halo!"
+    };
+    for (int i = 0; i < 5; ++i) {
+        auto& sb = synthPills[static_cast<size_t>(i)];
+        sb.setButtonText(kSynthLabels[i]);
+        sb.setClickingTogglesState(true);
+        sb.setTooltip(juce::String(kSynthTips[i]) + " (Click multiple synths to layer at once!)");
+        addAndMakeVisible(sb);
     }
-    synthPatchBox.setColour(juce::ComboBox::textColourId, kTextMain);
-    synthPatchBox.setTooltip(
-        "Built-In Zero-Latency Studio Synth: hear Warm Rhodes, Lush MPE Pad, or Sub Bass straight out of FretMIDI "
-        "without setting up DAW routing! Leave Off when driving Ableton instruments.");
-    addAndMakeVisible(synthPatchBox);
     styleLabelVisible(synthLabel);
     addAndMakeVisible(dryThruButton);
 
@@ -679,7 +685,13 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     gainAtt = std::make_unique<SliderAtt>(apvts, "inputGainDb", inputGainSlider);
     gateAtt = std::make_unique<SliderAtt>(apvts, "noiseGateDb", gateSlider);
     sensAtt = std::make_unique<SliderAtt>(apvts, "sensitivity", sensSlider);
-    synthPatchAtt = std::make_unique<ComboAtt>(apvts, "previewSynthPatch", synthPatchBox);
+    static constexpr const char* kSynthParamIds[5] = {
+        "synthRhodes", "synthPad", "synthBass", "synthVangelis", "synthCat"
+    };
+    for (int i = 0; i < 5; ++i) {
+        synthLayerAtt[static_cast<size_t>(i)] =
+            std::make_unique<ButtonAtt>(apvts, kSynthParamIds[i], synthPills[static_cast<size_t>(i)]);
+    }
     dryThruAtt = std::make_unique<ButtonAtt>(apvts, "dryThru", dryThruButton);
 
     modeAtt = std::make_unique<ComboAtt>(apvts, "trackingMode", modeBox);
@@ -701,6 +713,12 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     cachedOctaveIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("octaveShift")), 0, 4);
     cachedVelocityIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("velocityMode")), 0, 3);
     cachedBassOctEnabled = (*apvts.getRawParameterValue("bassOctave") > 0.5f);
+    cachedSynthMask = 0u;
+    for (int i = 0; i < 5; ++i) {
+        if (*apvts.getRawParameterValue(kSynthParamIds[i]) > 0.5f) {
+            cachedSynthMask |= (1u << static_cast<unsigned>(i));
+        }
+    }
     cachedTuningIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 3);
     cachedScaleType = std::clamp(static_cast<int>(*apvts.getRawParameterValue("scaleType")), 0, 7);
     cachedScaleRoot = std::clamp(static_cast<int>(*apvts.getRawParameterValue("scaleRoot")), 0, 11);
@@ -803,6 +821,21 @@ void FretMIDIEditor::updatePerformancePillStyles() {
     holdButton.setColour(juce::TextButton::buttonOnColourId, hBg);
     holdButton.setColour(juce::TextButton::textColourOffId, hFg);
     holdButton.setColour(juce::TextButton::textColourOnId, hFg);
+
+    for (int i = 0; i < 5; ++i) {
+        auto& sb = synthPills[static_cast<size_t>(i)];
+        const bool on = (cachedSynthMask & (1u << static_cast<unsigned>(i))) != 0u;
+        const juce::Colour accent = (i == 3) ? kAccentAmber
+                                  : (i == 4) ? juce::Colour(0xfff472b6)
+                                             : kAccentCyan;
+        const auto sBg = on ? accent.withAlpha(0.26f) : juce::Colour(0xff151b26);
+        const auto sFg = on ? accent : kTextSoft;
+        sb.setToggleState(on, juce::dontSendNotification);
+        sb.setColour(juce::TextButton::buttonColourId, sBg);
+        sb.setColour(juce::TextButton::buttonOnColourId, sBg);
+        sb.setColour(juce::TextButton::textColourOffId, sFg);
+        sb.setColour(juce::TextButton::textColourOnId, sFg);
+    }
 }
 
 void FretMIDIEditor::updateStudioModeButtonStyle() {
@@ -1002,13 +1035,19 @@ void FretMIDIEditor::timerCallback() {
     const int velIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("velocityMode")), 0, 3);
     const bool sust = proc.isSustainActive();
     const bool bassEn = (*apvts.getRawParameterValue("bassOctave") > 0.5f);
+    uint32_t synMaskNow = 0u;
+    static constexpr const char* kSynIds[5] = {"synthRhodes", "synthPad", "synthBass", "synthVangelis", "synthCat"};
+    for (int i = 0; i < 5; ++i) {
+        if (*apvts.getRawParameterValue(kSynIds[i]) > 0.5f) synMaskNow |= (1u << static_cast<unsigned>(i));
+    }
     if (octIdx != cachedOctaveIdx || velIdx != cachedVelocityIdx || sust != cachedSustainActive ||
-        bassEn != cachedBassOctEnabled || prevBass.active != cachedBassOct.active ||
+        bassEn != cachedBassOctEnabled || synMaskNow != cachedSynthMask || prevBass.active != cachedBassOct.active ||
         prevBass.emittedMidiNote != cachedBassOct.emittedMidiNote) {
         cachedOctaveIdx = octIdx;
         cachedVelocityIdx = velIdx;
         cachedSustainActive = sust;
         cachedBassOctEnabled = bassEn;
+        cachedSynthMask = synMaskNow;
         updatePerformancePillStyles();
     }
 
@@ -2153,11 +2192,11 @@ void FretMIDIEditor::resized() {
     learnSkipButton.setBounds(726, 212, 96, 28);
     learnResetButton.setBounds(828, 212, 96, 28);
 
-    // Simple Quick-Control Deck Row 1: 3 sliders + Built-In Synth selector + Hear Guitar toggle
+    // Simple Quick-Control Deck Row 1: 3 sliders + 5 Multi-Layer Synths + Hear Guitar toggle
     const int deckX = 36;
     const int row1Y = 386;
-    const int sW = 194;
-    const int sGap = 14;
+    const int sW = 148;
+    const int sGap = 10;
 
     auto placeSlider = [&](int idx, juce::Label& lbl, juce::Slider& sl) {
         int x = deckX + idx * (sW + sGap);
@@ -2167,9 +2206,14 @@ void FretMIDIEditor::resized() {
     placeSlider(0, gainLabel, inputGainSlider);
     placeSlider(1, gateLabel, gateSlider);
     placeSlider(2, sensLabel, sensSlider);
-    synthLabel.setBounds(660, row1Y, 136, 14);
-    synthPatchBox.setBounds(660, row1Y + 17, 136, 28);
-    dryThruButton.setBounds(808, row1Y + 17, 116, 28);
+    synthLabel.setBounds(512, row1Y, 282, 14);
+    static constexpr int kSynW[5] = {58, 42, 46, 74, 46};
+    int sx = 512;
+    for (int i = 0; i < 5; ++i) {
+        synthPills[static_cast<size_t>(i)].setBounds(sx, row1Y + 17, kSynW[i], 28);
+        sx += kSynW[i] + 4;
+    }
+    dryThruButton.setBounds(806, row1Y + 17, 118, 28);
 
     // Simple Quick-Control Deck Row 2: Octave Shift + Velocity Feel + BASS OCT + Smart Sustain + CC74 Meter
     const int row2LblY = 452;

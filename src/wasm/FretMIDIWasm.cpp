@@ -73,6 +73,10 @@ void applyDefaultLiveConfig(fretmidi::GuitarMidiEngine& eng) {
     cfg.hexMode = true;
     cfg.hexStringMpe = true;
     cfg.studioMode = false;
+    cfg.reattackThresh = 0.48f;
+    cfg.reattackMinAgeFrames = 6;
+    cfg.reopenCooldownFrames = 5;
+    cfg.chordStrumFrameDrop = 0.08f;
     eng.setConfig(cfg);
 }
 
@@ -125,8 +129,12 @@ FM_EXPORT void fm_reset() {
 
 FM_EXPORT void fm_set_patch(int patchIdx) {
     auto& s = getState();
-    const int p = std::clamp(patchIdx, 0, 3);
+    const int p = std::clamp(patchIdx, 0, 5);
     s.synth.setPatch(static_cast<fretmidi::PreviewSynth::Patch>(p));
+}
+
+FM_EXPORT void fm_set_patch_mask(int mask) {
+    getState().synth.setPatchMask(static_cast<uint32_t>(std::max(0, mask)));
 }
 
 FM_EXPORT void fm_set_studio(int enable) {
