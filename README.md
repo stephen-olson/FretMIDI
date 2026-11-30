@@ -2,11 +2,9 @@
 
 **FretMIDI v11** is a free, zero-hardware, zero-calibration **Guitar-to-MIDI engine** that turns any standard electric or acoustic guitar into a 6-string polyphonic & MPE synth controller — both natively on **Apple Silicon macOS (Ableton Live 12 VST3 + Standalone App + CoreMIDI MPE Port + 1-Click `.pkg`)** and **live right in your web browser via WebAssembly**.
 
-> **Try It Live in Your Browser (Zero Install):** Open **[FretMIDI Live Web App](https://stephen-olson.github.io/FretMIDI/live.html)** to plug in your guitar (or test with real guitar clips) and play built-in Rhodes / Pad / Sub Bass or Web MIDI locally via WebAssembly (`232 KB` WASM + `2.6 MB` model, `44.6%` real-time CPU).
+> **Try It Live in Your Browser (Zero Install):** Open **[https://stephen-olson.github.io/FretMIDI/](https://stephen-olson.github.io/FretMIDI/)** to plug in your guitar (or test with a sample guitar clip) and play built-in Rhodes / Pad / Bass or Web MIDI locally via WebAssembly (`232 KB` WASM + `2.6 MB` model, `44.6%` real-time CPU).
 >
 > **1-Click Mac Download (Apple Silicon):** Download **`FretMIDI-v11-AppleSilicon.pkg`** from the **[Latest GitHub Release](https://github.com/stephen-olson/FretMIDI/releases/latest)** to install both `FretMIDI.vst3` and `FretMIDI.app` in seconds.
->
-> **Hear Real Guitar vs. FretMIDI Synth:** Open the **[Interactive Audio Showcase](https://stephen-olson.github.io/FretMIDI/)** to A/B real held-out guitar recordings against the compiled C++ FretMIDI v11 synth with a synchronized 6-string fretboard.
 
 Plug straight into any standard 1/4" mono audio interface — **no \$350–\$999 hexaphonic pickup (Fishman TriplePlay / Roland GK-5 / BOSS GM-800), no special 13-pin cable, and no calibration step required.** FretMIDI v11's built-in **Zero-Calibration Peak-Hold Auto-Leveler** adapts automatically in real time from whisper-quiet passive single-coils to hot humbuckers with zero hum boost (`0` false notes on `-46 dBFS` 60/120/180 Hz hum).
 
