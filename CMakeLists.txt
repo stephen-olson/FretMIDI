@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(FretMIDI VERSION 11.0.0)
+project(FretMIDI VERSION 12.0.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,7 +42,7 @@ target_sources(FretMIDI PRIVATE
     src/dsp/ModelWeightsBin.cpp
 )
 
-set(FRETMIDI_PRIMARY_BIN "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/model_weights.bin")
+set(FRETMIDI_PRIMARY_BIN "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/titan_v12.fmw")
 set(FRETMIDI_AUX0_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/docs/wasm/fretmidi_browser.fmw")
 set(FRETMIDI_AUX1_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/model_weights_v11.bin")
 set(FRETMIDI_HAS_AUX0 1)

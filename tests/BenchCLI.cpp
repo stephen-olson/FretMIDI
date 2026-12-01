@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
     std::string wavPath = argv[1];
     std::string extWeightsPath;
     std::string aux0Path, aux1Path;
-    float aux0W = 0.35f, aux1W = 0.25f;
+    float aux0W = 0.35f, aux1W = 0.0f;
     bool useEmbeddedAux = true;
     bool monoMode = false;
     float gateDb = -58.4f;  // Matches v8 Cycle-2 Val-tuned noiseGateRms=0.0012f
@@ -178,6 +178,7 @@ int main(int argc, char** argv) {
         if (AUX_WEIGHTS_1_DATA != nullptr && AUX_WEIGHTS_1_SIZE > 0) {
             engine.loadAuxBrain(1, AUX_WEIGHTS_1_DATA, AUX_WEIGHTS_1_SIZE, aux1W);
         }
+        engine.setEnsembleWeights(0.65f, aux0W, aux1W);
     }
     if (!aux0Path.empty()) {
         std::vector<uint8_t> wb;

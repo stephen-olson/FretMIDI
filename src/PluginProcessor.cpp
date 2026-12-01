@@ -160,8 +160,9 @@ FretMIDIProcessor::FretMIDIProcessor()
         engine.loadAuxBrain(0, fretmidi::AUX_WEIGHTS_0_DATA, fretmidi::AUX_WEIGHTS_0_SIZE, 0.35f);
     }
     if (fretmidi::AUX_WEIGHTS_1_DATA != nullptr && fretmidi::AUX_WEIGHTS_1_SIZE > 0) {
-        engine.loadAuxBrain(1, fretmidi::AUX_WEIGHTS_1_DATA, fretmidi::AUX_WEIGHTS_1_SIZE, 0.25f);
+        engine.loadAuxBrain(1, fretmidi::AUX_WEIGHTS_1_DATA, fretmidi::AUX_WEIGHTS_1_SIZE, 0.0f);
     }
+    engine.setEnsembleWeights(0.65f, 0.35f, 0.0f);
     loadGuitarProfileFromDisk();
 
     if (wrapperType == wrapperType_Standalone) {

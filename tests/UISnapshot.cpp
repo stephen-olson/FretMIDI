@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
     feedAudio(proc, chordWav, wavSr, static_cast<size_t>(wavSr * 0.62));
     editor->syncForSnapshot(false);
     editor->syncForSnapshot(false);  // 2nd tick populates vibrating string pluck shimmer cleanly
-    saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v11_simple_6chord.png"));
+    saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v12_simple_6chord.png"));
 
     // 2. 5-Second "Learn My Guitar" Guided 6-String Fingerprint Wizard (E2 & A2 learned, D3 actively capturing!)
     proc.setStudioMode(false);
@@ -144,7 +144,7 @@ int main(int argc, char** argv) {
     feedAudio(proc, sil, wavSr, sil.size());
     feedAudio(proc, tD3, wavSr, tD3.size());
     editor->syncForSnapshot(false);
-    saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v11_learn_guitar.png"));
+    saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v12_learn_guitar.png"));
     proc.cancelLearnGuitar();
 
     // 3. Built-in Mute Pro Chromatic Strobe Tuner (Live A2 = 110.0 Hz locked!)
@@ -159,7 +159,7 @@ int main(int argc, char** argv) {
     }
     feedAudio(proc, a2, wavSr, a2.size());
     editor->syncForSnapshot(false);
-    saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v11_pro_tuner.png"));
+    saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v12_pro_tuner.png"));
 
     // 4. Expanded Advanced Pro Drawer (BASS -1, Scale Lock E Minor, Bow Swell, Bass/Pad Virtual Hex String Matrix!)
     proc.setTunerMode(false);
@@ -179,7 +179,7 @@ int main(int argc, char** argv) {
     feedAudio(proc, chordWav, wavSr, static_cast<size_t>(wavSr * 0.62));
     editor->syncForSnapshot(true);
     editor->syncForSnapshot(true);
-    saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v11_advanced_hex.png"));
+    saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v12_advanced_hex.png"));
 
     return 0;
 }

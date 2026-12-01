@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# FretMIDI v11 ("Hyper-Core / Zero-Calibration Apex") — One-Command Reproducible Verification Suite
+# FretMIDI v12 ("4.51M Parallel 2-Brain Titan+Web") — One-Command Reproducible Verification Suite
 # Proves:
-#   1. Strict 0.000e+00 causality across CausalAutoLeveler, CausalFrontendV6 (60ch) & all 7 heads of CausalGuitarNetV11 (arch_v=9)
+#   1. Strict 0.000e+00 causality across CausalAutoLeveler, CausalFrontendV6 (60ch) & all 7 heads of Titan 3.89M (arch_v=9)
 #   2. Bit-exact Python <-> C++ 7-head parity (<1.5e-4), M4 RT speed, & all 12..12g AutoLeveler / Learn Guitar / Virtual Hex / Synth invariants
 #   3. -46 dBFS 60/120/180 Hz single-coil hum immunity (0 false triggers at -58.4 dB passive-DI gate)
 #   4. Zero third-party dylibs (otool -L) & valid macOS code signatures on installed VST3 + Standalone
@@ -32,7 +32,7 @@ f1, r1 = fe.extract(l1)
 f2, r2 = fe.extract(l2)
 fe_leak = max(float(np.max(np.abs(f1[:20] - f2[:20]))), float(np.max(np.abs(r1[:20] - r2[:20]))))
 
-ckpt = torch.load("checkpoints/causal_guitar_v11_final.pt", map_location="cpu", weights_only=True)
+ckpt = torch.load("checkpoints/causal_guitar_v12_titan_final.pt", map_location="cpu", weights_only=True)
 model = build_model(arch_version=int(ckpt["arch_version"]), c_fine=int(ckpt["c_fine"]), c_semi=int(ckpt["c_semi"])).eval()
 model.load_state_dict(ckpt["model"])
 x1 = torch.from_numpy(f1).unsqueeze(0)
@@ -82,7 +82,8 @@ echo "4/6  macOS Packaging Hygiene (Zero 3rd-Party Dylibs + Strict Codesign)"
 echo "======================================================================"
 for bin in \
   "$HOME/Library/Audio/Plug-Ins/VST3/FretMIDI.vst3/Contents/MacOS/FretMIDI" \
-  "$HOME/Applications/FretMIDI.app/Contents/MacOS/FretMIDI"; do
+  "$HOME/Applications/FretMIDI.app/Contents/MacOS/FretMIDI" \
+  "$HOME/Desktop/FretMIDI.app/Contents/MacOS/FretMIDI"; do
   if [[ -f "$bin" ]]; then
     echo "--- otool -L $(basename "$(dirname "$(dirname "$(dirname "$bin")")")") ---"
     otool -L "$bin" | grep -v "/System/Library\|/usr/lib\|:$" && exit 1 || echo "  [PASS] 0 third-party dylibs"
@@ -93,6 +94,9 @@ if [[ -d "$HOME/Library/Audio/Plug-Ins/VST3/FretMIDI.vst3" ]]; then
 fi
 if [[ -d "$HOME/Applications/FretMIDI.app" ]]; then
   codesign --verify --deep --strict -vvv "$HOME/Applications/FretMIDI.app" 2>&1 | tail -n 2
+fi
+if [[ -d "$HOME/Desktop/FretMIDI.app" ]]; then
+  codesign --verify --deep --strict -vvv "$HOME/Desktop/FretMIDI.app" 2>&1 | tail -n 2
 fi
 
 echo ""

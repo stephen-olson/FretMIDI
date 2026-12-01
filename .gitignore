@@ -5,14 +5,18 @@ dist/
 # Large training/benchmark datasets (downloaded separately)
 data/
 
-# Intermediate training checkpoints (keep only the final v11 release checkpoint for reproducibility)
+# Intermediate training checkpoints (keep final v11/v12 release artifacts for source build & verify_all.sh)
 checkpoints/*
 !checkpoints/causal_guitar_v11_final.pt
+!checkpoints/causal_guitar_v12_titan_final.pt
+!checkpoints/causal_guitar_v12_web_best.pt
+!checkpoints/titan_v12.fmw
 
-# Legacy screenshots superseded by v11
+# Legacy screenshots superseded by v12
 docs/screenshots/fretmidi_v8_*.png
 docs/screenshots/fretmidi_v9_*.png
 docs/screenshots/fretmidi_v10_*.png
+docs/screenshots/fretmidi_v11_*.png
 
 # Local Ableton test project & OS/Python junk
 Ableton/
