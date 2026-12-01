@@ -16,8 +16,8 @@ import torch
 import torch.nn as nn
 
 from frontend import (
-    CausalFrontend, CausalFrontendV2, CausalFrontendV3, CausalFrontendV4, CausalFrontendV5, CausalFrontendV6, SR, HOP,
-    N_CHANNELS, N_CHANNELS_V2, N_CHANNELS_V3, N_CHANNELS_V4, N_CHANNELS_V5, N_CHANNELS_V6, N_BINS, N_SEMITONES,
+    CausalFrontend, CausalFrontendV2, CausalFrontendV3, CausalFrontendV4, CausalFrontendV5, CausalFrontendV6, CausalFrontendV7, SR, HOP,
+    N_CHANNELS, N_CHANNELS_V2, N_CHANNELS_V3, N_CHANNELS_V4, N_CHANNELS_V5, N_CHANNELS_V6, N_CHANNELS_V7, N_BINS, N_SEMITONES,
 )
 from model import build_model
 
@@ -44,7 +44,7 @@ def export_model_to_cpp(
     parity_bin: Path,
     sample_wav: Path | None = None,
 ):
-    state = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    state = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     c_fine = int(state["c_fine"])
     c_semi = int(state["c_semi"])
     arch_version = int(state.get("arch_version", 1))
@@ -104,6 +104,10 @@ def export_model_to_cpp(
         if arch_version >= 9:
             add_folded("artic_conv", model.artic_conv, model.artic_bn)
             add_plain("artic_head", model.artic_head)
+        if arch_version >= 10:
+            add_folded("rls_conv", model.rls_conv, model.rls_bn)
+            add_plain("rls_head", model.rls_head)
+            add_plain("age_head", model.age_head)
     elif arch_version >= 3:
         add_folded("s_local", model.s_local.conv, model.s_local.bn)
         # (AxialPitchAttnBlocks & v6 CausalPitchGRUBlock written right after Conv layers!)
@@ -181,6 +185,33 @@ def export_model_to_cpp(
             buf += arr.tobytes()
             total_floats += arr.size
 
+    if arch_version >= 10:
+        hblk = model.hex_slot
+        buf += struct.pack("<IIII", int(hblk.dim), int(hblk.slot_dim), int(hblk.num_heads), int(hblk.ffn_dim))
+        hex_tensors = [
+            hblk.slot_queries,
+            hblk.in_norm.weight, hblk.in_norm.bias,
+            hblk.k_in.weight, hblk.k_in.bias,
+            hblk.v_in.weight, hblk.v_in.bias,
+            hblk.str_gru.weight_ih_l0, hblk.str_gru.bias_ih_l0,
+            hblk.str_gru.weight_hh_l0, hblk.str_gru.bias_hh_l0,
+            hblk.str_norm1.weight, hblk.str_norm1.bias,
+            hblk.str_qkv.weight, hblk.str_qkv.bias,
+            hblk.str_proj.weight, hblk.str_proj.bias,
+            hblk.str_norm2.weight, hblk.str_norm2.bias,
+            hblk.str_ffn1.weight, hblk.str_ffn1.bias,
+            hblk.str_ffn2.weight, hblk.str_ffn2.bias,
+            hblk.q_out.weight, hblk.q_out.bias,
+            hblk.k_out.weight, hblk.k_out.bias,
+            hblk.v_out.weight, hblk.v_out.bias,
+            hblk.out_proj.weight, hblk.out_proj.bias,
+            hblk.rezero_gamma,
+        ]
+        for t in hex_tensors:
+            arr = np.ascontiguousarray(t.detach().cpu().float().numpy(), dtype="<f4")
+            buf += arr.tobytes()
+            total_floats += arr.size
+
     out_bin.parent.mkdir(parents=True, exist_ok=True)
     out_bin.write_bytes(buf)
 
@@ -215,7 +246,10 @@ alignas(16) inline constexpr uint8_t MODEL_WEIGHTS_DATA[MODEL_WEIGHTS_SIZE] = {{
     print(f"Exported folded weights (arch_v={arch_version}): {total_floats:,} floats ({len(raw)/1024:.1f} KB) -> {out_hdr}")
 
     # Generate bit-exact end-to-end parity fixture (48 frames = 6144 samples)
-    if arch_version >= 8:
+    if arch_version >= 10:
+        fe = CausalFrontendV7(SR)
+        n_ch = N_CHANNELS_V7
+    elif arch_version >= 8:
         fe = CausalFrontendV6(SR)
         n_ch = N_CHANNELS_V6
     elif arch_version >= 6:
@@ -247,7 +281,18 @@ alignas(16) inline constexpr uint8_t MODEL_WEIGHTS_DATA[MODEL_WEIGHTS_SIZE] = {{
         strl_np = None
         vell_np = None
         artl_np = None
-        if len(out) == 7:
+        crfl_np = None
+        agel_np = None
+        if len(out) == 9:
+            fl, ol, cl, offl, strl, vell, artl, crfl, agel = out
+            offl_np = offl[0].numpy().astype("<f4")
+            strl_np = strl[0].numpy().astype("<f4")
+            vell_np = vell[0].numpy().astype("<f4")
+            artl_np = artl[0].numpy().astype("<f4")
+            crfl_np = crfl[0].numpy().astype("<f4")
+            agel_np = agel[0].numpy().astype("<f4")
+            flags = 15  # bit0=offset, bit1=hex+vel, bit2=artic, bit3=crf+age
+        elif len(out) == 7:
             fl, ol, cl, offl, strl, vell, artl = out
             offl_np = offl[0].numpy().astype("<f4")
             strl_np = strl[0].numpy().astype("<f4")
@@ -289,6 +334,10 @@ alignas(16) inline constexpr uint8_t MODEL_WEIGHTS_DATA[MODEL_WEIGHTS_SIZE] = {{
         pbuf += vell_np.tobytes()
     if artl_np is not None:
         pbuf += artl_np.tobytes()
+    if crfl_np is not None:
+        pbuf += crfl_np.tobytes()
+    if agel_np is not None:
+        pbuf += agel_np.tobytes()
 
     parity_bin.parent.mkdir(parents=True, exist_ok=True)
     parity_bin.write_bytes(pbuf)

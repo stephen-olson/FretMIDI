@@ -41,7 +41,7 @@ public:
     static constexpr int F_FINE = CausalFrontend::N_BINS;                   // 159
     static constexpr int F_SEMI = CausalFrontend::N_SEMITONES;              // 53
     static constexpr int BINS_PER_SEMI = CausalFrontend::BINS_PER_SEMITONE; // 3
-    static constexpr int MAX_T_RINGS = 8;  // 5 TCN blocks + onset_conv + offset_conv + v8-Apex string_conv
+    static constexpr int MAX_T_RINGS = 9;  // 5 TCN blocks + onset_conv + offset_conv + string_conv + v14 rls_conv
 
     struct Layer {
         int cOut{0}, cIn{0}, kF{0}, kT{0};
@@ -531,6 +531,222 @@ public:
         }
     };
 
+    /**
+     * FretMIDI v14 Persistent 6-String Physical HexSlotSSM (arch_version=10).
+     * Operates directly in native (C, N) channel-major layout with zero heap allocs & zero transposes:
+     *   1. Reachability-masked 53 -> 6 slot read
+     *   2. Persistent 6-string GRU (stateful across hops!)
+     *   3. 6x6 cross-string self-attention + SiLU FFN
+     *   4. Unmasked 6 -> 53 top-down harmonic broadcast + ReZero residual gate
+     */
+    struct HexSlotSSM {
+        static constexpr int K_SLOTS = 6;
+        int D{80}, S{64}, H{4}, dh{16}, dff{128}, nPitch{F_SEMI};
+        float scale{0.25f};
+        float rezeroGamma{0.15f};
+
+        std::vector<float> slotQCF;  // [S, 6] channel-major
+        std::vector<float> inNormG, inNormB;
+        std::vector<float> wKIn, bKIn, wVIn, bVIn;
+        std::vector<float> wIh, bIh, wHh, bHh, bRZ;
+        std::vector<float> strNorm1G, strNorm1B, wStrQkv, bStrQkv, wStrProj, bStrProj;
+        std::vector<float> strNorm2G, strNorm2B, wStrFfn1, bStrFfn1, wStrFfn2, bStrFfn2;
+        std::vector<float> wQOut, bQOut, wKOut, bKOut, wVOut, bVOut, wOutProj, bOutProj;
+        std::array<float, K_SLOTS * F_SEMI> readBias{};
+
+        // Stateful 6-string GRU hidden state [S, 6] + pre-allocated scratch
+        std::vector<float> hState;
+        std::vector<float> hCF, kInCF, vInCF, slotsCF, sfCF, gx, gh;
+        std::vector<float> hsCF, qkvCF, ctxCF, ffnCF;
+        std::vector<float> qOutCF, kOutCF, vOutCF, upCF, dxCF;
+        std::array<float, K_SLOTS * F_SEMI> attnIn{};
+        std::array<float, K_SLOTS * K_SLOTS> attnStr{};
+        std::array<float, F_SEMI * K_SLOTS> attnOut{};
+
+        void allocateScratch(const std::vector<float>& rawSlotQ,
+                             const std::array<std::array<bool, 6>, F_SEMI>& rMask) {
+            dh = S / std::max(1, H);
+            scale = 1.0f / std::sqrt(static_cast<float>(dh));
+            slotQCF.assign(static_cast<size_t>(S * K_SLOTS), 0.0f);
+            for (int k = 0; k < K_SLOTS; ++k) {
+                for (int c = 0; c < S; ++c) {
+                    slotQCF[static_cast<size_t>(c * K_SLOTS + k)] = rawSlotQ[static_cast<size_t>(k * S + c)];
+                }
+            }
+            for (int k = 0; k < K_SLOTS; ++k) {
+                for (int p = 0; p < F_SEMI; ++p) {
+                    readBias[static_cast<size_t>(k * F_SEMI + p)] =
+                        rMask[static_cast<size_t>(p)][static_cast<size_t>(k)] ? 0.0f : -1e4f;
+                }
+            }
+            bRZ.resize(static_cast<size_t>(2 * S));
+            for (int j = 0; j < 2 * S; ++j) {
+                bRZ[static_cast<size_t>(j)] = bIh[static_cast<size_t>(j)] + bHh[static_cast<size_t>(j)];
+            }
+            hState.assign(static_cast<size_t>(S * K_SLOTS), 0.0f);
+            hCF.assign(static_cast<size_t>(D * F_SEMI), 0.0f);
+            kInCF.assign(static_cast<size_t>(S * F_SEMI), 0.0f);
+            vInCF.assign(static_cast<size_t>(S * F_SEMI), 0.0f);
+            slotsCF.assign(static_cast<size_t>(S * K_SLOTS), 0.0f);
+            sfCF.assign(static_cast<size_t>(S * K_SLOTS), 0.0f);
+            gx.assign(static_cast<size_t>(3 * S * K_SLOTS), 0.0f);
+            gh.assign(static_cast<size_t>(3 * S * K_SLOTS), 0.0f);
+            hsCF.assign(static_cast<size_t>(S * K_SLOTS), 0.0f);
+            qkvCF.assign(static_cast<size_t>(3 * S * K_SLOTS), 0.0f);
+            ctxCF.assign(static_cast<size_t>(S * K_SLOTS), 0.0f);
+            ffnCF.assign(static_cast<size_t>(dff * K_SLOTS), 0.0f);
+            qOutCF.assign(static_cast<size_t>(S * F_SEMI), 0.0f);
+            kOutCF.assign(static_cast<size_t>(S * K_SLOTS), 0.0f);
+            vOutCF.assign(static_cast<size_t>(S * K_SLOTS), 0.0f);
+            upCF.assign(static_cast<size_t>(S * F_SEMI), 0.0f);
+            dxCF.assign(static_cast<size_t>(D * F_SEMI), 0.0f);
+        }
+
+        void reset() {
+            std::fill(hState.begin(), hState.end(), 0.0f);
+        }
+
+        static inline void softmaxRows(float* __restrict__ mat, int rows, int cols, const float* __restrict__ biasOpt) {
+            for (int r = 0; r < rows; ++r) {
+                float* row = mat + static_cast<size_t>(r * cols);
+                float mx = -1e30f;
+                if (biasOpt) {
+                    const float* bRow = biasOpt + static_cast<size_t>(r * cols);
+                    for (int c = 0; c < cols; ++c) {
+                        row[c] += bRow[c];
+                        if (row[c] > mx) mx = row[c];
+                    }
+                } else {
+                    for (int c = 0; c < cols; ++c) {
+                        if (row[c] > mx) mx = row[c];
+                    }
+                }
+                float sum = 0.0f;
+                for (int c = 0; c < cols; ++c) {
+                    const float e = std::exp(row[c] - mx);
+                    row[c] = e;
+                    sum += e;
+                }
+                const float inv = (sum > 1e-12f) ? (1.0f / sum) : 0.0f;
+                for (int c = 0; c < cols; ++c) row[c] *= inv;
+            }
+        }
+
+        void runInPlace(float* __restrict__ cfBuf) {
+            if (hState.empty()) return;
+            const int P = F_SEMI;
+
+            // 1. Pre-LN + Read 53 -> 6 (reachability-masked cross-attention)
+            layerNormCF(cfBuf, hCF.data(), inNormG.data(), inNormB.data(), D, P);
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        S, P, D, 1.0f, wKIn.data(), D, hCF.data(), P, 0.0f, kInCF.data(), P);
+            addChannelBias(kInCF.data(), bKIn.data(), S, P);
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        S, P, D, 1.0f, wVIn.data(), D, hCF.data(), P, 0.0f, vInCF.data(), P);
+            addChannelBias(vInCF.data(), bVIn.data(), S, P);
+
+            for (int hh = 0; hh < H; ++hh) {
+                const float* qh = slotQCF.data() + static_cast<size_t>(hh * dh * K_SLOTS);
+                const float* kh = kInCF.data() + static_cast<size_t>(hh * dh * P);
+                const float* vh = vInCF.data() + static_cast<size_t>(hh * dh * P);
+                float* dst = slotsCF.data() + static_cast<size_t>(hh * dh * K_SLOTS);
+                cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans,
+                            K_SLOTS, P, dh, scale, qh, K_SLOTS, kh, P, 0.0f, attnIn.data(), P);
+                softmaxRows(attnIn.data(), K_SLOTS, P, readBias.data());
+                cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans,
+                            dh, K_SLOTS, P, 1.0f, vh, P, attnIn.data(), P, 0.0f, dst, K_SLOTS);
+            }
+
+            // 2. Persistent 6-string GRU over (S, 6) + residual into sfCF
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        3 * S, K_SLOTS, S, 1.0f, wIh.data(), S, slotsCF.data(), K_SLOTS, 0.0f, gx.data(), K_SLOTS);
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        3 * S, K_SLOTS, S, 1.0f, wHh.data(), S, hState.data(), K_SLOTS, 0.0f, gh.data(), K_SLOTS);
+            for (int d = 0; d < S; ++d) {
+                const float* gxR = gx.data() + static_cast<size_t>(d * K_SLOTS);
+                const float* gxZ = gx.data() + static_cast<size_t>((S + d) * K_SLOTS);
+                const float* gxN = gx.data() + static_cast<size_t>((2 * S + d) * K_SLOTS);
+                const float* ghR = gh.data() + static_cast<size_t>(d * K_SLOTS);
+                const float* ghZ = gh.data() + static_cast<size_t>((S + d) * K_SLOTS);
+                const float* ghN = gh.data() + static_cast<size_t>((2 * S + d) * K_SLOTS);
+                float* hRow = hState.data() + static_cast<size_t>(d * K_SLOTS);
+                const float* sRow = slotsCF.data() + static_cast<size_t>(d * K_SLOTS);
+                float* sfRow = sfCF.data() + static_cast<size_t>(d * K_SLOTS);
+                const float bR = bRZ[static_cast<size_t>(d)];
+                const float bZ = bRZ[static_cast<size_t>(S + d)];
+                const float bIn = bIh[static_cast<size_t>(2 * S + d)];
+                const float bHn = bHh[static_cast<size_t>(2 * S + d)];
+                for (int k = 0; k < K_SLOTS; ++k) {
+                    const float r = 1.0f / (1.0f + std::exp(-(gxR[k] + ghR[k] + bR)));
+                    const float z = 1.0f / (1.0f + std::exp(-(gxZ[k] + ghZ[k] + bZ)));
+                    const float n = std::tanh((gxN[k] + bIn) + r * (ghN[k] + bHn));
+                    const float hNew = (1.0f - z) * n + z * hRow[k];
+                    hRow[k] = hNew;
+                    sfRow[k] = sRow[k] + hNew;
+                }
+            }
+
+            // 3. 6x6 cross-string self-attention + SiLU FFN
+            layerNormCF(sfCF.data(), hsCF.data(), strNorm1G.data(), strNorm1B.data(), S, K_SLOTS);
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        3 * S, K_SLOTS, S, 1.0f, wStrQkv.data(), S, hsCF.data(), K_SLOTS, 0.0f, qkvCF.data(), K_SLOTS);
+            addChannelBias(qkvCF.data(), bStrQkv.data(), 3 * S, K_SLOTS);
+            for (int hh = 0; hh < H; ++hh) {
+                const float* qh = qkvCF.data() + static_cast<size_t>((0 * S + hh * dh) * K_SLOTS);
+                const float* kh = qkvCF.data() + static_cast<size_t>((1 * S + hh * dh) * K_SLOTS);
+                const float* vh = qkvCF.data() + static_cast<size_t>((2 * S + hh * dh) * K_SLOTS);
+                float* dst = ctxCF.data() + static_cast<size_t>(hh * dh * K_SLOTS);
+                cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans,
+                            K_SLOTS, K_SLOTS, dh, scale, qh, K_SLOTS, kh, K_SLOTS, 0.0f, attnStr.data(), K_SLOTS);
+                softmaxRows(attnStr.data(), K_SLOTS, K_SLOTS, nullptr);
+                cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans,
+                            dh, K_SLOTS, K_SLOTS, 1.0f, vh, K_SLOTS, attnStr.data(), K_SLOTS, 0.0f, dst, K_SLOTS);
+            }
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        S, K_SLOTS, S, 1.0f, wStrProj.data(), S, ctxCF.data(), K_SLOTS, 1.0f, sfCF.data(), K_SLOTS);
+            addChannelBias(sfCF.data(), bStrProj.data(), S, K_SLOTS);
+
+            layerNormCF(sfCF.data(), hsCF.data(), strNorm2G.data(), strNorm2B.data(), S, K_SLOTS);
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        dff, K_SLOTS, S, 1.0f, wStrFfn1.data(), S, hsCF.data(), K_SLOTS, 0.0f, ffnCF.data(), K_SLOTS);
+            applyBiasResSiLU(ffnCF.data(), bStrFfn1.data(), nullptr, dff, K_SLOTS, true);
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        S, K_SLOTS, dff, 1.0f, wStrFfn2.data(), dff, ffnCF.data(), K_SLOTS, 1.0f, sfCF.data(), K_SLOTS);
+            addChannelBias(sfCF.data(), bStrFfn2.data(), S, K_SLOTS);
+
+            // 4. Unmasked Top-Down Broadcast 6 -> 53 + ReZero Residual
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        S, P, D, 1.0f, wQOut.data(), D, hCF.data(), P, 0.0f, qOutCF.data(), P);
+            addChannelBias(qOutCF.data(), bQOut.data(), S, P);
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        S, K_SLOTS, S, 1.0f, wKOut.data(), S, sfCF.data(), K_SLOTS, 0.0f, kOutCF.data(), K_SLOTS);
+            addChannelBias(kOutCF.data(), bKOut.data(), S, K_SLOTS);
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        S, K_SLOTS, S, 1.0f, wVOut.data(), S, sfCF.data(), K_SLOTS, 0.0f, vOutCF.data(), K_SLOTS);
+            addChannelBias(vOutCF.data(), bVOut.data(), S, K_SLOTS);
+
+            for (int hh = 0; hh < H; ++hh) {
+                const float* qh = qOutCF.data() + static_cast<size_t>(hh * dh * P);
+                const float* kh = kOutCF.data() + static_cast<size_t>(hh * dh * K_SLOTS);
+                const float* vh = vOutCF.data() + static_cast<size_t>(hh * dh * K_SLOTS);
+                float* dst = upCF.data() + static_cast<size_t>(hh * dh * P);
+                cblas_sgemm(CblasRowMajor, CblasTrans, CblasNoTrans,
+                            P, K_SLOTS, dh, scale, qh, P, kh, K_SLOTS, 0.0f, attnOut.data(), K_SLOTS);
+                softmaxRows(attnOut.data(), P, K_SLOTS, nullptr);
+                cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans,
+                            dh, P, K_SLOTS, 1.0f, vh, K_SLOTS, attnOut.data(), K_SLOTS, 0.0f, dst, P);
+            }
+            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                        D, P, S, 1.0f, wOutProj.data(), S, upCF.data(), P, 0.0f, dxCF.data(), P);
+            addChannelBias(dxCF.data(), bOutProj.data(), D, P);
+            const int total = D * P;
+            const float g = rezeroGamma;
+            for (int i = 0; i < total; ++i) {
+                cfBuf[i] += g * dxCF[static_cast<size_t>(i)];
+            }
+        }
+    };
+
     bool loadFromMemory(const uint8_t* data, size_t sizeBytes) {
         if (!data || sizeBytes < 20) return false;
         if (std::memcmp(data, "FMTW", 4) != 0) return false;
@@ -551,18 +767,22 @@ public:
         };
 
         uint32_t version = readU32();
-        if (version < 1 || version > 9) return false;
+        if (version < 1 || version > 10) return false;
         archVersion = static_cast<int>(version);
         cFine = static_cast<int>(readU32());
         cSemi = static_cast<int>(readU32());
         uint32_t numLayers = readU32();
-        const uint32_t expectedLayers =
-            (archVersion == 1) ? 16u :
-            ((archVersion == 5) ? 19u :
-            ((archVersion == 6) ? 25u :
-            ((archVersion == 7 || archVersion == 8) ? 27u :
-            ((archVersion >= 9) ? 30u : 20u))));
-        if (numLayers != expectedLayers) return false;
+        if (archVersion == 10) {
+            if (numLayers != 32u && numLayers != 33u) return false;
+        } else {
+            const uint32_t expectedLayers =
+                (archVersion == 1) ? 16u :
+                ((archVersion == 5) ? 19u :
+                ((archVersion == 6) ? 25u :
+                ((archVersion == 7 || archVersion == 8) ? 27u :
+                ((archVersion >= 9) ? 30u : 20u))));
+            if (numLayers != expectedLayers) return false;
+        }
 
         size_t maxColElems = 0;
         auto readLayer = [&](Layer& dst, int maxF, bool zeroCopyMultiTap = false) -> bool {
@@ -626,14 +846,26 @@ public:
         }
         if (!readLayer(semiProj, F_SEMI)) return false;
 
-        numTBlocks = (archVersion >= 9 || (archVersion >= 2 && archVersion < 5)) ? 5 : 4;
+        numTBlocks = (archVersion == 10) ? ((numLayers == 33u) ? 5 : 4)
+                                         : ((archVersion >= 9 || (archVersion >= 2 && archVersion < 5)) ? 5 : 4);
         for (int i = 0; i < numTBlocks; ++i) {
             if (!readLayer(tBlocks[static_cast<size_t>(i)], F_SEMI, false)) return false;
         }
         if (!readLayer(sLocal, F_SEMI, false)) return false;
 
+        // Deterministic 24-fret guitar reachability mask (needed before HexSlotSSM scratch alloc!)
+        static constexpr int kOpenMidi[6] = {40, 45, 50, 55, 59, 64};
+        for (int s = 0; s < F_SEMI; ++s) {
+            const int m = CausalFrontend::MIDI_MIN + s;
+            for (int k = 0; k < 6; ++k) {
+                const int lo = (k == 0) ? (kOpenMidi[k] - 4) : kOpenMidi[k];
+                reachMask[static_cast<size_t>(s)][static_cast<size_t>(k)] = (m >= lo && m <= kOpenMidi[k] + 24);
+            }
+        }
+
         pitchAttnBlocks.clear();
         hasPitchGru = false;
+        hasHexSlot = false;
         if (archVersion >= 3) {
             if (archVersion >= 6) {
                 if (!readLayer(preFrameHead, F_SEMI)) return false;
@@ -659,6 +891,11 @@ public:
                 if (archVersion >= 9) {
                     if (!readLayer(articConv, F_SEMI, false)) return false;
                     if (!readLayer(articHead, F_SEMI)) return false;
+                }
+                if (archVersion >= 10) {
+                    if (!readLayer(rlsConv, F_SEMI, false)) return false;
+                    if (!readLayer(rlsHead, F_SEMI)) return false;
+                    if (!readLayer(ageHead, F_SEMI)) return false;
                 }
             } else {
                 if (!readLayer(onsetConv, F_SEMI)) return false;
@@ -714,6 +951,37 @@ public:
                 if (!readFloats(pitchGru.bProj, D)) return false;
                 pitchGru.allocateScratch();
                 hasPitchGru = true;
+            }
+            if (archVersion >= 10) {
+                if (pos + 16 > sizeBytes) return false;
+                hexSlot.D = static_cast<int>(readU32());
+                hexSlot.S = static_cast<int>(readU32());
+                hexSlot.H = static_cast<int>(readU32());
+                hexSlot.dff = static_cast<int>(readU32());
+                const size_t D = static_cast<size_t>(hexSlot.D);
+                const size_t S = static_cast<size_t>(hexSlot.S);
+                const size_t FFN = static_cast<size_t>(hexSlot.dff);
+                std::vector<float> rawSlotQ, rawGamma;
+                if (!readFloats(rawSlotQ, 6u * S)) return false;
+                if (!readFloats(hexSlot.inNormG, D) || !readFloats(hexSlot.inNormB, D)) return false;
+                if (!readFloats(hexSlot.wKIn, S * D) || !readFloats(hexSlot.bKIn, S)) return false;
+                if (!readFloats(hexSlot.wVIn, S * D) || !readFloats(hexSlot.bVIn, S)) return false;
+                if (!readFloats(hexSlot.wIh, 3u * S * S) || !readFloats(hexSlot.bIh, 3u * S)) return false;
+                if (!readFloats(hexSlot.wHh, 3u * S * S) || !readFloats(hexSlot.bHh, 3u * S)) return false;
+                if (!readFloats(hexSlot.strNorm1G, S) || !readFloats(hexSlot.strNorm1B, S)) return false;
+                if (!readFloats(hexSlot.wStrQkv, 3u * S * S) || !readFloats(hexSlot.bStrQkv, 3u * S)) return false;
+                if (!readFloats(hexSlot.wStrProj, S * S) || !readFloats(hexSlot.bStrProj, S)) return false;
+                if (!readFloats(hexSlot.strNorm2G, S) || !readFloats(hexSlot.strNorm2B, S)) return false;
+                if (!readFloats(hexSlot.wStrFfn1, FFN * S) || !readFloats(hexSlot.bStrFfn1, FFN)) return false;
+                if (!readFloats(hexSlot.wStrFfn2, S * FFN) || !readFloats(hexSlot.bStrFfn2, S)) return false;
+                if (!readFloats(hexSlot.wQOut, S * D) || !readFloats(hexSlot.bQOut, S)) return false;
+                if (!readFloats(hexSlot.wKOut, S * S) || !readFloats(hexSlot.bKOut, S)) return false;
+                if (!readFloats(hexSlot.wVOut, S * S) || !readFloats(hexSlot.bVOut, S)) return false;
+                if (!readFloats(hexSlot.wOutProj, D * S) || !readFloats(hexSlot.bOutProj, D)) return false;
+                if (!readFloats(rawGamma, 1u)) return false;
+                hexSlot.rezeroGamma = rawGamma[0];
+                hexSlot.allocateScratch(rawSlotQ, reachMask);
+                hasHexSlot = true;
             }
         } else {
             cSkip = 0;
@@ -787,25 +1055,20 @@ public:
             bufArticHidden.assign(static_cast<size_t>(std::max(1, articConv.cOut) * F_SEMI), 0.0f);
             bufArticLogits.assign(static_cast<size_t>(4 * F_SEMI), 0.0f);
         }
-
-        // Deterministic 24-fret guitar reachability mask (matches ml/model.py _build_fretboard_reachability_mask!)
-        static constexpr int kOpenMidi[6] = {40, 45, 50, 55, 59, 64};
-        for (int s = 0; s < F_SEMI; ++s) {
-            const int m = CausalFrontend::MIDI_MIN + s;
-            for (int k = 0; k < 6; ++k) {
-                const int lo = (k == 0) ? (kOpenMidi[k] - 4) : kOpenMidi[k];
-                reachMask[static_cast<size_t>(s)][static_cast<size_t>(k)] = (m >= lo && m <= kOpenMidi[k] + 24);
-            }
+        if (archVersion >= 10) {
+            bufRlsHidden.assign(static_cast<size_t>(std::max(1, rlsConv.cOut) * F_SEMI), 0.0f);
+            bufRlsOut.assign(static_cast<size_t>(4 * F_SEMI), 0.0f);
         }
 
-        static constexpr int kRingDilations[MAX_T_RINGS] = {1, 2, 4, 8, 16, 1, 1, 1};
-        numRings = (archVersion >= 7) ? 8 : ((archVersion >= 3) ? 7 : ((archVersion == 2) ? 6 : 4));
+        static constexpr int kRingDilations[MAX_T_RINGS] = {1, 2, 4, 8, 16, 1, 1, 1, 1};
+        numRings = (archVersion >= 10) ? 9 : ((archVersion >= 7) ? 8 : ((archVersion >= 3) ? 7 : ((archVersion == 2) ? 6 : 4)));
         for (int i = 0; i < numRings; ++i) {
             int ringFrames = 2 * kRingDilations[i] + 1;
             int ringCh = cSemi;
             if (archVersion >= 3 && i == 5) ringCh = cSemi + cSkip;
             else if (archVersion >= 8 && i == 7) ringCh = cSemi + cSkip + 4;
             else if (archVersion >= 7 && i == 7) ringCh = cSemi + cSkip;
+            else if (archVersion >= 10 && i == 8) ringCh = cSemi + cSkip + 12 + 3;
             tRingLen[static_cast<size_t>(i)] = ringFrames;
             tRingElems[static_cast<size_t>(i)] = ringCh * F_SEMI;
             tRing[static_cast<size_t>(i)].assign(static_cast<size_t>(ringFrames * ringCh * F_SEMI), 0.0f);
@@ -820,6 +1083,7 @@ public:
     bool isLoaded() const { return loaded; }
     int getArchVersion() const { return archVersion; }
     int getInputChannels() const {
+        if (archVersion >= 10) return CausalFrontend::N_CHANNELS_V7;
         if (archVersion >= 8) return CausalFrontend::N_CHANNELS_V6;
         if (archVersion >= 6) return CausalFrontend::N_CHANNELS_V5;
         if (archVersion == 5) return CausalFrontend::N_CHANNELS_V4;
@@ -830,6 +1094,7 @@ public:
     bool hasOffsetHead() const { return archVersion >= 3; }
     bool hasHexAndVelHeads() const { return archVersion >= 6; }
     bool hasArticHead() const { return archVersion >= 9; }
+    bool hasDualHeadV14() const { return archVersion >= 10; }
 
     void reset() {
         for (int i = 0; i < MAX_T_RINGS; ++i) {
@@ -840,6 +1105,9 @@ public:
         pfRingPos = 0;
         if (hasPitchGru) {
             pitchGru.reset();
+        }
+        if (hasHexSlot) {
+            hexSlot.reset();
         }
     }
 
@@ -859,10 +1127,12 @@ public:
               float* offsetOut = nullptr,
               float* stringOut = nullptr,
               float* velOut = nullptr,
-              float* articOut = nullptr) {
+              float* articOut = nullptr,
+              float* reattackOut = nullptr,
+              float* ageOut = nullptr) {
         if (!loaded) return;
 
-        // v8/v9: Cache pooled raw un-normalized log_long (Ch 1..3) + v9 string stiffness/timbre (Ch 56..59) BEFORE Stage 1!
+        // v8/v9/v14: Cache pooled raw log_long (Ch 1..3), timbre (Ch 56..59), & Complex-RLS Kalman (Ch 60..71) BEFORE Stage 1!
         std::array<float, 3 * F_SEMI> rawAbsH123{};
         if (archVersion >= 6 && velOut != nullptr) {
             constexpr float kInv3 = 1.0f / 3.0f;
@@ -880,6 +1150,17 @@ public:
             for (int c = 0; c < 4; ++c) {
                 const float* __restrict__ src = inFeats + static_cast<size_t>((56 + c) * F_FINE);
                 float* __restrict__ dst = rawStrTimbre.data() + static_cast<size_t>(c * F_SEMI);
+                for (int s = 0; s < F_SEMI; ++s) {
+                    dst[s] = (src[3 * s + 0] + src[3 * s + 1] + src[3 * s + 2]) * kInv3;
+                }
+            }
+        }
+        std::array<float, 12 * F_SEMI> rawRls53{};
+        if (archVersion >= 10) {
+            constexpr float kInv3 = 1.0f / 3.0f;
+            for (int c = 0; c < 12; ++c) {
+                const float* __restrict__ src = inFeats + static_cast<size_t>((60 + c) * F_FINE);
+                float* __restrict__ dst = rawRls53.data() + static_cast<size_t>(c * F_SEMI);
                 for (int s = 0; s < F_SEMI; ++s) {
                     dst[s] = (src[3 * s + 0] + src[3 * s + 1] + src[3 * s + 2]) * kInv3;
                 }
@@ -949,6 +1230,9 @@ public:
             }
             if (hasPitchGru) {
                 pitchGru.runInPlace(curS);
+            }
+            if (hasHexSlot) {
+                hexSlot.runInPlace(curS);
             }
         } else {
             for (int i = 0; i < numTBlocks; ++i) {
@@ -1026,6 +1310,51 @@ public:
             convFreq1D(frameFuse, bufFrameCat.data(), nxtS, F_SEMI, 1, nullptr, true);
             conv1x1ToSingle(frameHead, nxtS, frameOut, F_SEMI);
             fineContextSemi = nxtS;
+
+            // FretMIDI v14 (arch_version=10): Kalman-RLS Residual Refinement + Re-Attack + Sub-Hop Onset-Age!
+            if (archVersion >= 10) {
+                std::array<float, F_SEMI> frProbLocal{};
+                std::memcpy(frProbLocal.data(), frameOut, static_cast<size_t>(F_SEMI) * sizeof(float));
+                applySigmoidInPlace(frProbLocal.data(), F_SEMI);
+
+                const int inElems = tRingElems[8];
+                const int wPos = tWritePos[8];
+                float* dst = tRing[8].data() + static_cast<size_t>(wPos * inElems);
+                size_t off = 0;
+                std::memcpy(dst + off, fineContextSemi, static_cast<size_t>(cSemi * F_SEMI) * sizeof(float));
+                off += static_cast<size_t>(cSemi * F_SEMI);
+                std::memcpy(dst + off, bufSkip.data(), static_cast<size_t>(cSkip * F_SEMI) * sizeof(float));
+                off += static_cast<size_t>(cSkip * F_SEMI);
+                std::memcpy(dst + off, rawRls53.data(), static_cast<size_t>(12 * F_SEMI) * sizeof(float));
+                off += static_cast<size_t>(12 * F_SEMI);
+                std::memcpy(dst + off, onProbRow, static_cast<size_t>(F_SEMI) * sizeof(float));
+                off += static_cast<size_t>(F_SEMI);
+                std::memcpy(dst + off, frProbLocal.data(), static_cast<size_t>(F_SEMI) * sizeof(float));
+                off += static_cast<size_t>(F_SEMI);
+                std::memcpy(dst + off, offProbLocal.data(), static_cast<size_t>(F_SEMI) * sizeof(float));
+
+                causalTempBlockRun(8, rlsConv, 1, bufRlsHidden.data(), nullptr);
+                const int rlsH = rlsConv.cOut;
+                cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                            4, F_SEMI, rlsH, 1.0f,
+                            rlsHead.wPacked.data(), rlsH,
+                            bufRlsHidden.data(), F_SEMI,
+                            0.0f, bufRlsOut.data(), F_SEMI);
+                addChannelBias(bufRlsOut.data(), rlsHead.bias.data(), 4, F_SEMI);
+                for (int s = 0; s < F_SEMI; ++s) {
+                    frameOut[s] += bufRlsOut[static_cast<size_t>(0 * F_SEMI + s)];
+                    onsetOut[s] += bufRlsOut[static_cast<size_t>(1 * F_SEMI + s)];
+                    if (offsetOut) {
+                        offsetOut[s] += bufRlsOut[static_cast<size_t>(2 * F_SEMI + s)];
+                    }
+                    if (reattackOut) {
+                        reattackOut[s] = onsetOut[s] + bufRlsOut[static_cast<size_t>(3 * F_SEMI + s)];
+                    }
+                }
+                if (ageOut) {
+                    conv1x1ToSingle(ageHead, bufRlsHidden.data(), ageOut, F_SEMI);
+                }
+            }
 
             // Virtual Hexaphonic 6-String Head (v6: 80->32; v7 Apex: [xs_f,skip]->48; v8/v9: [xs_f,skip,stiffness4]->48/64!)
             if (stringOut != nullptr) {
@@ -1264,6 +1593,12 @@ public:
             applySigmoidInPlace(fineOut, F_FINE);
             if (offsetOut && archVersion >= 3) {
                 applySigmoidInPlace(offsetOut, F_SEMI);
+            }
+            if (reattackOut && archVersion >= 10) {
+                applySigmoidInPlace(reattackOut, F_SEMI);
+            }
+            if (ageOut && archVersion >= 10) {
+                applySigmoidInPlace(ageOut, F_SEMI);
             }
         }
     }
@@ -1587,8 +1922,11 @@ private:
     std::vector<AxialAttnBlock> pitchAttnBlocks;
     CausalPitchGRU pitchGru;
     bool hasPitchGru{false};
+    HexSlotSSM hexSlot;
+    bool hasHexSlot{false};
     Layer onsetRefine, preFrameHead, onsetConv, onsetRefConv, onsetHead, offsetConv, offsetHead;
     Layer frameFuse, frameHead, fineFuse, fineHead, stringConv, stringFourth, stringThird, stringHead, velConv, velHead, articConv, articHead;
+    Layer rlsConv, rlsHead, ageHead;
 
     std::vector<float> bufFineA, bufFineB;
     std::vector<float> bufSemiA, bufSemiB, bufSkip, bufOnsetCat, bufOffsetHidden;
@@ -1598,6 +1936,7 @@ private:
     std::vector<float> bufPreOnsetH, bufOnsetRefCat, bufOnsetXo;
     std::vector<float> bufStrCat, bufStrHidden, bufStrHiddenB, bufStrLogits, bufVelCat, bufVelHidden;
     std::vector<float> bufArticCat, bufArticHidden, bufArticLogits;
+    std::vector<float> bufRlsHidden, bufRlsOut;
 
     std::array<std::array<float, F_SEMI>, 5> preFrameRing{};
     int pfRingPos{0};

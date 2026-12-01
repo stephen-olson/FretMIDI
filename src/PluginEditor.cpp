@@ -1265,8 +1265,9 @@ void FretMIDIEditor::drawHeader(juce::Graphics& g, juce::Rectangle<int> area) {
     g.drawText("MIDI", 62, 9, 60, 26, juce::Justification::centredLeft);
 
     const int archV = proc.getEngineArchVersion();
-    const juce::String verText = (archV >= 9) ? "v13"
-                               : ((archV >= 8) ? "v9" : ((archV >= 6) ? "v8" : ((archV == 5) ? "v7" : "v6")));
+    const juce::String verText = (archV >= 10) ? "v14"
+                               : ((archV >= 9) ? "v13"
+                               : ((archV >= 8) ? "v9" : ((archV >= 6) ? "v8" : ((archV == 5) ? "v7" : "v6"))));
     const juce::Colour verCol  = (archV >= 8) ? kAccentCyan
                                : ((archV >= 6) ? kAccentViolet : ((archV == 5) ? kAccentGreen : kAccentTeal));
     auto vPill = juce::Rectangle<float>(122.0f, 14.0f, 32.0f, 16.0f);

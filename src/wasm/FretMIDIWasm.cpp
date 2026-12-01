@@ -64,6 +64,23 @@ WasmState& getState() {
     return s;
 }
 
+void applyWebV14ModeConfig(fretmidi::MidiStateMachine::Config& cfg, bool studio) {
+    cfg.studioMode = studio;
+    cfg.onsetThresh = studio ? 0.28f : 0.22f;
+    cfg.frameOnThresh = 0.69f;
+    cfg.frameOffThresh = 0.48f;
+    cfg.offHoldFrames = studio ? 1 : 2;
+    cfg.reopenCooldownFrames = 4;
+    cfg.chordStrumFrameDrop = studio ? 0.04f : 0.06f;
+    cfg.chordChangeReattackDrop = 0.0f;
+    cfg.reattackThresh = 0.48f;
+    cfg.reattackMinAgeFrames = 7;
+    cfg.reattackProbThresh = 0.44f;
+    cfg.reattackProbCrossBoost = 0.0f;
+    cfg.ageScale = 0.95f;
+    cfg.studioConfirmVetoFp = studio ? 0.40f : 0.34f;
+}
+
 void applyDefaultLiveConfig(fretmidi::GuitarMidiEngine& eng) {
     auto cfg = eng.getConfig();
     cfg.bendMode = fretmidi::MidiStateMachine::BendMode::MPE;
@@ -72,12 +89,7 @@ void applyDefaultLiveConfig(fretmidi::GuitarMidiEngine& eng) {
     cfg.pressureMode = fretmidi::MidiStateMachine::PressureMode::Dynamics;
     cfg.hexMode = true;
     cfg.hexStringMpe = true;
-    cfg.studioMode = false;
-    cfg.reattackThresh = 0.48f;
-    cfg.reattackMinAgeFrames = 6;
-    cfg.reopenCooldownFrames = 5;
-    cfg.chordStrumFrameDrop = 0.06f;
-    cfg.chordChangeReattackDrop = 0.02f;
+    applyWebV14ModeConfig(cfg, false);
     eng.setConfig(cfg);
 }
 
@@ -141,7 +153,7 @@ FM_EXPORT void fm_set_patch_mask(int mask) {
 FM_EXPORT void fm_set_studio(int enable) {
     auto& s = getState();
     auto cfg = s.engine.getConfig();
-    cfg.studioMode = (enable != 0);
+    applyWebV14ModeConfig(cfg, enable != 0);
     s.engine.setConfig(cfg);
 }
 

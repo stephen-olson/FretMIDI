@@ -158,12 +158,12 @@ FretMIDIProcessor::FretMIDIProcessor()
 
     engine.loadWeights(fretmidi::MODEL_WEIGHTS_DATA, fretmidi::MODEL_WEIGHTS_SIZE);
     if (fretmidi::AUX_WEIGHTS_0_DATA != nullptr && fretmidi::AUX_WEIGHTS_0_SIZE > 0) {
-        engine.loadAuxBrain(0, fretmidi::AUX_WEIGHTS_0_DATA, fretmidi::AUX_WEIGHTS_0_SIZE, 0.30f);
+        engine.loadAuxBrain(0, fretmidi::AUX_WEIGHTS_0_DATA, fretmidi::AUX_WEIGHTS_0_SIZE, 0.25f);
     }
     if (fretmidi::AUX_WEIGHTS_1_DATA != nullptr && fretmidi::AUX_WEIGHTS_1_SIZE > 0) {
         engine.loadAuxBrain(1, fretmidi::AUX_WEIGHTS_1_DATA, fretmidi::AUX_WEIGHTS_1_SIZE, 0.0f);
     }
-    engine.setEnsembleWeights(0.70f, 0.30f, 0.0f);
+    engine.setEnsembleWeights(0.75f, 0.25f, 0.0f);
     loadGuitarProfileFromDisk();
 
     if (wrapperType == wrapperType_Standalone) {
@@ -560,24 +560,29 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.noiseGateRms = std::pow(10.0f, gateDb / 20.0f);
     cfg.releaseGateRms = cfg.noiseGateRms * 0.50f;
 
+    const bool studio = isStudioMode();
     float sens = params.sensitivity->load(std::memory_order_relaxed);
     float delta = (0.50f - sens) * 0.28f;
-    cfg.onsetThresh = std::clamp(0.24f + delta, 0.14f, 0.78f);
-    cfg.frameOnThresh = std::clamp((cfg.monoMode ? 0.60f : 0.67f) + delta, 0.30f, 0.90f);
+    cfg.onsetThresh = std::clamp((studio ? 0.26f : 0.22f) + delta, 0.14f, 0.78f);
+    cfg.frameOnThresh = std::clamp((cfg.monoMode ? 0.60f : 0.69f) + delta, 0.30f, 0.90f);
     cfg.frameOffThresh = std::clamp(0.50f + delta * 0.5f, 0.22f, 0.68f);
     cfg.offsetThresh = std::clamp(0.54f + delta * 0.4f, 0.42f, 0.90f);
     cfg.fastOnsetThresh = std::clamp(0.52f + delta * 0.7f, 0.30f, 0.86f);
     cfg.legatoFrameThresh = std::clamp(0.90f + delta * 0.6f, 0.60f, 0.98f);
     cfg.reattackThresh = std::clamp(0.48f + delta * 0.8f, 0.28f, 0.86f);
+    cfg.reattackProbThresh = std::clamp(0.38f + delta * 0.8f, 0.20f, 0.82f);
+    cfg.reattackProbCrossBoost = 0.06f;
+    cfg.ageScale = studio ? 0.80f : 0.95f;
+    cfg.studioConfirmVetoFp = studio ? 0.24f : 0.34f;
     cfg.reattackValleyDelta = 0.0f;
     cfg.reattackArmThresh = 0.16f;
     cfg.reattackArmRatio = 0.0f;
-    cfg.reattackMinAgeFrames = 6;
+    cfg.reattackMinAgeFrames = 7;
     cfg.reopenCooldownFrames = 5;
-    cfg.chordStrumFrameDrop = 0.06f;
+    cfg.chordStrumFrameDrop = 0.04f;
     cfg.crossStrReattackBoost = 0.04f;
-    cfg.chordChangeReattackDrop = 0.02f;
-    cfg.offHoldFrames = 2;
+    cfg.chordChangeReattackDrop = 0.0f;
+    cfg.offHoldFrames = 1;
     cfg.lowOnsetHoldFrames = 7;
     cfg.highOnsetHoldFrames = 5;
     cfg.lowPitchCutoffMidi = 55;
@@ -749,7 +754,11 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                 msg = juce::MidiMessage::controllerEvent(te.ev.channel, 74, te.ev.value);
                 break;
         }
-        midiMessages.addEvent(msg, te.sampleOffset);
+        const int pullbackSmp = (te.ev.pullbackSec > 0.0f && lastSampleRate > 0.0)
+            ? static_cast<int>(std::lround(static_cast<double>(te.ev.pullbackSec) * lastSampleRate))
+            : 0;
+        const int adjOffset = std::max(0, te.sampleOffset - pullbackSmp);
+        midiMessages.addEvent(msg, adjOffset);
 #if JUCE_MAC
         if (sendToVirtualMpe && mpeBatchCount < static_cast<int>(mpeBatch.size())) {
             const int sz = msg.getRawDataSize();

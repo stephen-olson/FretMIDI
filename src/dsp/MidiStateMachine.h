@@ -35,6 +35,8 @@ public:
     static constexpr int BINS_PER_SEMI = CausalFrontend::BINS_PER_SEMITONE; // 3
     static constexpr int MAX_EVENTS_PER_HOP = 96;  // Headroom for simultaneous 6-string chord swaps + MPE PB/CC74/Pressure
 
+    static constexpr double HOP_SEC = static_cast<double>(CausalFrontend::HOP) / static_cast<double>(CausalFrontend::SR);
+
     enum class EventType : uint8_t { NoteOn, NoteOff, PitchBend, ChannelPressure, TimbreCC74 };
 
     struct MidiEvent {
@@ -43,6 +45,7 @@ public:
         int note{60};        // 0..127 (or 14-bit pitch wheel 0..16383 for PitchBend)
         int value{0};        // velocity 1..127, pressure 0..127, or CC74 0..127
         int stringIndex{-1}; // Physical guitar string 0..5 (E2..E4) on NoteOn, or -1
+        float pullbackSec{0.0f}; // v14 Sub-Hop Onset Age pullback in seconds (>= 0)
     };
 
     enum class BendMode : int { Off = 0, Standard = 1, MPE = 2 };
@@ -56,16 +59,16 @@ public:
     struct Config {
         bool monoMode{false};
         int maxVoices{6};
-        float noiseGateRms{0.0012f};    // ~ -58.4 dBFS (v8 Cycle-2 Val-tuned: 0 SilFP + 0 -46dBFS Hum!)
+        float noiseGateRms{0.0012f};    // ~ -58.4 dBFS (v8..v14 Val-tuned: 0 SilFP + 0 -46dBFS Hum!)
         float releaseGateRms{0.0006f};  // ~ -64.4 dBFS
-        float onsetThresh{0.24f};       // v10 Apex Soup Val-tuned Decoder v9
-        float frameOnThresh{0.67f};     // v10 Apex Soup Val-tuned Decoder v9
-        int confirmFrames{1};           // 1-frame crisp confirm once peak-hold onset + fp>=0.65 agree!
-        float fastOnsetThresh{0.52f};   // v8 Apex Val-tuned (~3-5ms real-guitar median latency!)
+        float onsetThresh{0.22f};       // v14 Native Live Val-tuned (decoder_v14_tuned.json)
+        float frameOnThresh{0.69f};     // v14 Native Live Val-tuned (decoder_v14_tuned.json)
+        int confirmFrames{1};           // 1-frame crisp confirm once peak-hold onset + fp agree!
+        float fastOnsetThresh{0.52f};   // crisp strong pick onset (~3-5ms real-guitar median latency!)
         int lowOnsetHoldFrames{7};      // 41ms causal peak-hold for low/body strings (MIDI <= 55)
         int highOnsetHoldFrames{5};     // 29ms causal peak-hold above MIDI 55
         int lowPitchCutoffMidi{55};     // G3 and below (4 wound/chord-body strings)
-        float legatoFrameThresh{0.90f}; // v8 Apex Cross-Soup Val-tuned Decoder v7.2
+        float legatoFrameThresh{0.90f}; // v8..v14 Val-tuned
         int legatoConfirmFrames{3};
         // Decoder v5/v6: Same-string Hammer-On / Pull-Off fast-path (1:1 with ml/decoder.py)
         float legatoHopoFrameThresh{1.10f};  // >1.0 disables; set <=1.0 (e.g. 0.68) when val-validated
@@ -73,19 +76,19 @@ public:
         int legatoHopoConfirmFrames{2};
         int legatoHopoWindowFrames{5};       // ~29 ms causal transition window
         int legatoHopoMaxInterval{5};        // max 5 semitones H/O & P/O span
-        float frameOffThresh{0.50f};    // v9 Cross-Soup Val-tuned Decoder v8
-        float offsetThresh{0.54f};      // Dedicated Offset Head crisp damping release (v9 Cross-Soup Val-tuned)
+        float frameOffThresh{0.50f};    // v14 Val-tuned
+        float offsetThresh{0.54f};      // Dedicated Offset Head crisp damping release
         float offsetFrameCap{0.55f};
         int offsetHoldFrames{2};
-        int offHoldFrames{2};           // Crisp release without 1-frame dropout
+        int offHoldFrames{1};           // v14 Native Live Val-tuned crisp release
         int silenceOffFrames{2};
-        float reattackThresh{0.48f};    // v13 Val-tuned fast fingerstyle reattack
-        float reattackValleyDelta{0.0f}; // v13: optional valley drop from recent peak that arms reattack
-        float reattackArmThresh{0.16f};  // v13 Val-tuned absolute onset threshold that arms reattack
-        float reattackArmRatio{0.0f};    // v13: optional relative fraction of peak onset that arms reattack
-        float crossStrReattackBoost{0.04f};  // extra re-attack margin ONLY when 1..2 other strings fire
-        float chordChangeReattackDrop{0.02f}; // v13 Val-tuned: LOWER reattack_thresh when >=3 other strings fire (chord change!)
-        int reattackMinAgeFrames{6};    // ~35ms -> tracks fast 17 notes/sec Travis picking & classical tremolo!
+        float reattackThresh{0.48f};    // Legacy fallback reattack threshold (when reattackProb == nullptr)
+        float reattackValleyDelta{0.0f}; // Optional valley drop from recent peak that arms reattack
+        float reattackArmThresh{0.16f};  // Absolute threshold that arms reattack
+        float reattackArmRatio{0.0f};    // Optional relative fraction of peak that arms reattack
+        float crossStrReattackBoost{0.04f};  // Extra legacy re-attack margin when 1..2 other strings fire
+        float chordChangeReattackDrop{0.0f}; // v14 Val-tuned common-tone reattack drop on >=3 other strings
+        int reattackMinAgeFrames{7};    // ~41ms -> tracks fast 16th-note fingerpicking & tremolo cleanly!
         int reopenCooldownFrames{5};    // ~29ms after close
         int minNoteFrames{3};
         BendMode bendMode{BendMode::MPE};
@@ -147,8 +150,12 @@ public:
         bool studioMode{false};              // false = strict 0.000e+00 Live Mode; true = +11.6ms 2-hop Studio Quality Mode!
         float articLegatoBoost{0.08f};       // Onset/frame assist when ArticHead detects Hammer-On/Pull-Off or Slide
         float articMuteReleaseBoost{0.06f};  // Crisp offset-head assist when ArticHead detects Palm-Mute
-        // FretMIDI v13: Val-tuned Co-Strum Chord Completeness Assist
-        float chordStrumFrameDrop{0.06f};
+        // FretMIDI v13/v14: Val-tuned Co-Strum Chord Completeness & Kalman Dual-Head Params
+        float chordStrumFrameDrop{0.04f};
+        float reattackProbThresh{0.38f};     // v14 dedicated Kalman reattack head threshold (Native Live/Studio)
+        float reattackProbCrossBoost{0.06f}; // v14 cross-string bleed margin when 1..2 other strings fire
+        float ageScale{0.95f};               // v14 sub-hop onset age pullback scale (Native Live 0.95 / Studio 0.80)
+        float studioConfirmVetoFp{0.34f};    // v14 Studio 2-hop blip veto threshold (Native Studio 0.24 / Web Studio 0.40)
         std::array<StringMode, 6> stringMode{
             StringMode::Normal, StringMode::Normal, StringMode::Normal,
             StringMode::Normal, StringMode::Normal, StringMode::Normal
@@ -206,8 +213,10 @@ public:
         for (auto& row : onsetHist) row.fill(0.0f);
         for (auto& row : fpHist3) row.fill(0.0f);
         prevOnset.fill(0.0f);
+        prevReatt.fill(0.0f);
         prevFrame.fill(0.0f);
         lastClosedFrame.fill(-1000);
+        lastClosedSec.fill(0.0);
         lastDropFrame.fill(-1000);
         strumWindowPickedFrame.fill(-1000);
         lastPickedStrumFrame = -1000;
@@ -255,7 +264,10 @@ public:
                      const float* stringProbs = nullptr,
                      const float* velPred = nullptr,
                      const float* articProbs = nullptr,
-                     const float* rawTimbre53x4 = nullptr) {
+                     const float* rawTimbre53x4 = nullptr,
+                     const float* reattackProb = nullptr,
+                     const float* ageProb = nullptr,
+                     const float* reattackProbNext = nullptr) {
         int evCount = 0;
         const int maxV = cfg.monoMode ? 1 : std::clamp(cfg.maxVoices, 1, MAX_VOICES);
         const bool bendEnabled = (cfg.bendMode != BendMode::Off);
@@ -367,24 +379,49 @@ public:
             }
 
             const float curOn = onsetProb[sOnset];
-            if (!v.onsetArmed && curOn > v.peakOnset) {
-                v.peakOnset = curOn;
-                v.minOnsetSincePeak = curOn;
+            const float curRa = (reattackProb != nullptr) ? reattackProb[sOnset] : curOn;
+            const float prevRa = (reattackProb != nullptr) ? prevReatt[static_cast<size_t>(sOnset)] : prevOnset[sOnset];
+            if (!v.onsetArmed && curRa > v.peakOnset) {
+                v.peakOnset = curRa;
+                v.minOnsetSincePeak = curRa;
             } else {
-                v.minOnsetSincePeak = std::min(v.minOnsetSincePeak, curOn);
+                v.minOnsetSincePeak = std::min(v.minOnsetSincePeak, curRa);
             }
             const float valleyArmCeil = std::max(cfg.reattackArmThresh, 0.32f);
-            const bool hitDeepValley = (curOn < cfg.reattackArmThresh);
-            const bool hitRelValley = (curOn <= valleyArmCeil) && (
+            const bool hitDeepValley = (curRa < cfg.reattackArmThresh);
+            const bool hitRelValley = (curRa <= valleyArmCeil) && (
                 (cfg.reattackValleyDelta > 0.0f && (v.peakOnset - v.minOnsetSincePeak) >= cfg.reattackValleyDelta) ||
-                (cfg.reattackArmRatio > 0.0f && curOn <= v.peakOnset * cfg.reattackArmRatio));
+                (cfg.reattackArmRatio > 0.0f && curRa <= v.peakOnset * cfg.reattackArmRatio));
             if (hitDeepValley || hitRelValley) {
                 v.onsetArmed = true;
             }
 
-            // Decoder v7.1: Count-Aware Cross-String / Full-Chord Re-Attack Guard!
+            // Same-note re-attack detection: Dedicated Kalman Re-Attack Head (v14) or Valley-Arm fallback
             bool isReattack = false;
-            if (nOtherAttacks >= 3) {
+            if (reattackProb != nullptr) {
+                if (nOtherAttacks >= 3) {
+                    const float effRp = std::max(0.24f, cfg.reattackProbThresh - cfg.chordChangeReattackDrop);
+                    isReattack =
+                        v.onsetArmed &&
+                        age >= cfg.reattackMinAgeFrames &&
+                        curRms >= cfg.noiseGateRms &&
+                        std::max(curRa, oMem[sOnset]) >= effRp &&
+                        frameProb[sOnset] >= cfg.frameOffThresh;
+                } else {
+                    const float effRp = cfg.reattackProbThresh + (nOtherAttacks >= 1 ? cfg.reattackProbCrossBoost : 0.0f);
+                    const bool peakOk = (reattackProbNext != nullptr)
+                                            ? (curRa >= reattackProbNext[sOnset])
+                                            : (curRa >= prevRa);
+                    isReattack =
+                        v.onsetArmed &&
+                        age >= cfg.reattackMinAgeFrames &&
+                        curRms >= cfg.noiseGateRms &&
+                        curRa >= effRp &&
+                        peakOk &&
+                        (curRa - v.minOnsetSincePeak) >= cfg.reattackValleyDelta * 0.80f &&
+                        frameProb[sOnset] >= cfg.frameOnThresh * 0.72f;
+                }
+            } else if (nOtherAttacks >= 3) {
                 const float effReatt = std::max(0.24f, cfg.reattackThresh - cfg.chordChangeReattackDrop);
                 // Full chord change (0ms-gap common tones): allow peak-hold oMem & frameOff support!
                 isReattack =
@@ -406,9 +443,18 @@ public:
             }
 
             if (isReattack) {
-                emitNoteOff(v, outEvents, evCount, maxEvents);
+                const double baseEnd = static_cast<double>(frameCounter + 1) * HOP_SEC;
+                double onSecR = baseEnd;
+                float pullbackR = 0.0f;
+                if (ageProb != nullptr || reattackProb != nullptr) {
+                    const double prevOnS = (v.onsetSec > 0.0) ? v.onsetSec : (static_cast<double>(v.onsetFrame + 1) * HOP_SEC);
+                    onSecR = std::max(prevOnS + 0.012, computeSubhopOnsetSec(frameCounter, sOnset, ageProb));
+                    pullbackR = static_cast<float>(std::max(0.0, baseEnd - onSecR));
+                }
+                emitNoteOff(v, outEvents, evCount, maxEvents, pullbackR);
                 lastClosedFrame[sOnset] = frameCounter;
                 lastDropFrame[static_cast<size_t>(sOnset)] = frameCounter;
+                lastClosedSec[static_cast<size_t>(sOnset)] = onSecR;
                 float vel = computeVelocityWithNeural(sOnset, curRms, false, 0.15f, velPred);
                 float fv = 0.0f;
                 float estM = refineFinePitch(fineProb, static_cast<float>(v.midiOnset), 0.5f, fv);
@@ -416,17 +462,18 @@ public:
                                 ? estM
                                 : static_cast<float>(v.midiOnset);
                 v.onsetFrame = frameCounter;
+                v.onsetSec = onSecR;
                 v.velocity = vel;
                 v.offCount = 0;
                 v.offsetHeadCount = 0;
                 v.silentCount = 0;
                 v.onsetArmed = false;
-                v.peakOnset = curOn;
-                v.minOnsetSincePeak = curOn;
+                v.peakOnset = curRa;
+                v.minOnsetSincePeak = curRa;
                 v.bendUnlocked = false;
                 v.latched = false;
                 v.peakRms = curRms;
-                emitNoteOn(v, cc74Target, outEvents, evCount, maxEvents);
+                emitNoteOn(v, cc74Target, outEvents, evCount, maxEvents, pullbackR);
                 exactClaimed[sOnset] = true;
                 for (int r = 0; r < ringLen; ++r) onsetHist[r][sOnset] = 0.0f;
                 continue;
@@ -1083,12 +1130,18 @@ public:
                                       ? estM
                                       : static_cast<float>(midiNote);
 
+                    const double baseEnd = static_cast<double>(frameCounter + 1) * HOP_SEC;
+                    const double onSecN = (ageProb != nullptr) ? computeSubhopOnsetSec(frameCounter, c.semi, ageProb) : baseEnd;
+                    const float pullbackN = static_cast<float>(std::max(0.0, baseEnd - onSecN));
+                    const float initRa = (reattackProb != nullptr) ? reattackProb[c.semi] : onsetProb[c.semi];
+
                     auto& v = voices[static_cast<size_t>(slot)];
                     v = Voice{};
                     v.active = true;
                     v.midiOnset = midiNote;
                     v.curMidi = initM;
                     v.onsetFrame = frameCounter;
+                    v.onsetSec = onSecN;
                     v.velocity = vel;
                     v.assignedString = physStr;
                     v.articulation = 0;
@@ -1105,9 +1158,9 @@ public:
                                     ? (2 + physStr)
                                     : allocChannel();
                     v.peakRms = curRms;
-                    v.peakOnset = onsetProb[c.semi];
-                    v.minOnsetSincePeak = onsetProb[c.semi];
-                    emitNoteOn(v, cc74Target, outEvents, evCount, maxEvents);
+                    v.peakOnset = initRa;
+                    v.minOnsetSincePeak = initRa;
+                    emitNoteOn(v, cc74Target, outEvents, evCount, maxEvents, pullbackN);
                 }
             }
         } else {
@@ -1144,6 +1197,7 @@ public:
         for (int s = 0; s < N_SEMITONES; ++s) {
             fpHist3[static_cast<size_t>(frameCounter % 3)][static_cast<size_t>(s)] = frameProb[s];
             prevOnset[s] = onsetProb[s];
+            if (reattackProb != nullptr) prevReatt[static_cast<size_t>(s)] = reattackProb[s];
             prevFrame[static_cast<size_t>(s)] = frameProb[s];
         }
         prevRms = curRms;
@@ -1214,6 +1268,7 @@ private:
         int emittedMidiNote{60};
         float curMidi{60.0f};
         int onsetFrame{0};
+        double onsetSec{0.0};
         float velocity{0.8f};
         int channel{2};
         int assignedString{-1};
@@ -1571,11 +1626,26 @@ private:
         return sign * std::max(0.0f, absS - dzSemi * 0.55f);
     }
 
+    double computeSubhopOnsetSec(int tIdx, int sIdx, const float* ageProb) const {
+        const double baseEnd = static_cast<double>(tIdx + 1) * HOP_SEC;
+        double onT = baseEnd;
+        if (ageProb != nullptr && cfg.ageScale > 0.0f && sIdx >= 0 && sIdx < N_SEMITONES) {
+            const double ag = static_cast<double>(std::clamp(ageProb[sIdx], 0.0f, 1.0f));
+            onT = baseEnd - static_cast<double>(cfg.ageScale) * ag * 2.0 * HOP_SEC;
+        }
+        const double lo = (sIdx >= 0 && sIdx < N_SEMITONES) ? lastClosedSec[static_cast<size_t>(sIdx)] : 0.0;
+        return std::max(lo, std::min(baseEnd, onT));
+    }
+
     void closeVoice(Voice& v, MidiEvent* out, int& count, int maxEvents) {
-        int s = v.midiOnset - MIDI_MIN;
+        const int s = v.midiOnset - MIDI_MIN;
+        const double baseEnd = static_cast<double>(frameCounter + 1) * HOP_SEC;
+        double offT = baseEnd;
+        if (v.onsetSec > 0.0 && offT <= v.onsetSec) offT = v.onsetSec + 1e-4;
         if (s >= 0 && s < N_SEMITONES) {
             lastClosedFrame[s] = frameCounter;
             lastDropFrame[static_cast<size_t>(s)] = frameCounter;
+            lastClosedSec[static_cast<size_t>(s)] = offT;
         }
         emitNoteOff(v, out, count, maxEvents);
         v.active = false;
@@ -1691,7 +1761,7 @@ private:
         if (count < maxEvents) out[count++] = ev;
     }
 
-    void emitNoteOn(Voice& v, int cc74Init, MidiEvent* out, int& count, int maxEvents) {
+    void emitNoteOn(Voice& v, int cc74Init, MidiEvent* out, int& count, int maxEvents, float pullbackSec = 0.0f) {
         int strOct = 0;
         if (v.assignedString >= 0 && v.assignedString < 6) {
             const auto sm = cfg.stringMode[static_cast<size_t>(v.assignedString)];
@@ -1721,25 +1791,25 @@ private:
             float rawBend = v.curMidi - static_cast<float>(v.midiOnset);
             float effBend = applyBendDeadzone(rawBend, v.bendUnlocked);
             int pb = semitonesToPitchWheel(effBend);
-            pushEvent(out, count, maxEvents, {EventType::PitchBend, v.channel, pb, 0});
+            pushEvent(out, count, maxEvents, {EventType::PitchBend, v.channel, pb, 0, -1, pullbackSec});
             v.lastPitchWheel = pb;
         }
         if (cfg.bendMode == BendMode::MPE && cfg.emitTimbreCC74) {
-            pushEvent(out, count, maxEvents, {EventType::TimbreCC74, v.channel, 74, cc74Init});
+            pushEvent(out, count, maxEvents, {EventType::TimbreCC74, v.channel, 74, cc74Init, -1, pullbackSec});
             v.lastTimbre = cc74Init;
         }
         if (cfg.bendMode == BendMode::MPE && effectivePressureMode() == PressureMode::BowSwell) {
-            pushEvent(out, count, maxEvents, {EventType::ChannelPressure, v.channel, 0, 0});
+            pushEvent(out, count, maxEvents, {EventType::ChannelPressure, v.channel, 0, 0, -1, pullbackSec});
             v.lastPressure = 0;
         }
         int vel7 = std::clamp(static_cast<int>(std::lround(v.velocity * 127.0f)), 1, 127);
-        pushEvent(out, count, maxEvents, {EventType::NoteOn, v.channel, v.emittedMidiNote, vel7, v.assignedString});
+        pushEvent(out, count, maxEvents, {EventType::NoteOn, v.channel, v.emittedMidiNote, vel7, v.assignedString, pullbackSec});
     }
 
-    void emitNoteOff(Voice& v, MidiEvent* out, int& count, int maxEvents) {
-        pushEvent(out, count, maxEvents, {EventType::NoteOff, v.channel, v.emittedMidiNote, 0});
+    void emitNoteOff(Voice& v, MidiEvent* out, int& count, int maxEvents, float pullbackSec = 0.0f) {
+        pushEvent(out, count, maxEvents, {EventType::NoteOff, v.channel, v.emittedMidiNote, 0, -1, pullbackSec});
         if (cfg.bendMode != BendMode::Off && v.lastPitchWheel != 8192) {
-            pushEvent(out, count, maxEvents, {EventType::PitchBend, v.channel, 8192, 0});
+            pushEvent(out, count, maxEvents, {EventType::PitchBend, v.channel, 8192, 0, -1, pullbackSec});
             v.lastPitchWheel = 8192;
         }
     }
@@ -1808,8 +1878,10 @@ private:
     std::array<std::array<float, N_SEMITONES>, MAX_ONSET_RING> onsetHist{};
     std::array<std::array<float, N_SEMITONES>, 3> fpHist3{};
     std::array<float, N_SEMITONES> prevOnset{};
+    std::array<float, N_SEMITONES> prevReatt{};
     std::array<float, N_SEMITONES> prevFrame{};
     std::array<int, N_SEMITONES> lastClosedFrame{};
+    std::array<double, N_SEMITONES> lastClosedSec{};
     std::array<int, N_SEMITONES> lastDropFrame{};
     std::array<int, N_SEMITONES> strumWindowPickedFrame{};
     int lastPickedStrumFrame{-1000};

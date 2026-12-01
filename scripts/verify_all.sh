@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
-# FretMIDI v13 ("Instant Fingerstyle & Zero-Lag Engine" — 4.51M Parallel Titan+Web) — One-Command Verification Suite
+# FretMIDI v14 ("Kalman-HexSlot Dual-Head Engine" — 5.20M Parallel Titan+Web) — One-Command Verification Suite
 # Proves:
-#   1. Strict 0.000e+00 causality across CausalAutoLeveler, CausalFrontendV6 (60ch) & all 7 heads of Titan 3.89M (arch_v=9)
-#   2. Bit-exact Python <-> C++ 7-head parity (<1.5e-4), M4 RT speed, & all 12..12g AutoLeveler / Learn Guitar / Virtual Hex / Synth invariants
+#   1. Strict 0.000e+00 causality across CausalAutoLeveler, CausalFrontendV7 (72ch) & all 9 heads of Titan v14 4.40M (arch_v=10)
+#   2. Bit-exact Python <-> C++ 9-head parity (<2e-4), M4 RT speed, & all v1..v14 invariants
 #   3. -46 dBFS 60/120/180 Hz single-coil hum immunity (0 false triggers at -58.4 dB passive-DI gate)
 #   4. Zero third-party dylibs (otool -L) & valid macOS code signatures on installed VST3 + Standalone
-#   5. Compiled C++ benchmarks across ALL 5 ground-truth suites (Live 0ms & Studio +11.6ms) + Virtual Hexaphonic 6-string accuracy
+#   5. Compiled C++ benchmarks across ALL ground-truth suites (Live 0ms & Studio +11.6ms) + Virtual Hexaphonic 6-string accuracy
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 echo "======================================================================"
-echo "1/6  Strict Causality Check (CausalAutoLeveler + FrontendV6 60ch + 7-Head Net)"
+echo "1/6  Strict Causality Check (CausalAutoLeveler + FrontendV7 72ch + 9-Head Net)"
 echo "======================================================================"
 python3 - <<'PY'
 import sys, torch, numpy as np
 sys.path.insert(0, "ml")
-from frontend import CausalFrontendV6, SR, HOP, causal_auto_level
+from frontend import CausalFrontendV7, SR, HOP, causal_auto_level
 from model import build_model
 
-fe = CausalFrontendV6(SR)
+fe = CausalFrontendV7(SR)
 rng = np.random.default_rng(7)
 a1 = (0.25 * rng.standard_normal(48 * HOP)).astype(np.float32)
 a2 = a1.copy()
@@ -32,8 +32,12 @@ f1, r1 = fe.extract(l1)
 f2, r2 = fe.extract(l2)
 fe_leak = max(float(np.max(np.abs(f1[:20] - f2[:20]))), float(np.max(np.abs(r1[:20] - r2[:20]))))
 
-ckpt = torch.load("checkpoints/causal_guitar_v12_titan_final.pt", map_location="cpu", weights_only=True)
-model = build_model(arch_version=int(ckpt["arch_version"]), c_fine=int(ckpt["c_fine"]), c_semi=int(ckpt["c_semi"])).eval()
+ckpt = torch.load("checkpoints/causal_guitar_v14_titan_best.pt", map_location="cpu", weights_only=False)
+model = build_model(
+    arch_version=int(ckpt["arch_version"]),
+    c_fine=int(ckpt["c_fine"]),
+    c_semi=int(ckpt["c_semi"]),
+).eval()
 model.load_state_dict(ckpt["model"])
 x1 = torch.from_numpy(f1).unsqueeze(0)
 x2 = torch.from_numpy(f2).unsqueeze(0)
@@ -41,16 +45,16 @@ with torch.no_grad():
     o1 = model(x1)
     o2 = model(x2)
 nn_leak = max(float((t1[:, :20] - t2[:, :20]).abs().max().item()) for t1, t2 in zip(o1, o2))
-print(f"Model arch_version:             {int(ckpt['arch_version'])} (60-ch CausalFrontendV6, {len(o1)} heads)")
+print(f"Model arch_version:             {int(ckpt['arch_version'])} (72-ch CausalFrontendV7, {len(o1)} heads)")
 print(f"AutoLeveler causal leakage:     {lvl_leak:.3e}  (PASS == 0.000e+00)")
 print(f"Frontend causal future leakage: {fe_leak:.3e}  (PASS == 0.000e+00)")
-print(f"7-Head Neural causal leakage:   {nn_leak:.3e}  (PASS == 0.000e+00)")
+print(f"9-Head Neural causal leakage:   {nn_leak:.3e}  (PASS == 0.000e+00)")
 assert lvl_leak == 0.0 and fe_leak == 0.0 and nn_leak == 0.0
 PY
 
 echo ""
 echo "======================================================================"
-echo "2/6  C++ Bit-Exact 7-Head Parity, Speed & State-Machine Invariants"
+echo "2/6  C++ Bit-Exact 9-Head Parity, Speed & State-Machine Invariants"
 echo "======================================================================"
 ./build/FretMIDIParityTests tests/parity_fixture.bin
 

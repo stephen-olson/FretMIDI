@@ -49,6 +49,13 @@ N_CHANNELS_V3 = 36  # 26 v2 + 5 agc_log_long (h=0.5,1..4) + 2 agc_log_fast (h=1,
 N_CHANNELS_V4 = 46  # 36 v3 (w/ 3-band subband AGC & AGC-IF/PJ) + 2 agc_fast(h=3,4) + 3 pcen_fast(h=1..3) + 3 agc_micro(h=1..3) + 2 flux_micro(h=1,2)
 N_CHANNELS_V5 = 52  # 46 v4 (w/ V5_AGC_R0_LO=0.0050) + 2 agc_long(h=5,6) + 4 octave-disambiguator (sub_odd_comb, odd_harm, odd_minus_even, shs_salience)
 N_CHANNELS_V6 = 60  # 52 v5 + 2 agc_log_bass(h=1,2) + 1 pos_flux_bass(h=1) + 1 if_lock_bass(h=1) + 2 inharm(h=2,3) + 2 timbre_tilt
+N_CHANNELS_V7 = 72  # 60 v6 + 12 Complex-RLS Kalman Innovation (3 long + 3 fast + 3 micro + 1 bass + 2 sub_micro 2.9ms)
+
+V7_RLS_LAM = 0.45     # Standard 5.8ms-hop forgetting factor (fast adaptation on pluck transients!)
+V7_RLS_LAM_SUB = 0.65 # Half-hop 2.9ms forgetting factor
+V7_RLS_RMAX = 1.02    # Stability pole cap for complex predictor alpha
+V7_RLS_EPS_R0 = 1e-7
+V7_RLS_FLOOR = 1e-3
 
 V5_AGC_R0_LO = 0.0050       # v8: +29% low-band lift on -38 dBFS passive single-coil DI while staying hum-safe!
 V6_BASS_RIGHT_TAPER = 256   # v9: strictly causal right-weighted N_BASS=4096 window (5.38 Hz/bin, 0 future lag!)
@@ -906,10 +913,17 @@ class CausalFrontendV6(CausalFrontendV5):
         self.inv_df_semi_1 = (1.0 / self.df_semi_3[0]).astype(np.float32)  # (159,)
 
     def extract(self, audio: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        return self._extract_v6_core(audio, return_v7_aux=False)
+
+    def _extract_v6_core(self, audio: np.ndarray, return_v7_aux: bool = False):
         x = np.asarray(audio, dtype=np.float32)
         n_frames = len(x) // HOP
         if n_frames == 0:
-            return np.zeros((0, N_CHANNELS_V6, N_BINS), dtype=np.float32), np.zeros((0,), dtype=np.float32)
+            empty_feats = np.zeros((0, N_CHANNELS_V6, N_BINS), dtype=np.float32)
+            empty_rms = np.zeros((0,), dtype=np.float32)
+            if return_v7_aux:
+                return empty_feats, empty_rms, None, None, None, None, None
+            return empty_feats, empty_rms
 
         pad_bass = N_BASS - HOP
         x_pad = np.concatenate([np.zeros(pad_bass, dtype=np.float32), x[: n_frames * HOP]])
@@ -922,11 +936,13 @@ class CausalFrontendV6(CausalFrontendV5):
         hop_slices = frames_bass[:, N_BASS - HOP :]
         rms = np.sqrt(np.mean(hop_slices * hop_slices, axis=1) + 1e-12).astype(np.float32)
 
-        # 4 Strictly-Causal FFTs (all scaled by 2/N)
+        # 4 Strictly-Causal FFTs (all scaled by 2/N); keep complex intermediates for V7 RLS
         Z_long = (np.fft.rfft(frames_long * self.win_long, axis=1) * (2.0 / N_LONG)).astype(np.complex64)
         spec_long = np.abs(Z_long).astype(np.float32)
-        spec_fast = (np.abs(np.fft.rfft(frames_fast * self.win_fast, axis=1)) * (2.0 / N_FAST)).astype(np.float32)
-        spec_micro = (np.abs(np.fft.rfft(frames_micro * self.win_micro, axis=1)) * (2.0 / N_MICRO)).astype(np.float32)
+        Z_fast64 = np.fft.rfft(frames_fast * self.win_fast, axis=1) * (2.0 / N_FAST)
+        spec_fast = np.abs(Z_fast64).astype(np.float32)
+        Z_micro64 = np.fft.rfft(frames_micro * self.win_micro, axis=1) * (2.0 / N_MICRO)
+        spec_micro = np.abs(Z_micro64).astype(np.float32)
         Z_bass = (np.fft.rfft(frames_bass * self.win_bass, axis=1) * (2.0 / N_BASS)).astype(np.complex64)
         spec_bass = np.abs(Z_bass).astype(np.float32)
 
@@ -1118,6 +1134,137 @@ class CausalFrontendV6(CausalFrontendV5):
                 agc_log_long_56, sub_odd_comb, odd_harm, odd_minus_even, shs_salience,
                 agc_log_bass, pos_flux_bass, if_lock_bass, inharm_h2, inharm_h3, timbre_mid_lo, timbre_hi_mid,
             ],
+            axis=1,
+        ).astype(np.float32)
+        if return_v7_aux:
+            half_hop = HOP // 2
+            frames_micro_mid = frames_bass[:, N_BASS - N_MICRO - half_hop : N_BASS - half_hop]
+            return (
+                feats,
+                rms,
+                Z_long,
+                Z_fast64.astype(np.complex64),
+                Z_micro64.astype(np.complex64),
+                Z_bass[:, :V6_BASS_IF_BINS],
+                frames_micro_mid,
+            )
+        return feats, rms
+
+
+def _complex_rls_pos_innov(Z: np.ndarray, lam: float = V7_RLS_LAM) -> np.ndarray:
+    """
+    Bit-exact IEEE-754 float32 Scale-Invariant Complex-Domain RLS Kalman Innovation.
+      - Predicts complex STFT Z[t] = alpha[t-1] * Z[t-1] using rank-1 exponentially
+        weighted least squares (`r1 / r0`, clamped to |alpha| <= 1.02).
+      - Decomposes complex residual e = Z[t] - z_hat into orthogonal + positive in-phase
+        energy (ignoring pure anti-phase damping!) and normalizes by `sqrt(r0 + eps) + floor`.
+      - Strictly causal (row 0 = 0.0, t uses only history <= t); cancels ~-23.6 dB of
+        steady string sustain!
+    """
+    T, K = Z.shape
+    out = np.zeros((T, K), dtype=np.float32)
+    if T == 0:
+        return out
+
+    lam32 = np.float32(lam)
+    one_m_lam32 = np.float32(1.0 - lam)
+    eps_r0 = np.float32(V7_RLS_EPS_R0)
+    eps_zhm = np.float32(1e-8)
+    eps_ep = np.float32(1e-12)
+    floor32 = np.float32(V7_RLS_FLOOR)
+    rmax32 = np.float32(V7_RLS_RMAX)
+    rmax_sq32 = np.float32(V7_RLS_RMAX * V7_RLS_RMAX)
+
+    z_re = np.ascontiguousarray(Z.real, dtype=np.float32)
+    z_im = np.ascontiguousarray(Z.imag, dtype=np.float32)
+
+    r1r = np.zeros(K, dtype=np.float32)
+    r1i = np.zeros(K, dtype=np.float32)
+    r0 = np.zeros(K, dtype=np.float32)
+    pr = z_re[0].copy()
+    pi = z_im[0].copy()
+
+    for t in range(1, T):
+        zr = z_re[t]
+        zi = z_im[t]
+        inv_r0 = np.float32(1.0) / (r0 + eps_r0)
+        ar = r1r * inv_r0
+        ai = r1i * inv_r0
+        a_sq = ar * ar + ai * ai
+        over = a_sq > rmax_sq32
+        if np.any(over):
+            sc = np.where(over, rmax32 / np.sqrt(a_sq + eps_ep), np.float32(1.0)).astype(np.float32)
+            ar = ar * sc
+            ai = ai * sc
+
+        zhr = ar * pr - ai * pi
+        zhi = ar * pi + ai * pr
+        er = zr - zhr
+        ei = zi - zhi
+        e_sq = er * er + ei * ei
+        zhm = np.sqrt(zhr * zhr + zhi * zhi) + eps_zhm
+        proj = (er * zhr + ei * zhi) / zhm
+        orth_sq = np.maximum(np.float32(0.0), e_sq - proj * proj)
+        pos_p = np.maximum(np.float32(0.0), proj)
+        ep = np.sqrt(orth_sq + pos_p * pos_p + eps_ep)
+        denom = np.sqrt(r0 + eps_r0) + floor32
+        out[t] = np.log1p(ep / denom)
+
+        c_re = zr * pr + zi * pi
+        c_im = zi * pr - zr * pi
+        r1r = lam32 * r1r + one_m_lam32 * c_re
+        r1i = lam32 * r1i + one_m_lam32 * c_im
+        r0 = lam32 * r0 + one_m_lam32 * (pr * pr + pi * pi)
+        pr = zr
+        pi = zi
+
+    return out
+
+
+class CausalFrontendV7(CausalFrontendV6):
+    """
+    v14 Kalman-Innovation Strictly-Causal Front-End (72 ch x 159 pitch bins):
+      - Keeps Ch 0..59 bit-identical to CausalFrontendV6 (100% warm-start compatible!)
+      - Adds 12 Scale-Invariant Complex-RLS Kalman Innovation channels (`Ch 60..71`):
+          * Ch 60..62 (3): rls_long      (h=1..3, N_LONG=2048, -23.6 dB steady sustain cancel)
+          * Ch 63..65 (3): rls_fast      (h=1..3, N_FAST=512,  6.1ms CoM fast-pluck innovation)
+          * Ch 66..68 (3): rls_micro     (h=1..3, N_MICRO=256, 3.4ms CoM ultra-fast transient)
+          * Ch 69     (1): rls_bass      (h=1,    N_BASS=4096, 5.38 Hz/bin low-string separation)
+          * Ch 70..71 (2): rls_sub_micro (h=1..2, 2.9ms half-hop micro-innovation peak!)
+    """
+
+    def __init__(self, sr: int = SR):
+        super().__init__(sr)
+
+    def extract(self, audio: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        x = np.asarray(audio, dtype=np.float32)
+        n_frames = len(x) // HOP
+        if n_frames == 0:
+            return np.zeros((0, N_CHANNELS_V7, N_BINS), dtype=np.float32), np.zeros((0,), dtype=np.float32)
+
+        feats_v6, rms, Z_long, Z_fast, Z_micro, Z_bass_lo, frames_micro_mid = self._extract_v6_core(x, return_v7_aux=True)
+        Z_micro_mid = (np.fft.rfft(frames_micro_mid * self.win_micro, axis=1) * (2.0 / N_MICRO)).astype(np.complex64)
+
+        E_long = _complex_rls_pos_innov(Z_long, lam=V7_RLS_LAM)
+        E_fast = _complex_rls_pos_innov(Z_fast, lam=V7_RLS_LAM)
+        E_micro = _complex_rls_pos_innov(Z_micro, lam=V7_RLS_LAM)
+        E_bass = _complex_rls_pos_innov(Z_bass_lo, lam=V7_RLS_LAM)
+
+        # Interleaved half-hop 2.9 ms micro-innovation: [mid[0], end[0], mid[1], end[1], ...]
+        Z_sub = np.empty((2 * n_frames, Z_micro.shape[1]), dtype=np.complex64)
+        Z_sub[0::2] = Z_micro_mid
+        Z_sub[1::2] = Z_micro
+        E_sub_all = _complex_rls_pos_innov(Z_sub, lam=V7_RLS_LAM_SUB)
+        E_sub = np.maximum(E_sub_all[0::2], E_sub_all[1::2])
+
+        rls_long = self._interp_mag(E_long, self.l3_idx0, self.l3_frac, self.l3_valid)
+        rls_fast = self._interp_mag(E_fast, self.fast_idx0[:3], self.fast_frac[:3], self.fast_valid[:3])
+        rls_micro = self._interp_mag(E_micro, self.micro_idx0, self.micro_frac, self.micro_valid)
+        rls_bass = self._interp_mag(E_bass, self.bass_idx0[0:1], self.bass_frac[0:1], self.bass_valid[0:1])
+        rls_sub_micro = self._interp_mag(E_sub, self.micro_idx0[:2], self.micro_frac[:2], self.micro_valid[:2])
+
+        feats = np.concatenate(
+            [feats_v6, rls_long, rls_fast, rls_micro, rls_bass, rls_sub_micro],
             axis=1,
         ).astype(np.float32)
         return feats, rms

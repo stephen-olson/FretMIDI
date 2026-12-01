@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# FretMIDI v13 — Native macOS 1-Click .pkg Installer Builder (Apple Silicon)
+# FretMIDI v14 — Native macOS 1-Click .pkg Installer Builder (Apple Silicon)
 # Bundles BOTH:
 #   - FretMIDI.vst3  -> /Library/Audio/Plug-Ins/VST3/FretMIDI.vst3  (or ~/Library/Audio/Plug-Ins/VST3/)
 #   - FretMIDI.app   -> /Applications/FretMIDI.app
@@ -12,9 +12,9 @@ BUILD_ART="$ROOT_DIR/build/FretMIDI_artefacts/Release"
 VST3_SRC="$BUILD_ART/VST3/FretMIDI.vst3"
 APP_SRC="$BUILD_ART/Standalone/FretMIDI.app"
 DIST_DIR="$ROOT_DIR/dist"
-STAGE_DIR="/tmp/fretmidi_v13_pkg_stage"
-VERSION="13.0.0"
-OUT_PKG="$DIST_DIR/FretMIDI-v13-AppleSilicon.pkg"
+STAGE_DIR="/tmp/fretmidi_v14_pkg_stage"
+VERSION="14.0.0"
+OUT_PKG="$DIST_DIR/FretMIDI-v14-AppleSilicon.pkg"
 
 if [ ! -d "$VST3_SRC" ] || [ ! -d "$APP_SRC" ]; then
     echo "ERROR: Built VST3 or Standalone .app not found under $BUILD_ART"
@@ -59,14 +59,14 @@ ul { padding-left: 20px; }
 li { margin-bottom: 6px; }
 </style></head>
 <body>
-<h1>Welcome to FretMIDI v13 — Instant Fingerstyle &amp; Zero-Lag Engine</h1>
+<h1>Welcome to FretMIDI v14 — Kalman-HexSlot Dual-Head Engine</h1>
 <p>Plug any standard electric or acoustic guitar straight into your Mac — no hex pickup and no calibration required.</p>
 <ul>
   <li><strong>FretMIDI.vst3</strong> — Installed to <code>/Library/Audio/Plug-Ins/VST3/</code> for Ableton Live 12 &amp; any VST3 DAW</li>
   <li><strong>FretMIDI.app</strong> — Installed to <code>/Applications/</code> with built-in stackable 24-Voice Multi-Layer Studio Synths (Warm Rhodes, Lush Pad, Sub Bass, Vangelis, Ethereal Cat) &amp; CoreMIDI MPE output</li>
-  <li><strong>Lock-Free Async P-Core Engine</strong> — Audio thread pushes 128-sample hops cleanly to a dedicated high-priority Performance-core neural worker (&lt; 0.04 ms callback, zero audio dropouts)</li>
-  <li><strong>Standalone 64-Sample Low-Latency Auto-Config</strong> — Automatically configures CoreAudio to 64/128 samples on launch with one-click Audio/MIDI Settings access</li>
-  <li><strong>Instant Fingerstyle &amp; 4.51M 2-Brain Ensemble</strong> — Valley-ceiling same-note re-attack decoder + Titan 3.89M + Web 621k parallel ensemble for rapid fingerpicking and full 6-note chords</li>
+  <li><strong>72-Channel Complex-RLS Kalman Innovation + HexSlot 6-String SSM</strong> — Tracks per-harmonic phase-locked decay trajectories and persistent 6-string state to separate rapid fingerstyle re-attacks and full 6-note chords</li>
+  <li><strong>Dual-Head Re-Attack &amp; Sub-Hop Onset Age (5.20M Parallel Ensemble)</strong> — Dedicated causal re-attack head + sub-hop onset timestamping cuts real-guitar onset latency while running Titan v14 (4.40M) + Web v14 (799k) in parallel on Apple Silicon</li>
+  <li><strong>Lock-Free Async P-Core Engine &amp; 64-Sample Low-Latency Standalone</strong> — Audio callback &lt; 0.05 ms with zero dropouts and one-click Audio/MIDI Settings</li>
   <li><strong>Zero-Calibration Auto-Leveling</strong> — Automatically adapts in real time from quiet single-coils to hot humbuckers with zero hum boost</li>
 </ul>
 </body>
@@ -76,7 +76,7 @@ HTML
 cat > "$STAGE_DIR/distribution.xml" << 'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>FretMIDI v13 (Instant Fingerstyle &amp; Zero-Lag Guitar-to-MIDI)</title>
+    <title>FretMIDI v14 (Kalman-HexSlot Dual-Head Guitar-to-MIDI)</title>
     <welcome file="welcome.html" mime-type="text/html"/>
     <options customize="allow" require-scripts="false" hostArchitectures="arm64"/>
     <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="true"/>
@@ -90,8 +90,8 @@ cat > "$STAGE_DIR/distribution.xml" << 'XML'
     <choice id="choice_app" title="FretMIDI Standalone App" description="Standalone macOS app with 64-sample low-latency auto-config, 24-voice multi-layer synths (Rhodes, Pad, Bass, Vangelis, Ethereal Cat), and CoreMIDI MPE output." selected="true">
         <pkg-ref id="com.fretmidi.standalone"/>
     </choice>
-    <pkg-ref id="com.fretmidi.vst3" version="13.0.0" onConclusion="none">FretMIDI_VST3.pkg</pkg-ref>
-    <pkg-ref id="com.fretmidi.standalone" version="13.0.0" onConclusion="none">FretMIDI_Standalone.pkg</pkg-ref>
+    <pkg-ref id="com.fretmidi.vst3" version="14.0.0" onConclusion="none">FretMIDI_VST3.pkg</pkg-ref>
+    <pkg-ref id="com.fretmidi.standalone" version="14.0.0" onConclusion="none">FretMIDI_Standalone.pkg</pkg-ref>
 </installer-gui-script>
 XML
 

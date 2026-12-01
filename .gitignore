@@ -5,12 +5,16 @@ dist/
 # Large training/benchmark datasets (downloaded separately)
 data/
 
-# Intermediate training checkpoints (keep final v11/v12 release artifacts for source build & verify_all.sh)
+# Intermediate training checkpoints (keep final release artifacts for source build & verify_all.sh)
 checkpoints/*
 !checkpoints/causal_guitar_v11_final.pt
 !checkpoints/causal_guitar_v12_titan_final.pt
 !checkpoints/causal_guitar_v12_web_best.pt
 !checkpoints/titan_v12.fmw
+!checkpoints/causal_guitar_v14_titan_best.pt
+!checkpoints/causal_guitar_v14_web_best.pt
+!checkpoints/titan_v14.fmw
+!checkpoints/decoder_v14_tuned.json
 
 # Legacy screenshots superseded by v13
 docs/screenshots/fretmidi_v8_*.png

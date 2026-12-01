@@ -62,7 +62,8 @@ public:
     static constexpr int N_CHANNELS_V4 = N_CHANNELS_V3 + 10;                       // 46
     static constexpr int N_CHANNELS_V5 = N_CHANNELS_V4 + 6;                        // 52
     static constexpr int N_CHANNELS_V6 = N_CHANNELS_V5 + 8;                        // 60
-    static constexpr int N_CHANNELS = N_CHANNELS_V6;                               // Max buffer capacity
+    static constexpr int N_CHANNELS_V7 = N_CHANNELS_V6 + 12;                       // 72 (Complex-RLS Kalman Innovation!)
+    static constexpr int N_CHANNELS = N_CHANNELS_V7;                               // Max buffer capacity
 
     CausalFrontend() {
         fftSetupBass = vDSP_create_fftsetup(LOG2_BASS, kFFTRadix2);
@@ -249,6 +250,11 @@ public:
         pcenFastM.fill(0.0f);
         prevAgcLogMicro.fill(0.0f);
         prevAgcLogBass.fill(0.0f);
+        rlsLong.reset();
+        rlsFast.reset();
+        rlsMicro.reset();
+        rlsBass.reset();
+        rlsSubMicro.reset();
         frameIdx = 0;
         lastBrightness = 0.5f;
     }
@@ -310,6 +316,7 @@ public:
      * Frame ends at the exact newest sample pushed (0 future lookahead).
      */
     void pushHopAndExtract(const float* hopSamples, float* outFeats, float& outRms, int numChannels = N_CHANNELS_V3) {
+        const bool isV7 = (numChannels >= N_CHANNELS_V7);
         const bool isV6 = (numChannels >= N_CHANNELS_V6);
         const bool isV5 = (numChannels >= N_CHANNELS_V5);
         const bool isV4 = (numChannels >= N_CHANNELS_V4);
@@ -367,11 +374,31 @@ public:
         computeRealFFTComplexAndMag(fftSetupLong, LOG2_LONG, N_LONG, workLong.data(),
                                     splitLongRe.data(), splitLongIm.data(),
                                     zLongRe.data(), zLongIm.data(), magLong.data());
-        computeRealFFTMag(fftSetupFast, LOG2_FAST, N_FAST, workFast.data(),
-                          splitFastRe.data(), splitFastIm.data(), magFast.data());
-        if (isV4) {
-            computeRealFFTMag(fftSetupMicro, LOG2_MICRO, N_MICRO, workMicro.data(),
-                              splitMicroRe.data(), splitMicroIm.data(), magMicro.data());
+        if (isV7) {
+            computeRealFFTComplexAndMag(fftSetupFast, LOG2_FAST, N_FAST, workFast.data(),
+                                        splitFastRe.data(), splitFastIm.data(),
+                                        zFastRe.data(), zFastIm.data(), magFast.data());
+            computeRealFFTComplexAndMag(fftSetupMicro, LOG2_MICRO, N_MICRO, workMicro.data(),
+                                        splitMicroRe.data(), splitMicroIm.data(),
+                                        zMicroRe.data(), zMicroIm.data(), magMicro.data());
+            const int microMidStart = (ringWrite - N_MICRO - (HOP / 2)) & (N_BASS - 1);
+            const int microMidTail = std::min(N_MICRO, N_BASS - microMidStart);
+            vDSP_vmul(ring.data() + microMidStart, 1, winMicroV4.data(), 1, workMicroMid.data(), 1,
+                      static_cast<vDSP_Length>(microMidTail));
+            if (microMidTail < N_MICRO) {
+                vDSP_vmul(ring.data(), 1, winMicroV4.data() + microMidTail, 1, workMicroMid.data() + microMidTail, 1,
+                          static_cast<vDSP_Length>(N_MICRO - microMidTail));
+            }
+            computeRealFFTComplexAndMag(fftSetupMicro, LOG2_MICRO, N_MICRO, workMicroMid.data(),
+                                        splitMicroRe.data(), splitMicroIm.data(),
+                                        zMicroMidRe.data(), zMicroMidIm.data(), magMicroMidScratch.data());
+        } else {
+            computeRealFFTMag(fftSetupFast, LOG2_FAST, N_FAST, workFast.data(),
+                              splitFastRe.data(), splitFastIm.data(), magFast.data());
+            if (isV4) {
+                computeRealFFTMag(fftSetupMicro, LOG2_MICRO, N_MICRO, workMicro.data(),
+                                  splitMicroRe.data(), splitMicroIm.data(), magMicro.data());
+            }
         }
         if (isV6) {
             computeRealFFTComplexAndMag(fftSetupBass, LOG2_BASS, N_BASS, workBass.data(),
@@ -843,10 +870,129 @@ public:
             }
         }
 
+        // V7 (72-ch): Ch 60..71 Scale-Invariant Complex-RLS Kalman Innovation (0 extra lag!)
+        if (isV7) {
+            rlsLong.step(zLongRe.data(), zLongIm.data(), rlsBinLong.data(), 0.45f);
+            rlsFast.step(zFastRe.data(), zFastIm.data(), rlsBinFast.data(), 0.45f);
+            rlsMicro.step(zMicroRe.data(), zMicroIm.data(), rlsBinMicro.data(), 0.45f);
+            rlsBass.step(zBassRe.data(), zBassIm.data(), rlsBinBass.data(), 0.45f);
+
+            // Half-hop 2.9 ms interleaved micro-innovation: [mid[t], end[t]] -> max
+            rlsSubMicro.step(zMicroMidRe.data(), zMicroMidIm.data(), rlsBinSubA.data(), 0.65f);
+            rlsSubMicro.step(zMicroRe.data(), zMicroIm.data(), rlsBinSubB.data(), 0.65f);
+            for (int k = 0; k < N_MICRO / 2 + 1; ++k) {
+                rlsBinSubA[static_cast<size_t>(k)] =
+                    std::max(rlsBinSubA[static_cast<size_t>(k)], rlsBinSubB[static_cast<size_t>(k)]);
+            }
+
+            interpPitchChannels(rlsBinLong.data(), outFeats + 60 * N_BINS,
+                                longIdx0.data() + N_BINS, longFrac.data() + N_BINS, longValid.data() + N_BINS, 3);
+            interpPitchChannels(rlsBinFast.data(), outFeats + 63 * N_BINS,
+                                fastIdx0.data(), fastFrac.data(), fastValid.data(), 3);
+            interpPitchChannels(rlsBinMicro.data(), outFeats + 66 * N_BINS,
+                                microIdx0.data(), microFrac.data(), microValid.data(), 3);
+            interpPitchChannels(rlsBinBass.data(), outFeats + 69 * N_BINS,
+                                bassIdx0.data(), bassFrac.data(), bassValid.data(), 1);
+            interpPitchChannels(rlsBinSubA.data(), outFeats + 70 * N_BINS,
+                                microIdx0.data(), microFrac.data(), microValid.data(), 2);
+        }
+
         frameIdx++;
     }
 
 private:
+    template <int K>
+    struct ComplexRlsState {
+        std::array<float, K> r1Re{};
+        std::array<float, K> r1Im{};
+        std::array<float, K> r0{};
+        std::array<float, K> prevRe{};
+        std::array<float, K> prevIm{};
+        bool hasPrev{false};
+
+        void reset() {
+            r1Re.fill(0.0f);
+            r1Im.fill(0.0f);
+            r0.fill(0.0f);
+            prevRe.fill(0.0f);
+            prevIm.fill(0.0f);
+            hasPrev = false;
+        }
+
+        void step(const float* __restrict__ zRe,
+                  const float* __restrict__ zIm,
+                  float* __restrict__ outNorm,
+                  float lam) {
+            if (!hasPrev) {
+                std::fill(outNorm, outNorm + K, 0.0f);
+                std::copy(zRe, zRe + K, prevRe.data());
+                std::copy(zIm, zIm + K, prevIm.data());
+                hasPrev = true;
+                return;
+            }
+            const float oneMinusLam = 1.0f - lam;
+            constexpr float kEpsR0 = 1e-7f;
+            constexpr float kEpsZhm = 1e-8f;
+            constexpr float kEpsEp = 1e-12f;
+            constexpr float kFloor = 1e-3f;
+            constexpr float kRmax = 1.02f;
+            constexpr float kRmaxSq = kRmax * kRmax;
+
+            for (int k = 0; k < K; ++k) {
+                const float zr = zRe[k];
+                const float zi = zIm[k];
+                const float pr = prevRe[static_cast<size_t>(k)];
+                const float pi = prevIm[static_cast<size_t>(k)];
+                const float cR0 = r0[static_cast<size_t>(k)];
+                const float invR0 = 1.0f / (cR0 + kEpsR0);
+                float ar = r1Re[static_cast<size_t>(k)] * invR0;
+                float ai = r1Im[static_cast<size_t>(k)] * invR0;
+                const float aSq = ar * ar + ai * ai;
+                if (aSq > kRmaxSq) {
+                    const float sc = kRmax / std::sqrt(aSq + kEpsEp);
+                    ar *= sc;
+                    ai *= sc;
+                }
+                const float zhr = ar * pr - ai * pi;
+                const float zhi = ar * pi + ai * pr;
+                const float er = zr - zhr;
+                const float ei = zi - zhi;
+                const float eSq = er * er + ei * ei;
+                const float zhm = std::sqrt(zhr * zhr + zhi * zhi) + kEpsZhm;
+                const float proj = (er * zhr + ei * zhi) / zhm;
+                const float orthSq = std::max(0.0f, eSq - proj * proj);
+                const float posP = std::max(0.0f, proj);
+                const float ep = std::sqrt(orthSq + posP * posP + kEpsEp);
+                const float denom = std::sqrt(cR0 + kEpsR0) + kFloor;
+                outNorm[k] = std::log1p(ep / denom);
+
+                const float cRe = zr * pr + zi * pi;
+                const float cIm = zi * pr - zr * pi;
+                r1Re[static_cast<size_t>(k)] = lam * r1Re[static_cast<size_t>(k)] + oneMinusLam * cRe;
+                r1Im[static_cast<size_t>(k)] = lam * r1Im[static_cast<size_t>(k)] + oneMinusLam * cIm;
+                r0[static_cast<size_t>(k)] = lam * cR0 + oneMinusLam * (pr * pr + pi * pi);
+                prevRe[static_cast<size_t>(k)] = zr;
+                prevIm[static_cast<size_t>(k)] = zi;
+            }
+        }
+    };
+
+    static inline void interpPitchChannels(const float* __restrict__ spec,
+                                           float* __restrict__ dst,
+                                           const int* __restrict__ idx0,
+                                           const float* __restrict__ frac,
+                                           const float* __restrict__ valid,
+                                           int nHarm) {
+        for (int h = 0; h < nHarm; ++h) {
+            const int base = h * N_BINS;
+            for (int b = 0; b < N_BINS; ++b) {
+                const int flat = base + b;
+                const int i0 = idx0[flat];
+                const float f = frac[flat];
+                dst[flat] = ((1.0f - f) * spec[i0] + f * spec[i0 + 1]) * valid[flat];
+            }
+        }
+    }
     static void computeRealFFTComplexAndMag(FFTSetup setup, int log2N, int N,
                                             const float* timeBuf,
                                             float* reBuf, float* imBuf,
@@ -915,8 +1061,19 @@ private:
     std::array<float, N_LONG / 2 + 1> u1Re{}, u1Im{}, u2Re{}, u2Im{}, pjBin{}, pjLogScratch{}, fIfLong{};
     std::array<double, N_LONG / 2 + 1> ifProdRe{}, ifProdIm{}, ifAngBuf{};
     std::array<float, N_LONG / 2 + 1> magLong{};
-    std::array<float, N_FAST / 2 + 1> magFast{};
-    std::array<float, N_MICRO / 2 + 1> magMicro{};
+    std::array<float, N_FAST / 2 + 1> magFast{}, zFastRe{}, zFastIm{};
+    std::array<float, N_MICRO / 2 + 1> magMicro{}, zMicroRe{}, zMicroIm{}, zMicroMidRe{}, zMicroMidIm{}, magMicroMidScratch{};
+    std::array<float, N_MICRO> workMicroMid{};
+
+    ComplexRlsState<N_LONG / 2 + 1> rlsLong{};
+    ComplexRlsState<N_FAST / 2 + 1> rlsFast{};
+    ComplexRlsState<N_MICRO / 2 + 1> rlsMicro{};
+    ComplexRlsState<N_BASS_IF_BINS> rlsBass{};
+    ComplexRlsState<N_MICRO / 2 + 1> rlsSubMicro{};
+    std::array<float, N_LONG / 2 + 1> rlsBinLong{};
+    std::array<float, N_FAST / 2 + 1> rlsBinFast{};
+    std::array<float, N_MICRO / 2 + 1> rlsBinMicro{}, rlsBinSubA{}, rlsBinSubB{};
+    std::array<float, N_BASS_IF_BINS> rlsBinBass{};
 
     std::array<int, N_HARM_LONG * N_BINS> longIdx0{};
     std::array<float, N_HARM_LONG * N_BINS> longFrac{};

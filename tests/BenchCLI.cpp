@@ -91,8 +91,9 @@ int main(int argc, char** argv) {
     std::string wavPath = argv[1];
     std::string extWeightsPath;
     std::string aux0Path, aux1Path;
-    float aux0W = 0.30f, aux1W = 0.0f;
+    float aux0W = 0.25f, aux1W = 0.0f;
     bool useEmbeddedAux = true;
+    bool webPreset = false;
     bool monoMode = false;
     float gateDb = -58.4f;  // Matches v8 Cycle-2 Val-tuned noiseGateRms=0.0012f
     float sens = 0.50f;
@@ -118,6 +119,9 @@ int main(int argc, char** argv) {
     float reattackValleyOverride = -1.0f;
     float reattackArmOverride = -1.0f;
     int attackHoldOverride = -1;
+    float reattackProbOverride = -1.0f;
+    float ageScaleOverride = -1.0f;
+    float studioVetoOverride = -1.0f;
     bool asyncTest = false;
     bool studioMode = false;
 
@@ -125,6 +129,7 @@ int main(int argc, char** argv) {
         std::string arg = argv[i];
         if (arg == "--mono") monoMode = true;
         else if (arg == "--studio") studioMode = true;
+        else if (arg == "--web-preset") webPreset = true;
         else if (arg == "--async-test") asyncTest = true;
         else if (arg == "--no-aux") useEmbeddedAux = false;
         else if (arg == "--weights" && i + 1 < argc) extWeightsPath = argv[++i];
@@ -139,6 +144,9 @@ int main(int argc, char** argv) {
         else if (arg == "--offset" && i + 1 < argc) offsetOverride = std::stof(argv[++i]);
         else if (arg == "--legato" && i + 1 < argc) legatoOverride = std::stof(argv[++i]);
         else if (arg == "--reattack" && i + 1 < argc) reattackOverride = std::stof(argv[++i]);
+        else if (arg == "--reattack-prob" && i + 1 < argc) reattackProbOverride = std::stof(argv[++i]);
+        else if (arg == "--age-scale" && i + 1 < argc) ageScaleOverride = std::stof(argv[++i]);
+        else if (arg == "--studio-veto" && i + 1 < argc) studioVetoOverride = std::stof(argv[++i]);
         else if (arg == "--reattack-age" && i + 1 < argc) reattackAgeOverride = std::stoi(argv[++i]);
         else if (arg == "--reopen-cooldown" && i + 1 < argc) reopenCooldownOverride = std::stoi(argv[++i]);
         else if (arg == "--chord-strum-drop" && i + 1 < argc) chordStrumDropOverride = std::stof(argv[++i]);
@@ -187,7 +195,7 @@ int main(int argc, char** argv) {
         if (AUX_WEIGHTS_1_DATA != nullptr && AUX_WEIGHTS_1_SIZE > 0) {
             engine.loadAuxBrain(1, AUX_WEIGHTS_1_DATA, AUX_WEIGHTS_1_SIZE, aux1W);
         }
-        engine.setEnsembleWeights(0.70f, aux0W, aux1W);
+        engine.setEnsembleWeights(0.75f, aux0W, aux1W);
     }
     if (!aux0Path.empty()) {
         std::vector<uint8_t> wb;
@@ -208,7 +216,25 @@ int main(int argc, char** argv) {
     auto cfg = engine.getConfig();
     cfg.monoMode = monoMode;
     cfg.maxVoices = monoMode ? 1 : 6;
-    if (monoMode) { cfg.frameOnThresh = 0.60f; cfg.onsetThresh = 0.30f; }  // Matches decoder_v8_tuned.json mono default
+    if (webPreset) {
+        cfg.onsetThresh = studioMode ? 0.28f : 0.22f;
+        cfg.frameOnThresh = 0.69f;
+        cfg.frameOffThresh = 0.48f;
+        cfg.offHoldFrames = studioMode ? 1 : 2;
+        cfg.reopenCooldownFrames = 4;
+        cfg.chordStrumFrameDrop = studioMode ? 0.04f : 0.06f;
+        cfg.chordChangeReattackDrop = 0.0f;
+        cfg.reattackMinAgeFrames = 7;
+        cfg.reattackProbThresh = 0.44f;
+        cfg.reattackProbCrossBoost = 0.0f;
+        cfg.ageScale = 0.95f;
+        cfg.studioConfirmVetoFp = studioMode ? 0.40f : 0.34f;
+    } else if (studioMode) {
+        cfg.onsetThresh = 0.26f;
+        cfg.ageScale = 0.80f;
+        cfg.studioConfirmVetoFp = 0.24f;
+    }
+    if (monoMode) { cfg.frameOnThresh = 0.60f; cfg.onsetThresh = 0.30f; }  // Matches mono default
     cfg.noiseGateRms = std::pow(10.0f, gateDb / 20.0f);
     cfg.releaseGateRms = cfg.noiseGateRms * 0.50f;
     float delta = (0.50f - sens) * 0.28f;
@@ -217,12 +243,16 @@ int main(int argc, char** argv) {
     cfg.frameOffThresh = std::clamp(cfg.frameOffThresh + delta * 0.5f, 0.18f, 0.64f);
     cfg.legatoFrameThresh = std::clamp(cfg.legatoFrameThresh + delta * 0.6f, 0.64f, 0.99f);
     cfg.reattackThresh = std::clamp(cfg.reattackThresh + delta * 0.8f, 0.28f, 0.86f);
+    cfg.reattackProbThresh = std::clamp(cfg.reattackProbThresh + delta * 0.8f, 0.20f, 0.82f);
     if (onsetOverride >= 0.0f) cfg.onsetThresh = onsetOverride;
     if (frameOnOverride >= 0.0f) cfg.frameOnThresh = frameOnOverride;
     if (frameOffOverride >= 0.0f) cfg.frameOffThresh = frameOffOverride;
     if (offsetOverride >= 0.0f) cfg.offsetThresh = offsetOverride;
     if (legatoOverride >= 0.0f) cfg.legatoFrameThresh = legatoOverride;
     if (reattackOverride >= 0.0f) cfg.reattackThresh = reattackOverride;
+    if (reattackProbOverride >= 0.0f) cfg.reattackProbThresh = reattackProbOverride;
+    if (ageScaleOverride >= 0.0f) cfg.ageScale = ageScaleOverride;
+    if (studioVetoOverride >= 0.0f) cfg.studioConfirmVetoFp = studioVetoOverride;
     if (confirmOverride >= 1) cfg.confirmFrames = confirmOverride;
     if (octConfirmOverride >= 1) cfg.octaveConfirmFrames = octConfirmOverride;
     if (hmmHandOverride >= 0) cfg.hmmHand = (hmmHandOverride != 0);
@@ -300,24 +330,23 @@ int main(int argc, char** argv) {
         }
 
         for (int e = 0; e < nEv; ++e) {
-            double tSec = std::max(0.0, static_cast<double>(offset + evs[e].sampleOffset) / static_cast<double>(sr) - pdcSec);
             const auto& m = evs[e].ev;
+            double tSec = std::max(0.0, static_cast<double>(offset + evs[e].sampleOffset) / static_cast<double>(sr)
+                                        - pdcSec - static_cast<double>(m.pullbackSec));
             if (m.type == MidiStateMachine::EventType::NoteOn) {
                 if (openMap[m.channel][m.note].open) {
-                    if (tSec > openMap[m.channel][m.note].onset) {
-                        finished.push_back({openMap[m.channel][m.note].onset, tSec, m.note,
-                                            openMap[m.channel][m.note].vel, m.channel,
-                                            openMap[m.channel][m.note].stringIndex, false});
-                    }
+                    const double endT = std::max(openMap[m.channel][m.note].onset + 1e-4, tSec);
+                    finished.push_back({openMap[m.channel][m.note].onset, endT, m.note,
+                                        openMap[m.channel][m.note].vel, m.channel,
+                                        openMap[m.channel][m.note].stringIndex, false});
                 }
                 openMap[m.channel][m.note] = {true, tSec, m.value / 127.0f, m.stringIndex};
             } else if (m.type == MidiStateMachine::EventType::NoteOff) {
                 if (openMap[m.channel][m.note].open) {
-                    if (tSec > openMap[m.channel][m.note].onset) {
-                        finished.push_back({openMap[m.channel][m.note].onset, tSec, m.note,
-                                            openMap[m.channel][m.note].vel, m.channel,
-                                            openMap[m.channel][m.note].stringIndex, false});
-                    }
+                    const double endT = std::max(openMap[m.channel][m.note].onset + 1e-4, tSec);
+                    finished.push_back({openMap[m.channel][m.note].onset, endT, m.note,
+                                        openMap[m.channel][m.note].vel, m.channel,
+                                        openMap[m.channel][m.note].stringIndex, false});
                     openMap[m.channel][m.note].open = false;
                 }
             }

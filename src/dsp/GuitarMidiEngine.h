@@ -231,6 +231,12 @@ public:
         for (int k = 0; k < toFlush; ++k) {
             const int idx0 = (studioWritePos - studioCount + k + 3) % 3;
             const auto& f0 = studioRing[static_cast<size_t>(idx0)];
+            const float* rpNext = nullptr;
+            if (k + 1 < toFlush) {
+                const int idx1 = (studioWritePos - studioCount + k + 1 + 3) % 3;
+                const auto& f1 = studioRing[static_cast<size_t>(idx1)];
+                if (f1.hasDualV14) rpNext = f1.reattp.data();
+            }
             std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> hopEvs{};
             int nEv = midiSM.processFrame(
                 f0.fp.data(), f0.op.data(), f0.cp.data(), f0.rms,
@@ -239,7 +245,10 @@ public:
                 f0.hasHexVel ? f0.strp.data() : nullptr,
                 f0.hasHexVel ? f0.velp.data() : nullptr,
                 f0.hasArtic ? f0.artp.data() : nullptr,
-                f0.hasTimbre ? f0.timbre53x4.data() : nullptr);
+                f0.hasTimbre ? f0.timbre53x4.data() : nullptr,
+                f0.hasDualV14 ? f0.reattp.data() : nullptr,
+                f0.hasDualV14 ? f0.agep.data() : nullptr,
+                rpNext);
             for (int e = 0; e < nEv && totalOut < maxEvents; ++e) {
                 outEvents[totalOut++] = {sampleOffset, hopEvs[e]};
             }
@@ -368,8 +377,10 @@ public:
         const bool hasOffset = net.hasOffsetHead();
         const bool hasHexVel = net.hasHexAndVelHeads();
         const bool hasArtic = net.hasArticHead();
+        const bool hasDualV14 = net.hasDualHeadV14();
         const bool hasTimbre = (inCh >= CausalFrontend::N_CHANNELS_V6);
-        const bool isStudio = midiSM.getConfig().studioMode;
+        const auto& curCfg = midiSM.getConfig();
+        const bool isStudio = curCfg.studioMode;
 
         float rawHopRms = 0.0f;
         float leveledRms = 0.0f;
@@ -389,7 +400,7 @@ public:
             extractTimbre53x4(featBuf.data(), rawTimbre53x4.data());
         }
 
-        runNeuralHop(hasOffset, hasHexVel, hasArtic);
+        runNeuralHop(hasOffset, hasHexVel, hasArtic, hasDualV14);
 
         std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> hopEvs{};
         int nEv = 0;
@@ -402,7 +413,10 @@ public:
                 hasHexVel ? stringProb.data() : nullptr,
                 hasHexVel ? velProb.data() : nullptr,
                 hasArtic ? articProb.data() : nullptr,
-                hasTimbre ? rawTimbre53x4.data() : nullptr);
+                hasTimbre ? rawTimbre53x4.data() : nullptr,
+                hasDualV14 ? reattackProb.data() : nullptr,
+                hasDualV14 ? ageProb.data() : nullptr,
+                nullptr);
         } else {
             // Studio Quality Mode (+11.6ms / 2-hop lookahead): zero extra neural CPU!
             auto& slot = studioRing[static_cast<size_t>(studioWritePos)];
@@ -413,12 +427,15 @@ public:
             slot.strp = stringProb;
             slot.velp = velProb;
             slot.artp = articProb;
+            slot.reattp = reattackProb;
+            slot.agep = ageProb;
             slot.timbre53x4 = rawTimbre53x4;
             slot.rms = hopRms;
             slot.brightness = lastBrightness;
             slot.hasOffset = hasOffset;
             slot.hasHexVel = hasHexVel;
             slot.hasArtic = hasArtic;
+            slot.hasDualV14 = hasDualV14;
             slot.hasTimbre = hasTimbre;
             studioWritePos = (studioWritePos + 1) % 3;
             if (studioCount < 3) studioCount++;
@@ -428,20 +445,32 @@ public:
                 const auto& f1 = studioRing[static_cast<size_t>((studioWritePos + 1) % 3)]; // t-1
                 const auto& f2 = studioRing[static_cast<size_t>((studioWritePos + 2) % 3)]; // t
 
+                const float vetoFp = curCfg.studioConfirmVetoFp;
+                const float frOn = curCfg.frameOnThresh;
+
                 std::array<float, CausalFrontend::N_SEMITONES> fpEff{};
                 std::array<float, CausalFrontend::N_SEMITONES> opEff{};
                 std::array<float, CausalFrontend::N_SEMITONES * 6> strEff{};
                 for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
                     const size_t su = static_cast<size_t>(s);
-                    // 1-hop ghost/octave blip veto: reject 1-frame spikes that immediately collapse!
-                    const bool transientCollapse = (f1.fp[su] < 0.30f && f2.fp[su] < 0.30f && f0.op[su] < 0.72f);
-                    if (transientCollapse) {
-                        fpEff[su] = f0.fp[su] * 0.55f;
-                        opEff[su] = f0.op[su] * 0.45f;
+                    // v14 2-hop blip veto (both t and t+1 isolated 1-frame spikes!) + multi-frame bass confirm
+                    const float fpAhead = std::max(f1.fp[su], f2.fp[su]);
+                    const bool blipCur = (fpAhead < vetoFp && f0.op[su] <= 0.85f);
+                    const bool blipNext = (f0.fp[su] < vetoFp && f2.fp[su] < vetoFp && f1.op[su] <= 0.85f);
+                    const float fpAheadSafe = blipNext ? f0.fp[su] : fpAhead;
+                    const float f1Safe = blipNext ? 0.0f : f1.fp[su];
+                    const float o1Safe = blipNext ? 0.0f : f1.op[su];
+
+                    if (blipCur) {
+                        fpEff[su] = f0.fp[su] * 0.45f;
+                        opEff[su] = f0.op[su] * 0.40f;
                     } else {
-                        // Future-peak low-E2 & soft single-coil rescue: fire right on time at t-2!
-                        fpEff[su] = std::max({f0.fp[su], 0.94f * f1.fp[su], 0.86f * f2.fp[su]});
-                        opEff[su] = std::max(f0.op[su], 0.88f * f1.op[su]);
+                        if (fpAheadSafe >= frOn) {
+                            fpEff[su] = std::max(f0.fp[su], fpAheadSafe);
+                        } else {
+                            fpEff[su] = std::max({f0.fp[su], 0.94f * f1Safe, 0.86f * f2.fp[su]});
+                        }
+                        opEff[su] = std::max(f0.op[su], 0.88f * o1Safe);
                     }
                     if (f0.hasHexVel) {
                         // Settled-body Virtual Hex blend over [t-2, t-1, t] weighted by frame confidence!
@@ -464,7 +493,10 @@ public:
                     f0.hasHexVel ? strEff.data() : nullptr,
                     f0.hasHexVel ? f0.velp.data() : nullptr,
                     f0.hasArtic ? f0.artp.data() : nullptr,
-                    f0.hasTimbre ? f1.timbre53x4.data() : nullptr);
+                    f0.hasTimbre ? f1.timbre53x4.data() : nullptr,
+                    f0.hasDualV14 ? f0.reattp.data() : nullptr,
+                    f0.hasDualV14 ? f0.agep.data() : nullptr,
+                    f1.hasDualV14 ? f1.reattp.data() : nullptr);
             }
         }
         publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
@@ -668,9 +700,11 @@ private:
     std::array<float, CausalFrontend::N_SEMITONES * 6> stringProb{};
     std::array<float, CausalFrontend::N_SEMITONES> velProb{};
     std::array<float, CausalFrontend::N_SEMITONES * 4> articProb{};
+    std::array<float, CausalFrontend::N_SEMITONES> reattackProb{};
+    std::array<float, CausalFrontend::N_SEMITONES> ageProb{};
     std::array<float, CausalFrontend::N_SEMITONES * 4> rawTimbre53x4{};
 
-    // FretMIDI v12 Lock-Free Parallel Multi-Brain Ensemble State (zero audio-thread allocations!)
+    // FretMIDI v12/v14 Lock-Free Parallel Multi-Brain Ensemble State (zero audio-thread allocations!)
     std::array<StreamingNet, MAX_AUX_BRAINS> auxNets{};
     std::array<bool, MAX_AUX_BRAINS> auxLoaded{false, false};
     std::array<float, MAX_AUX_BRAINS> auxWeights{0.0f, 0.0f};
@@ -686,6 +720,8 @@ private:
         std::array<float, CausalFrontend::N_SEMITONES * 6> strp{};
         std::array<float, CausalFrontend::N_SEMITONES> velp{};
         std::array<float, CausalFrontend::N_SEMITONES * 4> artp{};
+        std::array<float, CausalFrontend::N_SEMITONES> reattp{};
+        std::array<float, CausalFrontend::N_SEMITONES> agep{};
     };
     std::array<AuxOutBuf, MAX_AUX_BRAINS> auxOut{};
 
@@ -697,18 +733,22 @@ private:
     bool auxReqOffset{false};
     bool auxReqHexVel{false};
     bool auxReqArtic{false};
+    bool auxReqDualV14{false};
 
-    void runAuxBrainsInline(bool hasOffset, bool hasHexVel, bool hasArtic) {
+    void runAuxBrainsInline(bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
         for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
             const size_t ku = static_cast<size_t>(k);
             if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) continue;
             auto& bn = auxNets[ku];
             auto& bo = auxOut[ku];
+            const bool bnDual = hasDualV14 && bn.hasDualHeadV14();
             bn.step(featBuf.data(), bo.fp.data(), bo.op.data(), bo.cp.data(), true,
                     (hasOffset && bn.hasOffsetHead()) ? bo.offp.data() : nullptr,
                     (hasHexVel && bn.hasHexAndVelHeads()) ? bo.strp.data() : nullptr,
                     (hasHexVel && bn.hasHexAndVelHeads()) ? bo.velp.data() : nullptr,
-                    (hasArtic && bn.hasArticHead()) ? bo.artp.data() : nullptr);
+                    (hasArtic && bn.hasArticHead()) ? bo.artp.data() : nullptr,
+                    bnDual ? bo.reattp.data() : nullptr,
+                    bnDual ? bo.agep.data() : nullptr);
         }
     }
 
@@ -729,7 +769,7 @@ private:
                 }
                 if (auxStopFlag.load(std::memory_order_acquire)) break;
                 seen = cur;
-                runAuxBrainsInline(auxReqOffset, auxReqHexVel, auxReqArtic);
+                runAuxBrainsInline(auxReqOffset, auxReqHexVel, auxReqArtic, auxReqDualV14);
                 auxDoneGen.store(cur, std::memory_order_release);
                 auxDoneGen.notify_one();
             }
@@ -745,17 +785,20 @@ private:
         auxDoneGen.store(auxJobGen.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
 #else
-    void runAuxBrainsInline(bool hasOffset, bool hasHexVel, bool hasArtic) {
+    void runAuxBrainsInline(bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
         for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
             const size_t ku = static_cast<size_t>(k);
             if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) continue;
             auto& bn = auxNets[ku];
             auto& bo = auxOut[ku];
+            const bool bnDual = hasDualV14 && bn.hasDualHeadV14();
             bn.step(featBuf.data(), bo.fp.data(), bo.op.data(), bo.cp.data(), true,
                     (hasOffset && bn.hasOffsetHead()) ? bo.offp.data() : nullptr,
                     (hasHexVel && bn.hasHexAndVelHeads()) ? bo.strp.data() : nullptr,
                     (hasHexVel && bn.hasHexAndVelHeads()) ? bo.velp.data() : nullptr,
-                    (hasArtic && bn.hasArticHead()) ? bo.artp.data() : nullptr);
+                    (hasArtic && bn.hasArticHead()) ? bo.artp.data() : nullptr,
+                    bnDual ? bo.reattp.data() : nullptr,
+                    bnDual ? bo.agep.data() : nullptr);
         }
     }
     void startAuxWorkerIfNeeded() {}
@@ -782,13 +825,15 @@ private:
         }
     }
 
-    void runNeuralHop(bool hasOffset, bool hasHexVel, bool hasArtic) {
+    void runNeuralHop(bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
         if (!hasAuxBrains) {
             net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
                      true, hasOffset ? offsetProb.data() : nullptr,
                      hasHexVel ? stringProb.data() : nullptr,
                      hasHexVel ? velProb.data() : nullptr,
-                     hasArtic ? articProb.data() : nullptr);
+                     hasArtic ? articProb.data() : nullptr,
+                     hasDualV14 ? reattackProb.data() : nullptr,
+                     hasDualV14 ? ageProb.data() : nullptr);
             return;
         }
 
@@ -799,21 +844,24 @@ private:
             auxReqOffset = hasOffset;
             auxReqHexVel = hasHexVel;
             auxReqArtic = hasArtic;
+            auxReqDualV14 = hasDualV14;
             gen = auxJobGen.fetch_add(1, std::memory_order_release) + 1;
             auxJobGen.notify_one();
         }
 #endif
 
-        // Run Primary Brain (Titan 3.89M) concurrently on audio thread!
+        // Run Primary Brain (Titan v14 4.4M) concurrently on audio thread!
         net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
                  true, hasOffset ? offsetProb.data() : nullptr,
                  hasHexVel ? stringProb.data() : nullptr,
                  hasHexVel ? velProb.data() : nullptr,
-                 hasArtic ? articProb.data() : nullptr);
+                 hasArtic ? articProb.data() : nullptr,
+                 hasDualV14 ? reattackProb.data() : nullptr,
+                 hasDualV14 ? ageProb.data() : nullptr);
 
 #if !defined(__EMSCRIPTEN__)
         if (parallel) {
-            // Aux brains (~1.08ms) typically finish BEFORE Titan (~1.50ms) -> 0 wait!
+            // Aux brains typically finish BEFORE Titan -> 0 wait!
             for (int spin = 0; spin < 256 && auxDoneGen.load(std::memory_order_acquire) != gen; ++spin) {}
             while (true) {
                 const uint32_t done = auxDoneGen.load(std::memory_order_acquire);
@@ -821,10 +869,10 @@ private:
                 auxDoneGen.wait(done, std::memory_order_acquire);
             }
         } else {
-            runAuxBrainsInline(hasOffset, hasHexVel, hasArtic);
+            runAuxBrainsInline(hasOffset, hasHexVel, hasArtic, hasDualV14);
         }
 #else
-        runAuxBrainsInline(hasOffset, hasHexVel, hasArtic);
+        runAuxBrainsInline(hasOffset, hasHexVel, hasArtic, hasDualV14);
 #endif
 
         // Fast exact weighted blend across all active brains
@@ -886,6 +934,20 @@ private:
                               + (a2 > 0.0f ? a2 * auxOut[1].artp[iu] : 0.0f)) * inv;
             }
         }
+        if (hasDualV14) {
+            const float d1 = (w1 > 0.0f && auxNets[0].hasDualHeadV14()) ? w1 : 0.0f;
+            const float d2 = (w2 > 0.0f && auxNets[1].hasDualHeadV14()) ? w2 : 0.0f;
+            const float inv = 1.0f / (w0 + d1 + d2);
+            for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+                const size_t su = static_cast<size_t>(s);
+                reattackProb[su] = (w0 * reattackProb[su]
+                                 + (d1 > 0.0f ? d1 * auxOut[0].reattp[su] : 0.0f)
+                                 + (d2 > 0.0f ? d2 * auxOut[1].reattp[su] : 0.0f)) * inv;
+                ageProb[su] = (w0 * ageProb[su]
+                            + (d1 > 0.0f ? d1 * auxOut[0].agep[su] : 0.0f)
+                            + (d2 > 0.0f ? d2 * auxOut[1].agep[su] : 0.0f)) * inv;
+            }
+        }
     }
 
     struct StudioHopFrame {
@@ -896,12 +958,15 @@ private:
         std::array<float, CausalFrontend::N_SEMITONES * 6> strp{};
         std::array<float, CausalFrontend::N_SEMITONES> velp{};
         std::array<float, CausalFrontend::N_SEMITONES * 4> artp{};
+        std::array<float, CausalFrontend::N_SEMITONES> reattp{};
+        std::array<float, CausalFrontend::N_SEMITONES> agep{};
         std::array<float, CausalFrontend::N_SEMITONES * 4> timbre53x4{};
         float rms{0.0f};
         float brightness{0.5f};
         bool hasOffset{false};
         bool hasHexVel{false};
         bool hasArtic{false};
+        bool hasDualV14{false};
         bool hasTimbre{false};
     };
     std::array<StudioHopFrame, 3> studioRing{};

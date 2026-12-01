@@ -37,7 +37,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from frontend import N_CHANNELS, N_CHANNELS_V2, N_CHANNELS_V3, N_CHANNELS_V4, N_CHANNELS_V5, N_CHANNELS_V6, N_BINS, N_SEMITONES, BINS_PER_SEMITONE, MIDI_MIN, MIDI_MAX
+from frontend import (
+    N_CHANNELS, N_CHANNELS_V2, N_CHANNELS_V3, N_CHANNELS_V4, N_CHANNELS_V5, N_CHANNELS_V6, N_CHANNELS_V7,
+    N_BINS, N_SEMITONES, BINS_PER_SEMITONE, MIDI_MIN, MIDI_MAX,
+)
+from crf_lattice import CRF_DEFAULT_TRANS_NP, masked_trans_matrix
 
 
 class ResFreq2d(nn.Module):
@@ -1303,7 +1307,263 @@ class CausalGuitarNetV10(CausalGuitarNetV9):
         return frame_logits, onset_logits, fine_logits, offset_logits, string_logits, vel_logits, artic_logits
 
 
+class HexSlotSSM(nn.Module):
+    """
+    Strictly-Causal Persistent 6-String Physical State-Space Module (FretMIDI v14, arch_version=10):
+      1. Physics-masked Pitch -> 6-String Cross-Attention Read (`6 x 53` reachable frets only)
+      2. Persistent Causal 6-String GRU (`nn.GRU` over per-string timbre & decay memory!)
+      3. Cross-String 6x6 Interaction & Explaining-Away Self-Attention + SiLU FFN
+      4. Top-Down 53 <- 6 Harmonic Broadcast with ReZero scalar gate (gamma=0 at warm-start step 0!)
+    """
+
+    def __init__(self, dim: int, slot_dim: int = 64, num_heads: int = 4, ffn_mult: int = 2, n_pitch: int = N_SEMITONES):
+        super().__init__()
+        assert slot_dim % num_heads == 0
+        self.dim = dim
+        self.slot_dim = slot_dim
+        self.num_heads = num_heads
+        self.head_dim = slot_dim // num_heads
+        self.scale = self.head_dim ** -0.5
+        self.ffn_dim = slot_dim * ffn_mult
+        self.n_pitch = n_pitch
+        self.n_slots = 6
+
+        reach = _build_fretboard_reachability_mask()  # (53, 6)
+        self.register_buffer("reach_mask", reach, persistent=False)
+        self.register_buffer("read_bias", (1.0 - reach.t()) * -1e4, persistent=False)        # (6, 53)
+
+        # 1. Read: Pitch(53) -> String Slots(6)
+        self.slot_queries = nn.Parameter(torch.randn(self.n_slots, slot_dim) * 0.02)
+        self.in_norm = nn.LayerNorm(dim)
+        self.k_in = nn.Linear(dim, slot_dim, bias=True)
+        self.v_in = nn.Linear(dim, slot_dim, bias=True)
+
+        # 2. Persistent 6-string temporal state
+        self.str_gru = nn.GRU(input_size=slot_dim, hidden_size=slot_dim, num_layers=1, batch_first=True)
+
+        # 3. 6x6 Cross-string self-attention & FFN
+        self.str_norm1 = nn.LayerNorm(slot_dim)
+        self.str_qkv = nn.Linear(slot_dim, 3 * slot_dim, bias=True)
+        self.str_proj = nn.Linear(slot_dim, slot_dim, bias=True)
+        self.str_norm2 = nn.LayerNorm(slot_dim)
+        self.str_ffn1 = nn.Linear(slot_dim, self.ffn_dim, bias=True)
+        self.str_ffn2 = nn.Linear(self.ffn_dim, slot_dim, bias=True)
+
+        # 4. Top-down Broadcast: String Slots(6) -> Pitch(53) + ReZero gate
+        self.q_out = nn.Linear(dim, slot_dim, bias=True)
+        self.k_out = nn.Linear(slot_dim, slot_dim, bias=True)
+        self.v_out = nn.Linear(slot_dim, slot_dim, bias=True)
+        self.out_proj = nn.Linear(slot_dim, dim, bias=True)
+        nn.init.zeros_(self.out_proj.weight)
+        nn.init.zeros_(self.out_proj.bias)
+        self.rezero_gamma = nn.Parameter(torch.full((1,), 0.15))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x: (B, dim, 53, T)
+        B, C, P, T = x.shape
+        xt = x.permute(0, 3, 2, 1).contiguous().view(B * T, P, C)
+        h = self.in_norm(xt)
+
+        # Read 53 -> 6
+        q_in = self.slot_queries.view(1, 1, self.n_slots, self.num_heads, self.head_dim).expand(B * T, -1, -1, -1, -1)
+        q_in = q_in.squeeze(1).transpose(1, 2)  # (B*T, H, 6, dh)
+        k_in = self.k_in(h).view(B * T, P, self.num_heads, self.head_dim).transpose(1, 2)
+        v_in = self.v_in(h).view(B * T, P, self.num_heads, self.head_dim).transpose(1, 2)
+        a_in = torch.matmul(q_in, k_in.transpose(-2, -1)) * self.scale
+        a_in = F.softmax(a_in + self.read_bias.unsqueeze(0).unsqueeze(0), dim=-1)
+        slots = torch.matmul(a_in, v_in).transpose(1, 2).contiguous().view(B, T, self.n_slots, self.slot_dim)
+
+        # Persistent 6-string GRU over (B*6, T, slot_dim)
+        sg_in = slots.permute(0, 2, 1, 3).contiguous().view(B * self.n_slots, T, self.slot_dim)
+        sg_out, _ = self.str_gru(sg_in)
+        slots = slots + sg_out.view(B, self.n_slots, T, self.slot_dim).permute(0, 2, 1, 3)
+
+        # 6x6 cross-string self-attention + FFN
+        sf = slots.contiguous().view(B * T, self.n_slots, self.slot_dim)
+        hs = self.str_norm1(sf)
+        qkv = self.str_qkv(hs).view(B * T, self.n_slots, 3, self.num_heads, self.head_dim)
+        qs, ks, vs = qkv.unbind(dim=2)
+        qs, ks, vs = qs.transpose(1, 2), ks.transpose(1, 2), vs.transpose(1, 2)
+        a_str = F.softmax(torch.matmul(qs, ks.transpose(-2, -1)) * self.scale, dim=-1)
+        sf = sf + self.str_proj(torch.matmul(a_str, vs).transpose(1, 2).contiguous().view(B * T, self.n_slots, self.slot_dim))
+        sf = sf + self.str_ffn2(F.silu(self.str_ffn1(self.str_norm2(sf))))
+
+        # Top-down broadcast 6 -> 53 (unmasked so strings can explain away harmonics across octaves/fifths)
+        qo = self.q_out(h).view(B * T, P, self.num_heads, self.head_dim).transpose(1, 2)
+        ko = self.k_out(sf).view(B * T, self.n_slots, self.num_heads, self.head_dim).transpose(1, 2)
+        vo = self.v_out(sf).view(B * T, self.n_slots, self.num_heads, self.head_dim).transpose(1, 2)
+        a_out = torch.matmul(qo, ko.transpose(-2, -1)) * self.scale
+        a_out = F.softmax(a_out, dim=-1)
+        up = torch.matmul(a_out, vo).transpose(1, 2).contiguous().view(B * T, P, self.slot_dim)
+        dx = self.out_proj(up)
+
+        xt = xt + self.rezero_gamma * dx
+        return xt.view(B, T, P, C).permute(0, 3, 2, 1).contiguous()
+
+
+class CausalGuitarNetV14(CausalGuitarNetV10):
+    """
+    FretMIDI v14 "Kalman-HexSlot Dual-Head Engine" (arch_version=10, 72 ch CausalFrontendV7):
+      - Supports BOTH Web (48/80/20/5h, 4-TCN, slot_dim=64, ~790k params) AND
+        Titan (96/192/32/12h, 5-TCN, slot_dim=128, ~4.40M params).
+      - Persistent 6-string HexSlotSSM after CausalPitchGRU (zero-init out_proj => step-0 exact!).
+      - Zero-init Kalman-RLS Residual & Dual Head: `rls_head` outputs 4 channels
+        `(delta_frame, delta_onset, delta_offset, reattack_logits)` directly consuming
+        12 pooled Complex-RLS Kalman Innovations + xs_f + fast_skip, plus Causal Sub-Hop
+        Onset-Age head (`age_logits[B, T, 53]`).
+    """
+
+    def __init__(
+        self,
+        c_in: int = N_CHANNELS_V7,
+        c_fine: int = 96,
+        c_semi: int = 192,
+        c_skip: int = 32,
+        num_heads: int = 12,
+        n_late_attn: int = 5,
+        slot_dim: int = 128,
+        slot_heads: int = 8,
+        n_tblocks: int = 5,
+        c_crf: int = 64,
+    ):
+        super().__init__(
+            c_in=c_in, c_fine=c_fine, c_semi=c_semi, c_skip=c_skip,
+            num_heads=num_heads, n_late_attn=n_late_attn,
+        )
+        self.arch_version = 10
+        self.n_tblocks = n_tblocks
+        if n_tblocks == 4 and len(self.t_blocks) > 4:
+            self.t_blocks = nn.ModuleList(list(self.t_blocks)[:4])
+
+        self.hex_slot = HexSlotSSM(dim=c_semi, slot_dim=slot_dim, num_heads=slot_heads)
+
+        # Zero-init Kalman-RLS residual refinement (delta_frame/onset/offset) + dedicated re-attack & onset-age
+        rls_in = c_semi + c_skip + 12 + 3
+        self.rls_conv = nn.Conv2d(rls_in, c_crf, kernel_size=(3, 3), padding=(1, 0), bias=False)
+        self.rls_bn = nn.BatchNorm2d(c_crf)
+        self.rls_head = nn.Conv2d(c_crf, 4, kernel_size=(1, 1))
+        with torch.no_grad():
+            nn.init.zeros_(self.rls_head.weight)
+            nn.init.zeros_(self.rls_head.bias)
+        self.age_head = nn.Conv2d(c_crf, 1, kernel_size=(1, 1))
+
+    def forward(self, x: torch.Tensor, return_aux: bool = False):
+        # x: (B, T, 72, 159)
+        xf_raw = x.permute(0, 2, 3, 1).contiguous()
+        raw_abs_h123 = F.avg_pool2d(xf_raw[:, 1:4, :, :], kernel_size=(3, 1), stride=(3, 1))
+        raw_str_timbre = F.avg_pool2d(xf_raw[:, 56:60, :, :], kernel_size=(3, 1), stride=(3, 1))
+        raw_rls_53 = F.avg_pool2d(xf_raw[:, 60:72, :, :], kernel_size=(3, 1), stride=(3, 1))
+
+        xf = F.silu(self.in_bn(self.in_conv(xf_raw)))
+        xf = self.f_local(xf)
+        xf = self.f_octave(xf)
+        xf = self.f_fifth(xf)
+
+        fast_skip = F.silu(self.fast_skip_bn(self.fast_skip_proj(xf)))
+        xs = F.silu(self.semi_bn(self.semi_proj(xf)))
+
+        xs = self.t_blocks[0](xs)
+        xs = self.t_blocks[1](xs)
+        xs = self.early_attn(xs)
+
+        for i in range(2, len(self.t_blocks)):
+            xs = self.t_blocks[i](xs)
+        xs = self.pitch_gru(xs)
+        xs = self.hex_slot(xs)
+
+        xs = self.s_local(xs)
+        for attn_blk in self.pitch_attn:
+            xs = attn_blk(xs)
+
+        pre_frame_map = self.pre_frame_head(xs)
+        pf = torch.sigmoid(pre_frame_map)
+
+        off_in = F.pad(xs, (2, 0, 0, 0))
+        xoff = F.silu(self.offset_bn(self.offset_conv(off_in)))
+        offset_map = self.offset_head(xoff)
+        offset_prob = torch.sigmoid(offset_map)
+        offset_logits = offset_map.squeeze(1).transpose(1, 2)
+
+        onset_in = F.pad(torch.cat([xs, fast_skip], dim=1), (2, 0, 0, 0))
+        pre_oh = F.silu(xs + self.onset_bn(self.onset_conv(onset_in)))
+
+        pf_pad4 = F.pad(pf, (4, 0, 0, 0))
+        d1 = F.relu(pf - pf_pad4[:, :, :, 3:-1])
+        d2 = F.relu(pf - pf_pad4[:, :, :, 2:-2])
+        d4 = F.relu(pf - pf_pad4[:, :, :, 0:-4])
+        xo = F.silu(pre_oh + self.onset_ref_bn(self.onset_ref_conv(torch.cat([pre_oh, pf, d1, d2, d4, offset_prob], dim=1))))
+        onset_map = self.onset_head(xo)
+        onset_prob = torch.sigmoid(onset_map)
+        onset_logits = onset_map.squeeze(1).transpose(1, 2)
+
+        xs_f = F.silu(self.frame_bn(self.frame_fuse(torch.cat([xs, fast_skip, onset_prob, offset_prob], dim=1))))
+        frame_map = self.frame_head(xs_f)
+        frame_prob = torch.sigmoid(frame_map)
+        frame_logits = frame_map.squeeze(1).transpose(1, 2)
+
+        xs_up = xs_f.repeat_interleave(BINS_PER_SEMITONE, dim=2)
+        fine_h = F.silu(self.fine_bn(self.fine_fuse(torch.cat([xf, xs_up], dim=1))))
+        fine_logits = self.fine_head(fine_h).squeeze(1).transpose(1, 2)
+
+        xs_str = (0.15 * xs_f + 0.85 * xs_f.detach()) if self.training else xs_f
+        sk_str = (0.15 * fast_skip + 0.85 * fast_skip.detach()) if self.training else fast_skip
+        str_in = F.pad(torch.cat([xs_str, sk_str, raw_str_timbre], dim=1), (2, 0, 0, 0))
+        str_h = F.silu(self.string_bn(self.string_conv(str_in)))
+        str_h = self.string_fourth(str_h)
+        str_h = self.string_third(str_h)
+        string_logits = self.string_head(str_h).permute(0, 3, 2, 1)
+        string_logits = string_logits.masked_fill(self.reach_mask[None, None, :, :] < 0.5, -1e4)
+
+        xo_vel = (0.10 * xo + 0.90 * xo.detach()) if self.training else xo
+        vel_h = F.silu(self.vel_bn(self.vel_conv(torch.cat([xo_vel, raw_abs_h123], dim=1))))
+        vel_logits = self.vel_head(vel_h).squeeze(1).transpose(1, 2)
+
+        xs_art = (0.12 * xs_f + 0.88 * xs_f.detach()) if self.training else xs_f
+        sk_art = (0.12 * fast_skip + 0.88 * fast_skip.detach()) if self.training else fast_skip
+        art_h = F.silu(self.artic_bn(self.artic_conv(torch.cat([xs_art, sk_art], dim=1))))
+        artic_logits = self.artic_head(art_h).permute(0, 3, 2, 1)
+
+        # Kalman-RLS Residual Refinement (step-0 exact identity) + Dedicated Re-Attack & Onset-Age (left_pad_t = 2)
+        xs_rls = (0.35 * xs_f + 0.65 * xs_f.detach()) if self.training else xs_f
+        sk_rls = (0.35 * fast_skip + 0.65 * fast_skip.detach()) if self.training else fast_skip
+        on_rls = (0.25 * onset_prob + 0.75 * onset_prob.detach()) if self.training else onset_prob
+        fr_rls = (0.25 * frame_prob + 0.75 * frame_prob.detach()) if self.training else frame_prob
+        of_rls = (0.25 * offset_prob + 0.75 * offset_prob.detach()) if self.training else offset_prob
+        rls_in = F.pad(torch.cat([xs_rls, sk_rls, raw_rls_53, on_rls, fr_rls, of_rls], dim=1), (2, 0, 0, 0))
+        rls_h = F.silu(self.rls_bn(self.rls_conv(rls_in)))
+        rls_out = self.rls_head(rls_h)  # (B, 4, 53, T)
+        frame_logits = frame_logits + rls_out[:, 0].transpose(1, 2)
+        onset_logits = onset_logits + rls_out[:, 1].transpose(1, 2)
+        offset_logits = offset_logits + rls_out[:, 2].transpose(1, 2)
+        reattack_logits = onset_logits.detach() + rls_out[:, 3].transpose(1, 2)  # (B, T, 53) step-0 exact to v12 onset!
+        age_logits = self.age_head(rls_h).squeeze(1).transpose(1, 2)  # (B, T, 53)
+
+        if return_aux:
+            pre_frame_logits = pre_frame_map.squeeze(1).transpose(1, 2)
+            pre_onset_logits = self.pre_onset_head(pre_oh).squeeze(1).transpose(1, 2)
+            poly_feat = torch.cat([xs.mean(dim=2), xs.amax(dim=2)], dim=1).transpose(1, 2)
+            poly_logits = self.aux_poly_head(poly_feat)
+            return (
+                frame_logits, onset_logits, fine_logits, offset_logits, string_logits, vel_logits,
+                pre_frame_logits, pre_onset_logits, poly_logits, artic_logits, reattack_logits, age_logits,
+            )
+        return frame_logits, onset_logits, fine_logits, offset_logits, string_logits, vel_logits, artic_logits, reattack_logits, age_logits
+
+
 def build_model(arch_version: int = 1, c_fine: int = 40, c_semi: int = 64, c_in: int = N_CHANNELS) -> nn.Module:
+    if arch_version == 10:
+        c_in_eff = N_CHANNELS_V7 if c_in == N_CHANNELS else c_in
+        if c_semi >= 128:
+            return CausalGuitarNetV14(
+                c_in=c_in_eff, c_fine=c_fine, c_semi=c_semi,
+                c_skip=32, num_heads=12, n_late_attn=5,
+                slot_dim=128, slot_heads=8, n_tblocks=5, c_crf=64,
+            )
+        return CausalGuitarNetV14(
+            c_in=c_in_eff, c_fine=c_fine, c_semi=c_semi,
+            c_skip=20, num_heads=5, n_late_attn=3,
+            slot_dim=64, slot_heads=4, n_tblocks=4, c_crf=48,
+        )
     if arch_version == 9:
         c_in_eff = N_CHANNELS_V6 if c_in == N_CHANNELS else c_in
         if c_semi >= 192:
