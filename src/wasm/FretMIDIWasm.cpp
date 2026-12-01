@@ -76,7 +76,8 @@ void applyDefaultLiveConfig(fretmidi::GuitarMidiEngine& eng) {
     cfg.reattackThresh = 0.48f;
     cfg.reattackMinAgeFrames = 6;
     cfg.reopenCooldownFrames = 5;
-    cfg.chordStrumFrameDrop = 0.08f;
+    cfg.chordStrumFrameDrop = 0.06f;
+    cfg.chordChangeReattackDrop = 0.02f;
     eng.setConfig(cfg);
 }
 

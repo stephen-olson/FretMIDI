@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(FretMIDI VERSION 12.0.0)
+project(FretMIDI VERSION 13.0.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -86,6 +86,12 @@ target_link_libraries(FretMIDI
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+
+if(TARGET FretMIDI_Standalone)
+    target_sources(FretMIDI_Standalone PRIVATE
+        src/StandaloneBridge.cpp
+    )
+endif()
 
 # ============================================================================
 # Zero-Dependency Headless C++ Parity Tests & Ground-Truth Benchmark CLI

@@ -12,11 +12,12 @@ checkpoints/*
 !checkpoints/causal_guitar_v12_web_best.pt
 !checkpoints/titan_v12.fmw
 
-# Legacy screenshots superseded by v12
+# Legacy screenshots superseded by v13
 docs/screenshots/fretmidi_v8_*.png
 docs/screenshots/fretmidi_v9_*.png
 docs/screenshots/fretmidi_v10_*.png
 docs/screenshots/fretmidi_v11_*.png
+docs/screenshots/fretmidi_v12_*.png
 
 # Local Ableton test project & OS/Python junk
 Ableton/

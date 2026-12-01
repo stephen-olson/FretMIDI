@@ -55,9 +55,12 @@ class DecoderConfig:
     offset_hold_frames: int = 2        # consecutive offset-head frames for crisp mute release
     off_hold_frames: int = 2           # crisp release while avoiding 1-frame dropout
     silence_off_frames: int = 2        # crisp silence release (0 stuck notes!)
-    reattack_thresh: float = 0.48      # fresh onset peak on active note -> retrigger (v12 fast fingerstyle!)
+    reattack_thresh: float = 0.48      # fresh onset peak on active note -> retrigger (v13 fast fingerstyle!)
+    reattack_valley_delta: float = 0.0   # optional valley drop from recent peak that arms same-note reattack
+    reattack_arm_thresh: float = 0.16    # v13 Val-tuned absolute onset threshold that arms reattack
+    reattack_arm_ratio: float = 0.0      # optional relative fraction of peak onset that arms reattack
     cross_str_reattack_boost: float = 0.04  # extra re-attack margin ONLY when 1..2 other strings fire
-    chord_change_reattack_drop: float = 0.06  # v8: LOWER reattack_thresh when >=3 other strings fire (full chord change!)
+    chord_change_reattack_drop: float = 0.02  # v13 Val-tuned: LOWER reattack_thresh when >=3 other strings fire (chord change!)
     reattack_min_age_frames: int = 6   # ~35 ms (allows 16th-note 17 notes/sec rapid same-note fingerpicking!)
     reopen_cooldown_frames: int = 5    # ~29 ms after close before non-reattack reopen
     min_note_frames: int = 3
@@ -103,8 +106,8 @@ class DecoderConfig:
     studio_mode: bool = False
     artic_legato_boost: float = 0.08
     artic_mute_release_boost: float = 0.06
-    # FretMIDI v12: Co-Strum Chord Completeness Assist (0.0 = off; rescues softer 3rd/4th chord strings during active strums!)
-    chord_strum_frame_drop: float = 0.08
+    # FretMIDI v13: Val-tuned Co-Strum Chord Completeness Assist
+    chord_strum_frame_drop: float = 0.06
 
 
 @dataclass
@@ -119,6 +122,8 @@ class _Voice:
     offset_head_count: int = 0
     silent_count: int = 0
     onset_armed: bool = False
+    peak_onset: float = 0.0
+    min_onset_since_peak: float = 1.0
     peak_rms: float = 0.0
 
 
@@ -465,7 +470,20 @@ def decode_predictions(
                 s_cur = s_onset
                 cur_support = float(fp[s_onset])
 
-            if op[s_onset] < 0.16:
+            cur_on = float(op[s_onset])
+            if (not v.onset_armed) and cur_on > v.peak_onset:
+                v.peak_onset = cur_on
+                v.min_onset_since_peak = cur_on
+            else:
+                if cur_on < v.min_onset_since_peak:
+                    v.min_onset_since_peak = cur_on
+            valley_arm_ceil = max(cfg.reattack_arm_thresh, 0.32)
+            hit_deep_valley = cur_on < cfg.reattack_arm_thresh
+            hit_rel_valley = (cur_on <= valley_arm_ceil) and (
+                (cfg.reattack_valley_delta > 0.0 and (v.peak_onset - v.min_onset_since_peak) >= cfg.reattack_valley_delta)
+                or (cfg.reattack_arm_ratio > 0.0 and cur_on <= v.peak_onset * cfg.reattack_arm_ratio)
+            )
+            if hit_deep_valley or hit_rel_valley:
                 v.onset_armed = True
 
             # Same-note re-attack detection with fixed Count-Aware Cross-String / Full-Chord Guard
@@ -486,9 +504,10 @@ def decode_predictions(
                     v.onset_armed
                     and age >= cfg.reattack_min_age_frames
                     and cur_rms >= cfg.noise_gate_rms
-                    and float(op[s_onset]) >= eff_reatt
-                    and float(op[s_onset]) >= float(prev_onset[s_onset])
-                    and float(fp[s_onset]) >= cfg.frame_on_thresh * 0.85
+                    and cur_on >= eff_reatt
+                    and cur_on >= float(prev_onset[s_onset])
+                    and (cur_on - v.min_onset_since_peak) >= cfg.reattack_valley_delta * 0.80
+                    and float(fp[s_onset]) >= cfg.frame_on_thresh * 0.72
                 )
             if is_reattack:
                 close_voice(v, t)
@@ -502,6 +521,8 @@ def decode_predictions(
                     channel=v.channel,
                     string=v.string,
                     peak_rms=cur_rms,
+                    peak_onset=cur_on,
+                    min_onset_since_peak=cur_on,
                 )
                 still_active.append(new_v)
                 exact_claimed.add(s_onset)
@@ -757,7 +778,7 @@ def decode_predictions(
                                 (not is_legato)
                                 and (fund in active_onset_frame)
                                 and (t >= active_onset_frame[fund] + 2)
-                                and float(op[s]) >= cfg.onset_thresh * 0.75
+                                and float(o_mem[s]) >= cfg.onset_thresh * 0.75
                             ):
                                 continue
                             eff_op_cap = 0.22 if n_sounding >= 3 else cfg.harmonic_ghost_op_cap
@@ -947,6 +968,8 @@ def decode_predictions(
                             channel=alloc_channel(str_idx),
                             string=str_idx,
                             peak_rms=cur_rms,
+                            peak_onset=float(op[s]),
+                            min_onset_since_peak=float(op[s]),
                         )
                     )
         else:

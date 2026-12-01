@@ -7,6 +7,9 @@
 #include <cstring>
 #if !defined(__EMSCRIPTEN__)
 #include <thread>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 #endif
 #include <vector>
 
@@ -35,6 +38,7 @@ public:
     GuitarMidiEngine& operator=(const GuitarMidiEngine&) = delete;
 
     ~GuitarMidiEngine() {
+        stopLiveWorker();
         stopAuxWorker();
     }
 
@@ -52,6 +56,7 @@ public:
     };
 
     bool loadWeights(const uint8_t* data, size_t sizeBytes) {
+        stopLiveWorker();
         return net.loadFromMemory(data, sizeBytes);
     }
 
@@ -62,6 +67,7 @@ public:
      */
     bool loadAuxBrain(int slot, const uint8_t* data, size_t sizeBytes, float weight) {
         if (slot < 0 || slot >= MAX_AUX_BRAINS || !data || sizeBytes == 0) return false;
+        stopLiveWorker();
         stopAuxWorker();
         const bool ok = auxNets[static_cast<size_t>(slot)].loadFromMemory(data, sizeBytes);
         auxLoaded[static_cast<size_t>(slot)] = ok;
@@ -71,6 +77,7 @@ public:
     }
 
     void clearAuxBrains() {
+        stopLiveWorker();
         stopAuxWorker();
         for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
             auxLoaded[static_cast<size_t>(k)] = false;
@@ -79,6 +86,29 @@ public:
         primaryWeight = 1.0f;
         hasAuxBrains = false;
     }
+
+    void setAsyncLiveMode(bool enable) {
+        asyncLiveRequested = enable;
+#if !defined(__EMSCRIPTEN__)
+        if (!enable) {
+            stopLiveWorker();
+            return;
+        }
+        if (net.isLoaded() && !liveWorker.joinable()) {
+            startLiveWorkerIfNeeded();
+        }
+#endif
+    }
+
+    void ensureLiveWorkerStarted() {
+#if !defined(__EMSCRIPTEN__)
+        if (asyncLiveRequested && net.isLoaded() && !liveWorker.joinable()) {
+            startLiveWorkerIfNeeded();
+        }
+#endif
+    }
+
+    bool isAsyncLiveMode() const { return asyncLiveRequested; }
 
     void setEnsembleWeights(float wPrimary, float wAux0, float wAux1 = 0.0f) {
         const float w0 = std::max(0.0f, wPrimary);
@@ -112,13 +142,21 @@ public:
     int getArchVersion() const { return net.getArchVersion(); }
 
     void prepare(double hostSampleRate, int maxBlockSize) {
+        stopLiveWorker();
         hostSR = (hostSampleRate > 1000.0) ? hostSampleRate : 44100.0;
         resampler.prepare(hostSR);
         resampleScratch.resize(static_cast<size_t>(maxBlockSize) + 64, 0.0f);
         reset();
+#if !defined(__EMSCRIPTEN__)
+        if (asyncLiveRequested && net.isLoaded()) {
+            startLiveWorkerIfNeeded();
+        }
+#endif
     }
 
     void reset() {
+        const bool wasLiveRunning = isLiveWorkerActive();
+        stopLiveWorker();
         resampler.reset();
         autoLeveler.reset();
         frontend.reset();
@@ -133,6 +171,12 @@ public:
         fifoCount = 0;
         lastRms = 0.0f;
         lastBrightness = 0.5f;
+        resetAsyncBuffers();
+#if !defined(__EMSCRIPTEN__)
+        if (wasLiveRunning && asyncLiveRequested && net.isLoaded()) {
+            startLiveWorkerIfNeeded();
+        }
+#endif
     }
 
     void resetTunerState() {
@@ -142,21 +186,42 @@ public:
         tunerLastConf = 0.0f;
     }
 
+    void resetMidiStateMachine() {
+        stopLiveWorker();
+        midiSM.reset();
+        studioCount = 0;
+        studioWritePos = 0;
+        resetAsyncBuffers();
+    }
+
     void setConfig(const MidiStateMachine::Config& cfg) {
+        if (isLiveWorkerActive()) {
+            if (cfg == publishedCfg) return;
+            publishAsyncConfig(cfg);
+            return;
+        }
         const bool prevStudio = midiSM.getConfig().studioMode;
         midiSM.setConfig(cfg);
         if (prevStudio != cfg.studioMode) {
             studioCount = 0;
             studioWritePos = 0;
         }
+        publishedCfg = cfg;
     }
 
     const MidiStateMachine::Config& getConfig() const {
-        return midiSM.getConfig();
+        return publishedCfg;
     }
 
-    void setGuitarProfile(const GuitarProfile& prof) { midiSM.setGuitarProfile(prof); }
-    const GuitarProfile& getGuitarProfile() const { return midiSM.getGuitarProfile(); }
+    void setGuitarProfile(const GuitarProfile& prof) {
+        if (isLiveWorkerActive()) {
+            publishAsyncProfile(prof);
+            return;
+        }
+        midiSM.setGuitarProfile(prof);
+        publishedProf = prof;
+    }
+    const GuitarProfile& getGuitarProfile() const { return publishedProf; }
 
     /** Flush the 2 buffered hops at end-of-file when running Studio Mode offline in BenchCLI. */
     int flushStudioTail(int sampleOffset, TimestampedMidiEvent* outEvents, int maxEvents) {
@@ -185,12 +250,23 @@ public:
     }
 
     int panicAllNotesOff(TimestampedMidiEvent* outEvents, int maxEvents) {
+        const bool wasLiveRunning = isLiveWorkerActive();
+        stopLiveWorker();
+        asyncEvReadIdx.store(0, std::memory_order_relaxed);
+        asyncEvWriteIdx.store(0, std::memory_order_relaxed);
         std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> tmp{};
         int n = midiSM.allNotesOff(tmp.data(), static_cast<int>(tmp.size()));
         int written = 0;
         for (int i = 0; i < n && written < maxEvents; ++i) {
             outEvents[written++] = {0, tmp[i]};
         }
+        publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                              lastRms, lastBrightness, autoLeveler.getCurrentGain());
+#if !defined(__EMSCRIPTEN__)
+        if (wasLiveRunning && asyncLiveRequested && net.isLoaded()) {
+            startLiveWorkerIfNeeded();
+        }
+#endif
         return written;
     }
 
@@ -205,12 +281,51 @@ public:
         int n22k = resampler.process(monoIn, numSamples, resampleScratch.data(),
                                      static_cast<int>(resampleScratch.size()));
 
+#if !defined(__EMSCRIPTEN__)
+        if (isLiveWorkerActive()) {
+            int idx = 0;
+            while (idx < n22k) {
+                int need = CausalFrontend::HOP - fifoCount;
+                int take = std::min(need, n22k - idx);
+                std::memcpy(hopFifo.data() + fifoCount, resampleScratch.data() + idx,
+                            static_cast<size_t>(take) * sizeof(float));
+                fifoCount += take;
+                idx += take;
+                if (fifoCount == CausalFrontend::HOP) {
+                    fifoCount = 0;
+                    const uint32_t w = asyncHopWriteIdx.load(std::memory_order_relaxed);
+                    const uint32_t r = asyncHopReadIdx.load(std::memory_order_acquire);
+                    if (w - r < kAsyncHopCap) {
+                        auto& slot = asyncHopRing[w & (kAsyncHopCap - 1)];
+                        std::memcpy(slot.samples.data(), hopFifo.data(),
+                                    CausalFrontend::HOP * sizeof(float));
+                        asyncHopWriteIdx.store(w + 1, std::memory_order_release);
+                        asyncWakeGen.fetch_add(1, std::memory_order_release);
+                        asyncWakeGen.notify_one();
+                    }
+                }
+            }
+            int totalOut = 0;
+            uint32_t rEv = asyncEvReadIdx.load(std::memory_order_relaxed);
+            const uint32_t wEv = asyncEvWriteIdx.load(std::memory_order_acquire);
+            while (rEv != wEv && totalOut < maxEvents) {
+                outEvents[totalOut++] = {0, asyncEvRing[rEv & (kAsyncEvCap - 1)]};
+                rEv++;
+            }
+            asyncEvReadIdx.store(rEv, std::memory_order_release);
+            return totalOut;
+        }
+#endif
+
         const int inCh = net.getInputChannels();
         const bool hasOffset = net.hasOffsetHead();
         const bool hasHexVel = net.hasHexAndVelHeads();
         const bool hasArtic = net.hasArticHead();
         const bool hasTimbre = (inCh >= CausalFrontend::N_CHANNELS_V6);
-        const bool isStudio = midiSM.getConfig().studioMode;
+        (void)hasOffset;
+        (void)hasHexVel;
+        (void)hasArtic;
+        (void)hasTimbre;
 
         int totalOut = 0;
         int idx = 0;
@@ -231,103 +346,11 @@ public:
                           0, numSamples - 1)
                     : 0;
 
-                float rawHopRms = 0.0f;
-                float leveledRms = 0.0f;
-                if (autoLevelEnabled) {
-                    autoLeveler.processHop128(hopFifo.data(), leveledHop.data(), rawHopRms);
-                    frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
-                } else {
-                    frontend.pushHopAndExtract(hopFifo.data(), featBuf.data(), rawHopRms, inCh);
-                    leveledRms = rawHopRms;
-                }
-                const float hopRms = rawHopRms;
-                lastRms = hopRms;
-                lastBrightness = frontend.getLastBrightness();
-
-                if (hasTimbre) {
-                    extractTimbre53x4(featBuf.data(), rawTimbre53x4.data());
-                }
-
-                runNeuralHop(hasOffset, hasHexVel, hasArtic);
-
                 std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> hopEvs{};
-                int nEv = 0;
-                if (!isStudio) {
-                    nEv = midiSM.processFrame(
-                        frameProb.data(), onsetProb.data(), fineProb.data(),
-                        hopRms, hopEvs.data(), static_cast<int>(hopEvs.size()),
-                        hasOffset ? offsetProb.data() : nullptr,
-                        lastBrightness,
-                        hasHexVel ? stringProb.data() : nullptr,
-                        hasHexVel ? velProb.data() : nullptr,
-                        hasArtic ? articProb.data() : nullptr,
-                        hasTimbre ? rawTimbre53x4.data() : nullptr);
-                } else {
-                    // Studio Quality Mode (+11.6ms / 2-hop lookahead): zero extra neural CPU!
-                    auto& slot = studioRing[static_cast<size_t>(studioWritePos)];
-                    slot.fp = frameProb;
-                    slot.op = onsetProb;
-                    slot.cp = fineProb;
-                    slot.offp = offsetProb;
-                    slot.strp = stringProb;
-                    slot.velp = velProb;
-                    slot.artp = articProb;
-                    slot.timbre53x4 = rawTimbre53x4;
-                    slot.rms = hopRms;
-                    slot.brightness = lastBrightness;
-                    slot.hasOffset = hasOffset;
-                    slot.hasHexVel = hasHexVel;
-                    slot.hasArtic = hasArtic;
-                    slot.hasTimbre = hasTimbre;
-                    studioWritePos = (studioWritePos + 1) % 3;
-                    if (studioCount < 3) studioCount++;
-
-                    if (studioCount == 3) {
-                        const auto& f0 = studioRing[static_cast<size_t>(studioWritePos)];           // t-2
-                        const auto& f1 = studioRing[static_cast<size_t>((studioWritePos + 1) % 3)]; // t-1
-                        const auto& f2 = studioRing[static_cast<size_t>((studioWritePos + 2) % 3)]; // t
-
-                        std::array<float, CausalFrontend::N_SEMITONES> fpEff{};
-                        std::array<float, CausalFrontend::N_SEMITONES> opEff{};
-                        std::array<float, CausalFrontend::N_SEMITONES * 6> strEff{};
-                        for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
-                            const size_t su = static_cast<size_t>(s);
-                            // 1-hop ghost/octave blip veto: reject 1-frame spikes that immediately collapse!
-                            const bool transientCollapse = (f1.fp[su] < 0.30f && f2.fp[su] < 0.30f && f0.op[su] < 0.72f);
-                            if (transientCollapse) {
-                                fpEff[su] = f0.fp[su] * 0.55f;
-                                opEff[su] = f0.op[su] * 0.45f;
-                            } else {
-                                // Future-peak low-E2 & soft single-coil rescue: fire right on time at t-2!
-                                fpEff[su] = std::max({f0.fp[su], 0.94f * f1.fp[su], 0.86f * f2.fp[su]});
-                                opEff[su] = std::max(f0.op[su], 0.88f * f1.op[su]);
-                            }
-                            if (f0.hasHexVel) {
-                                // Settled-body Virtual Hex blend over [t-2, t-1, t] weighted by frame confidence!
-                                const float w0 = 0.25f + f0.fp[su];
-                                const float w1 = 0.35f + 1.35f * f1.fp[su];
-                                const float w2 = 0.35f + 1.45f * f2.fp[su];
-                                const float invW = 1.0f / (w0 + w1 + w2);
-                                for (int k = 0; k < 6; ++k) {
-                                    const size_t idxK = su * 6u + static_cast<size_t>(k);
-                                    strEff[idxK] = (w0 * f0.strp[idxK] + w1 * f1.strp[idxK] + w2 * f2.strp[idxK]) * invW;
-                                }
-                            }
-                        }
-                        const float effRms = std::max(f0.rms, 0.85f * f1.rms);
-                        nEv = midiSM.processFrame(
-                            fpEff.data(), opEff.data(), f0.cp.data(), effRms,
-                            hopEvs.data(), static_cast<int>(hopEvs.size()),
-                            f0.hasOffset ? f0.offp.data() : nullptr,
-                            f0.brightness,
-                            f0.hasHexVel ? strEff.data() : nullptr,
-                            f0.hasHexVel ? f0.velp.data() : nullptr,
-                            f0.hasArtic ? f0.artp.data() : nullptr,
-                            f0.hasTimbre ? f1.timbre53x4.data() : nullptr);
-                    }
-                }
+                const int nEv = processSingleHop(hopFifo.data(), hopEvs.data(),
+                                                 static_cast<int>(hopEvs.size()));
                 for (int e = 0; e < nEv && totalOut < maxEvents; ++e) {
-                    outEvents[totalOut++] = {sampleOffset, hopEvs[e]};
+                    outEvents[totalOut++] = {sampleOffset, hopEvs[static_cast<size_t>(e)]};
                 }
             }
         }
@@ -335,9 +358,129 @@ public:
     }
 
     /**
+     * Process exactly one 128-sample (5.8 ms @ 22,050 Hz) hop through
+     * AutoLevel -> CausalFrontend -> StreamingNet (+ parallel AuxBrains) -> MidiStateMachine.
+     * Shared identically by synchronous processBlock() and lock-free async liveWorker.
+     */
+    int processSingleHop(const float* hop128, MidiStateMachine::MidiEvent* hopEvsOut, int maxHopEvs) {
+        if (!net.isLoaded() || !hop128) return 0;
+        const int inCh = net.getInputChannels();
+        const bool hasOffset = net.hasOffsetHead();
+        const bool hasHexVel = net.hasHexAndVelHeads();
+        const bool hasArtic = net.hasArticHead();
+        const bool hasTimbre = (inCh >= CausalFrontend::N_CHANNELS_V6);
+        const bool isStudio = midiSM.getConfig().studioMode;
+
+        float rawHopRms = 0.0f;
+        float leveledRms = 0.0f;
+        if (autoLevelEnabled) {
+            autoLeveler.processHop128(hop128, leveledHop.data(), rawHopRms);
+            frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
+        } else {
+            frontend.pushHopAndExtract(hop128, featBuf.data(), rawHopRms, inCh);
+            leveledRms = rawHopRms;
+        }
+        (void)leveledRms;
+        const float hopRms = rawHopRms;
+        lastRms = hopRms;
+        lastBrightness = frontend.getLastBrightness();
+
+        if (hasTimbre) {
+            extractTimbre53x4(featBuf.data(), rawTimbre53x4.data());
+        }
+
+        runNeuralHop(hasOffset, hasHexVel, hasArtic);
+
+        std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> hopEvs{};
+        int nEv = 0;
+        if (!isStudio) {
+            nEv = midiSM.processFrame(
+                frameProb.data(), onsetProb.data(), fineProb.data(),
+                hopRms, hopEvs.data(), static_cast<int>(hopEvs.size()),
+                hasOffset ? offsetProb.data() : nullptr,
+                lastBrightness,
+                hasHexVel ? stringProb.data() : nullptr,
+                hasHexVel ? velProb.data() : nullptr,
+                hasArtic ? articProb.data() : nullptr,
+                hasTimbre ? rawTimbre53x4.data() : nullptr);
+        } else {
+            // Studio Quality Mode (+11.6ms / 2-hop lookahead): zero extra neural CPU!
+            auto& slot = studioRing[static_cast<size_t>(studioWritePos)];
+            slot.fp = frameProb;
+            slot.op = onsetProb;
+            slot.cp = fineProb;
+            slot.offp = offsetProb;
+            slot.strp = stringProb;
+            slot.velp = velProb;
+            slot.artp = articProb;
+            slot.timbre53x4 = rawTimbre53x4;
+            slot.rms = hopRms;
+            slot.brightness = lastBrightness;
+            slot.hasOffset = hasOffset;
+            slot.hasHexVel = hasHexVel;
+            slot.hasArtic = hasArtic;
+            slot.hasTimbre = hasTimbre;
+            studioWritePos = (studioWritePos + 1) % 3;
+            if (studioCount < 3) studioCount++;
+
+            if (studioCount == 3) {
+                const auto& f0 = studioRing[static_cast<size_t>(studioWritePos)];           // t-2
+                const auto& f1 = studioRing[static_cast<size_t>((studioWritePos + 1) % 3)]; // t-1
+                const auto& f2 = studioRing[static_cast<size_t>((studioWritePos + 2) % 3)]; // t
+
+                std::array<float, CausalFrontend::N_SEMITONES> fpEff{};
+                std::array<float, CausalFrontend::N_SEMITONES> opEff{};
+                std::array<float, CausalFrontend::N_SEMITONES * 6> strEff{};
+                for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+                    const size_t su = static_cast<size_t>(s);
+                    // 1-hop ghost/octave blip veto: reject 1-frame spikes that immediately collapse!
+                    const bool transientCollapse = (f1.fp[su] < 0.30f && f2.fp[su] < 0.30f && f0.op[su] < 0.72f);
+                    if (transientCollapse) {
+                        fpEff[su] = f0.fp[su] * 0.55f;
+                        opEff[su] = f0.op[su] * 0.45f;
+                    } else {
+                        // Future-peak low-E2 & soft single-coil rescue: fire right on time at t-2!
+                        fpEff[su] = std::max({f0.fp[su], 0.94f * f1.fp[su], 0.86f * f2.fp[su]});
+                        opEff[su] = std::max(f0.op[su], 0.88f * f1.op[su]);
+                    }
+                    if (f0.hasHexVel) {
+                        // Settled-body Virtual Hex blend over [t-2, t-1, t] weighted by frame confidence!
+                        const float w0 = 0.25f + f0.fp[su];
+                        const float w1 = 0.35f + 1.35f * f1.fp[su];
+                        const float w2 = 0.35f + 1.45f * f2.fp[su];
+                        const float invW = 1.0f / (w0 + w1 + w2);
+                        for (int k = 0; k < 6; ++k) {
+                            const size_t idxK = su * 6u + static_cast<size_t>(k);
+                            strEff[idxK] = (w0 * f0.strp[idxK] + w1 * f1.strp[idxK] + w2 * f2.strp[idxK]) * invW;
+                        }
+                    }
+                }
+                const float effRms = std::max(f0.rms, 0.85f * f1.rms);
+                nEv = midiSM.processFrame(
+                    fpEff.data(), opEff.data(), f0.cp.data(), effRms,
+                    hopEvs.data(), static_cast<int>(hopEvs.size()),
+                    f0.hasOffset ? f0.offp.data() : nullptr,
+                    f0.brightness,
+                    f0.hasHexVel ? strEff.data() : nullptr,
+                    f0.hasHexVel ? f0.velp.data() : nullptr,
+                    f0.hasArtic ? f0.artp.data() : nullptr,
+                    f0.hasTimbre ? f1.timbre53x4.data() : nullptr);
+            }
+        }
+        publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                              lastRms, lastBrightness, autoLeveler.getCurrentGain());
+        const int written = std::min(nEv, maxHopEvs);
+        for (int e = 0; e < written; ++e) {
+            hopEvsOut[e] = hopEvs[static_cast<size_t>(e)];
+        }
+        return written;
+    }
+
+    /**
      * 5-Second "Learn My Guitar" Fingerprint Wizard runner (mutes MIDI cleanly, 0 audio-thread allocs).
      */
     void processBlockLearnGuitar(const float* monoIn, int numSamples, GuitarFingerprintWizard& wizard) {
+        stopLiveWorker();
         if (!net.isLoaded() || numSamples <= 0) return;
         if (static_cast<int>(resampleScratch.size()) < numSamples + 64) return;
         int n22k = resampler.process(monoIn, numSamples, resampleScratch.data(),
@@ -381,6 +524,8 @@ public:
                 }
                 wizard.processHop(bestS, bestF, hopRms, gateRms,
                                   hasTimbre ? (rawTimbre53x4.data() + static_cast<size_t>(bestS * 4)) : nullptr);
+                publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                                      lastRms, lastBrightness, autoLeveler.getCurrentGain());
             }
         }
     }
@@ -391,6 +536,7 @@ public:
      * with ZERO MIDI events emitted and ZERO audio-thread allocations!
      */
     void processBlockTunerOnly(const float* monoIn, int numSamples, TunerReading& outReading) {
+        stopLiveWorker();
         outReading.detected = tunerHasLock;
         outReading.midiNote = std::clamp(static_cast<int>(std::lround(tunerSmoothedMidi)), 24, 108);
         outReading.cents = std::clamp((tunerSmoothedMidi - static_cast<float>(outReading.midiNote)) * 100.0f, -50.0f, 50.0f);
@@ -472,6 +618,8 @@ public:
                     tunerHasLock = false;
                     tunerLastConf = 0.0f;
                 }
+                publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                                      lastRms, lastBrightness, autoLeveler.getCurrentGain());
             }
         }
 
@@ -483,16 +631,16 @@ public:
     }
 
     std::array<MidiStateMachine::ActiveVoiceSnapshot, MidiStateMachine::MAX_VOICES> getActiveVoices() const {
-        return midiSM.getActiveSnapshot();
+        return readAsyncTelemetry().voices;
     }
 
     MidiStateMachine::BassOctaveSnapshot getBassOctaveSnapshot() const {
-        return midiSM.getBassOctaveSnapshot();
+        return readAsyncTelemetry().bassSnap;
     }
 
-    float getLastHopRms() const { return lastRms; }
-    float getLastBrightness() const { return lastBrightness; }
-    float getAutoLevelGain() const { return autoLeveler.getCurrentGain(); }
+    float getLastHopRms() const { return readAsyncTelemetry().rms; }
+    float getLastBrightness() const { return readAsyncTelemetry().brightness; }
+    float getAutoLevelGain() const { return readAsyncTelemetry().autoGain; }
 
     CausalFrontend& getFrontend() { return frontend; }
     StreamingNet& getNet() { return net; }
@@ -569,6 +717,9 @@ private:
         auxStopFlag.store(false, std::memory_order_release);
         const uint32_t initSeen = auxJobGen.load(std::memory_order_acquire);
         auxWorker = std::thread([this, initSeen]() {
+#if defined(__APPLE__)
+            pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
             uint32_t seen = initSeen;
             while (true) {
                 uint32_t cur = auxJobGen.load(std::memory_order_acquire);
@@ -774,6 +925,196 @@ private:
     float tunerSmoothedMidi{40.0f};
     int tunerHoldFrames{0};
     float tunerLastConf{0.0f};
+
+    static constexpr uint32_t kAsyncHopCap = 64;   // 64 * 5.8ms = 371ms lock-free ring
+    static constexpr uint32_t kAsyncEvCap = 1024;
+
+    struct AsyncHopSlot {
+        std::array<float, CausalFrontend::HOP> samples{};
+    };
+    struct AsyncTelemetry {
+        std::array<MidiStateMachine::ActiveVoiceSnapshot, MidiStateMachine::MAX_VOICES> voices{};
+        MidiStateMachine::BassOctaveSnapshot bassSnap{};
+        float rms{0.0f};
+        float brightness{0.5f};
+        float autoGain{1.0f};
+    };
+
+    bool asyncLiveRequested{false};
+    std::array<AsyncHopSlot, kAsyncHopCap> asyncHopRing{};
+    std::atomic<uint32_t> asyncHopReadIdx{0};
+    std::atomic<uint32_t> asyncHopWriteIdx{0};
+    std::atomic<uint32_t> asyncWakeGen{0};
+    std::array<MidiStateMachine::MidiEvent, kAsyncEvCap> asyncEvRing{};
+    std::atomic<uint32_t> asyncEvReadIdx{0};
+    std::atomic<uint32_t> asyncEvWriteIdx{0};
+
+    MidiStateMachine::Config publishedCfg{};
+    MidiStateMachine::Config pendingCfg{};
+    std::atomic<uint32_t> asyncCfgSeq{0};
+    std::atomic<uint32_t> asyncCfgGen{0};
+
+    GuitarProfile publishedProf{};
+    GuitarProfile pendingProf{};
+    std::atomic<uint32_t> asyncProfSeq{0};
+    std::atomic<uint32_t> asyncProfGen{0};
+
+    AsyncTelemetry telemPublished{};
+    mutable std::atomic<uint32_t> telemSeq{0};
+
+    void publishAsyncConfig(const MidiStateMachine::Config& cfg) {
+        publishedCfg = cfg;
+        const uint32_t s = asyncCfgSeq.load(std::memory_order_relaxed);
+        asyncCfgSeq.store(s + 1, std::memory_order_seq_cst);
+        pendingCfg = cfg;
+        asyncCfgSeq.store(s + 2, std::memory_order_release);
+        asyncCfgGen.fetch_add(1, std::memory_order_release);
+    }
+
+    void publishAsyncProfile(const GuitarProfile& prof) {
+        publishedProf = prof;
+        const uint32_t s = asyncProfSeq.load(std::memory_order_relaxed);
+        asyncProfSeq.store(s + 1, std::memory_order_seq_cst);
+        pendingProf = prof;
+        asyncProfSeq.store(s + 2, std::memory_order_release);
+        asyncProfGen.fetch_add(1, std::memory_order_release);
+    }
+
+    void publishAsyncTelemetry(
+        const std::array<MidiStateMachine::ActiveVoiceSnapshot, MidiStateMachine::MAX_VOICES>& voices,
+        const MidiStateMachine::BassOctaveSnapshot& bassSnap,
+        float rms, float brightness, float autoGain) {
+        const uint32_t s = telemSeq.load(std::memory_order_relaxed);
+        telemSeq.store(s + 1, std::memory_order_seq_cst);
+        telemPublished.voices = voices;
+        telemPublished.bassSnap = bassSnap;
+        telemPublished.rms = rms;
+        telemPublished.brightness = brightness;
+        telemPublished.autoGain = autoGain;
+        telemSeq.store(s + 2, std::memory_order_release);
+    }
+
+    AsyncTelemetry readAsyncTelemetry() const {
+        AsyncTelemetry copy{};
+        for (int attempt = 0; attempt < 64; ++attempt) {
+            const uint32_t s0 = telemSeq.load(std::memory_order_acquire);
+            if (s0 & 1u) continue;
+            copy = telemPublished;
+            std::atomic_thread_fence(std::memory_order_acquire);
+            const uint32_t s1 = telemSeq.load(std::memory_order_relaxed);
+            if (s0 == s1) return copy;
+        }
+        return telemPublished;
+    }
+
+    void resetAsyncBuffers() {
+        asyncHopReadIdx.store(0, std::memory_order_relaxed);
+        asyncHopWriteIdx.store(0, std::memory_order_relaxed);
+        asyncEvReadIdx.store(0, std::memory_order_relaxed);
+        asyncEvWriteIdx.store(0, std::memory_order_relaxed);
+        publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                              lastRms, lastBrightness, autoLeveler.getCurrentGain());
+    }
+
+    void applyPendingAsyncUpdates(uint32_t& seenCfgGen, uint32_t& seenProfGen) {
+        const uint32_t cfgGen = asyncCfgGen.load(std::memory_order_acquire);
+        if (cfgGen != seenCfgGen) {
+            MidiStateMachine::Config copyCfg = publishedCfg;
+            for (int attempt = 0; attempt < 64; ++attempt) {
+                const uint32_t s0 = asyncCfgSeq.load(std::memory_order_acquire);
+                if (s0 & 1u) continue;
+                copyCfg = pendingCfg;
+                std::atomic_thread_fence(std::memory_order_acquire);
+                const uint32_t s1 = asyncCfgSeq.load(std::memory_order_relaxed);
+                if (s0 == s1) break;
+            }
+            const bool prevStudio = midiSM.getConfig().studioMode;
+            midiSM.setConfig(copyCfg);
+            if (prevStudio != copyCfg.studioMode) {
+                studioCount = 0;
+                studioWritePos = 0;
+            }
+            seenCfgGen = cfgGen;
+        }
+        const uint32_t profGen = asyncProfGen.load(std::memory_order_acquire);
+        if (profGen != seenProfGen) {
+            GuitarProfile copyProf = publishedProf;
+            for (int attempt = 0; attempt < 64; ++attempt) {
+                const uint32_t s0 = asyncProfSeq.load(std::memory_order_acquire);
+                if (s0 & 1u) continue;
+                copyProf = pendingProf;
+                std::atomic_thread_fence(std::memory_order_acquire);
+                const uint32_t s1 = asyncProfSeq.load(std::memory_order_relaxed);
+                if (s0 == s1) break;
+            }
+            midiSM.setGuitarProfile(copyProf);
+            seenProfGen = profGen;
+        }
+    }
+
+#if !defined(__EMSCRIPTEN__)
+    std::thread liveWorker;
+    std::atomic<bool> liveStopFlag{false};
+
+    bool isLiveWorkerActive() const { return liveWorker.joinable(); }
+
+    void startLiveWorkerIfNeeded() {
+        if (!asyncLiveRequested || !net.isLoaded() || liveWorker.joinable()) return;
+        liveStopFlag.store(false, std::memory_order_release);
+        const uint32_t initCfgGen = asyncCfgGen.load(std::memory_order_acquire);
+        const uint32_t initProfGen = asyncProfGen.load(std::memory_order_acquire);
+        liveWorker = std::thread([this, initCfgGen, initProfGen]() {
+#if defined(__APPLE__)
+            pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
+            uint32_t seenCfgGen = initCfgGen;
+            uint32_t seenProfGen = initProfGen;
+            while (true) {
+                const uint32_t seenWake = asyncWakeGen.load(std::memory_order_acquire);
+                uint32_t r = asyncHopReadIdx.load(std::memory_order_relaxed);
+                uint32_t w = asyncHopWriteIdx.load(std::memory_order_acquire);
+                if (r == w) {
+                    if (liveStopFlag.load(std::memory_order_acquire)) break;
+                    asyncWakeGen.wait(seenWake, std::memory_order_acquire);
+                    continue;
+                }
+                while (r != w && !liveStopFlag.load(std::memory_order_acquire)) {
+                    applyPendingAsyncUpdates(seenCfgGen, seenProfGen);
+                    const auto& hopSlot = asyncHopRing[r & (kAsyncHopCap - 1)];
+                    std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> hopEvs{};
+                    const int nEv = processSingleHop(hopSlot.samples.data(), hopEvs.data(),
+                                                     static_cast<int>(hopEvs.size()));
+                    asyncHopReadIdx.store(r + 1, std::memory_order_release);
+                    if (nEv > 0) {
+                        uint32_t wEv = asyncEvWriteIdx.load(std::memory_order_relaxed);
+                        const uint32_t rEv = asyncEvReadIdx.load(std::memory_order_acquire);
+                        for (int e = 0; e < nEv; ++e) {
+                            if (wEv - rEv < kAsyncEvCap) {
+                                asyncEvRing[wEv & (kAsyncEvCap - 1)] = hopEvs[static_cast<size_t>(e)];
+                                wEv++;
+                            }
+                        }
+                        asyncEvWriteIdx.store(wEv, std::memory_order_release);
+                    }
+                    r++;
+                    w = asyncHopWriteIdx.load(std::memory_order_acquire);
+                }
+            }
+        });
+    }
+
+    void stopLiveWorker() {
+        if (!liveWorker.joinable()) return;
+        liveStopFlag.store(true, std::memory_order_release);
+        asyncWakeGen.fetch_add(1, std::memory_order_release);
+        asyncWakeGen.notify_one();
+        liveWorker.join();
+    }
+#else
+    bool isLiveWorkerActive() const { return false; }
+    void startLiveWorkerIfNeeded() {}
+    void stopLiveWorker() {}
+#endif
 };
 
 }  // namespace fretmidi

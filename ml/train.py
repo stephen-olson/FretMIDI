@@ -792,6 +792,69 @@ def build_split_harmonic_negative_masks(active_mask: torch.Tensor) -> Tuple[torc
     return up_oct_m.float(), sub_oct_m.float(), adj_m.float(), fif_m.float()
 
 
+def build_frame_targets_v13(
+    n_frames: int,
+    notes: List[Dict],
+    contours: Optional[List[Tuple[float, float]]] = None,
+    sr: int = SR,
+    hop: int = HOP,
+):
+    """
+    v13 Causal Frame & Sharp-Valley Onset Targets:
+      - Preserves exact v8 CausalFrontendV6 group-delay alignment AND `truncated_start` guard!
+      - Keeps peak `df=1: 1.0` identical to v8, with mildly tighter post-peak decay
+        (`0.70 / 0.22` above MIDI 48, `0.82 / 0.45 / 0.15` <= 48) for crisp re-attack valleys.
+    """
+    ft, ot, ct, offt, strt, velt, vm = build_frame_targets_v8(
+        n_frames, notes, contours=contours, sr=sr, hop=hop,
+    )
+    hop_sec = float(hop) / float(sr)
+    ft.fill(0.0)
+    ot.fill(0.0)
+
+    for n in notes:
+        m = int(n["midi"])
+        if not (MIDI_MIN <= m <= MIDI_MAX):
+            continue
+        s = m - MIDI_MIN
+        t_on = float(n["onset"])
+        t_off = float(n["offset"])
+        f_on_exact = t_on / hop_sec
+        f_on = int(math.floor(f_on_exact))
+        frac = float(np.clip(f_on_exact - f_on, 0.0, 1.0))
+        f_off = int(round(t_off / hop_sec))
+
+        frac_cut = 0.45 if m >= 50 else 0.40
+        f_start = max(0, f_on if frac < frac_cut else f_on + 1)
+        f_end = min(n_frames, max(f_start + 1, f_off))
+        if f_start < n_frames:
+            ft[f_start:f_end, s] = 1.0
+
+        if not n.get("truncated_start", False):
+            w0 = 0.85 * (1.0 - frac) if frac < 0.55 else 0.28 * (1.0 - frac)
+            if m <= 48:
+                onset_weights = (
+                    (0, w0),
+                    (1, 1.0),
+                    (2, 0.82),
+                    (3, 0.45),
+                    (4, 0.15),
+                )
+            else:
+                onset_weights = (
+                    (0, w0),
+                    (1, 1.0),
+                    (2, 0.70),
+                    (3, 0.22),
+                )
+            for df, w in onset_weights:
+                fi = f_on + df
+                if 0 <= fi < n_frames and w > ot[fi, s]:
+                    ot[fi, s] = w
+
+    return ft, ot, ct, offt, strt, velt, vm
+
+
 def focal_bce_with_logits(
     logits: torch.Tensor,
     targets: torch.Tensor,

@@ -79,9 +79,12 @@ public:
         int offsetHoldFrames{2};
         int offHoldFrames{2};           // Crisp release without 1-frame dropout
         int silenceOffFrames{2};
-        float reattackThresh{0.48f};    // v12 Val-tuned fast fingerstyle reattack
+        float reattackThresh{0.48f};    // v13 Val-tuned fast fingerstyle reattack
+        float reattackValleyDelta{0.0f}; // v13: optional valley drop from recent peak that arms reattack
+        float reattackArmThresh{0.16f};  // v13 Val-tuned absolute onset threshold that arms reattack
+        float reattackArmRatio{0.0f};    // v13: optional relative fraction of peak onset that arms reattack
         float crossStrReattackBoost{0.04f};  // extra re-attack margin ONLY when 1..2 other strings fire
-        float chordChangeReattackDrop{0.06f}; // Decoder v7.1: LOWER reattack_thresh when >=3 other strings fire (chord change!)
+        float chordChangeReattackDrop{0.02f}; // v13 Val-tuned: LOWER reattack_thresh when >=3 other strings fire (chord change!)
         int reattackMinAgeFrames{6};    // ~35ms -> tracks fast 17 notes/sec Travis picking & classical tremolo!
         int reopenCooldownFrames{5};    // ~29ms after close
         int minNoteFrames{3};
@@ -144,12 +147,14 @@ public:
         bool studioMode{false};              // false = strict 0.000e+00 Live Mode; true = +11.6ms 2-hop Studio Quality Mode!
         float articLegatoBoost{0.08f};       // Onset/frame assist when ArticHead detects Hammer-On/Pull-Off or Slide
         float articMuteReleaseBoost{0.06f};  // Crisp offset-head assist when ArticHead detects Palm-Mute
-        // FretMIDI v12: Co-Strum Chord Completeness Assist (+9.0% 4-note chord Recall!)
-        float chordStrumFrameDrop{0.08f};
+        // FretMIDI v13: Val-tuned Co-Strum Chord Completeness Assist
+        float chordStrumFrameDrop{0.06f};
         std::array<StringMode, 6> stringMode{
             StringMode::Normal, StringMode::Normal, StringMode::Normal,
             StringMode::Normal, StringMode::Normal, StringMode::Normal
         };
+
+        bool operator==(const Config&) const = default;
     };
 
     struct ActiveVoiceSnapshot {
@@ -361,7 +366,21 @@ public:
                 curSupport = std::max({frameProb[sOnset], frameProb[sCur], fineVal});
             }
 
-            if (onsetProb[sOnset] < 0.16f) v.onsetArmed = true;
+            const float curOn = onsetProb[sOnset];
+            if (!v.onsetArmed && curOn > v.peakOnset) {
+                v.peakOnset = curOn;
+                v.minOnsetSincePeak = curOn;
+            } else {
+                v.minOnsetSincePeak = std::min(v.minOnsetSincePeak, curOn);
+            }
+            const float valleyArmCeil = std::max(cfg.reattackArmThresh, 0.32f);
+            const bool hitDeepValley = (curOn < cfg.reattackArmThresh);
+            const bool hitRelValley = (curOn <= valleyArmCeil) && (
+                (cfg.reattackValleyDelta > 0.0f && (v.peakOnset - v.minOnsetSincePeak) >= cfg.reattackValleyDelta) ||
+                (cfg.reattackArmRatio > 0.0f && curOn <= v.peakOnset * cfg.reattackArmRatio));
+            if (hitDeepValley || hitRelValley) {
+                v.onsetArmed = true;
+            }
 
             // Decoder v7.1: Count-Aware Cross-String / Full-Chord Re-Attack Guard!
             bool isReattack = false;
@@ -380,9 +399,10 @@ public:
                     v.onsetArmed &&
                     age >= cfg.reattackMinAgeFrames &&
                     curRms >= cfg.noiseGateRms &&
-                    onsetProb[sOnset] >= effReatt &&
-                    onsetProb[sOnset] >= prevOnset[sOnset] &&
-                    frameProb[sOnset] >= cfg.frameOnThresh * 0.85f;
+                    curOn >= effReatt &&
+                    curOn >= prevOnset[sOnset] &&
+                    (curOn - v.minOnsetSincePeak) >= cfg.reattackValleyDelta * 0.80f &&
+                    frameProb[sOnset] >= cfg.frameOnThresh * 0.72f;
             }
 
             if (isReattack) {
@@ -401,6 +421,8 @@ public:
                 v.offsetHeadCount = 0;
                 v.silentCount = 0;
                 v.onsetArmed = false;
+                v.peakOnset = curOn;
+                v.minOnsetSincePeak = curOn;
                 v.bendUnlocked = false;
                 v.latched = false;
                 v.peakRms = curRms;
@@ -776,7 +798,7 @@ public:
                         if (fund >= 0 && activeOrPicked[fund]) {
                             if (!c.isLegato && activeOnsetFrame[static_cast<size_t>(fund)] >= 0 &&
                                 frameCounter >= activeOnsetFrame[static_cast<size_t>(fund)] + 2 &&
-                                onsetProb[c.semi] >= cfg.onsetThresh * 0.75f) {
+                                oMem[c.semi] >= cfg.onsetThresh * 0.75f) {
                                 continue;
                             }
                             const float effOpCap = (activeOrPickedCount >= 3) ? 0.22f : cfg.harmonicGhostOpCap;
@@ -1083,6 +1105,8 @@ public:
                                     ? (2 + physStr)
                                     : allocChannel();
                     v.peakRms = curRms;
+                    v.peakOnset = onsetProb[c.semi];
+                    v.minOnsetSincePeak = onsetProb[c.semi];
                     emitNoteOn(v, cc74Target, outEvents, evCount, maxEvents);
                 }
             }
@@ -1197,6 +1221,8 @@ private:
         int offsetHeadCount{0};
         int silentCount{0};
         bool onsetArmed{false};
+        float peakOnset{0.0f};
+        float minOnsetSincePeak{1.0f};
         bool bendUnlocked{false};
         bool latched{false};
         float peakRms{0.0f};

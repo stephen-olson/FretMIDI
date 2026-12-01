@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FretMIDI v12 ("4.51M Parallel 2-Brain Titan+Web") — One-Command Reproducible Verification Suite
+# FretMIDI v13 ("Instant Fingerstyle & Zero-Lag Engine" — 4.51M Parallel Titan+Web) — One-Command Verification Suite
 # Proves:
 #   1. Strict 0.000e+00 causality across CausalAutoLeveler, CausalFrontendV6 (60ch) & all 7 heads of Titan 3.89M (arch_v=9)
 #   2. Bit-exact Python <-> C++ 7-head parity (<1.5e-4), M4 RT speed, & all 12..12g AutoLeveler / Learn Guitar / Virtual Hex / Synth invariants

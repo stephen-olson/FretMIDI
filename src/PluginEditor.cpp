@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "StandaloneBridge.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -482,6 +483,14 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
         proc.triggerPanic();
     };
     addAndMakeVisible(panicButton);
+
+    audioSetupButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff13202a));
+    audioSetupButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff13202a));
+    audioSetupButton.setColour(juce::TextButton::textColourOffId, kAccentCyan);
+    audioSetupButton.setTooltip("Low-Latency CoreAudio Buffer - Click to open Audio/MIDI Device Settings");
+    audioSetupButton.onClick = []() { fretmidi::standalone::openAudioSettings(); };
+    addChildComponent(audioSetupButton);
+    audioSetupButton.setVisible(fretmidi::standalone::isAvailable());
 
     auto styleSlider = [this](juce::Slider& sl, juce::Label& lbl, const juce::String& suffix) {
         sl.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -967,6 +976,18 @@ void FretMIDIEditor::timerCallback() {
     cachedBrightness = proc.getBrightnessNorm();
     proc.resetInputPeak();
 
+    if (fretmidi::standalone::isAvailable()) {
+        const int buf = fretmidi::standalone::getCurrentBufferSize();
+        if (buf > 0 && buf != cachedStandaloneBuf) {
+            cachedStandaloneBuf = buf;
+            const double sr = std::max(1000.0, fretmidi::standalone::getCurrentSampleRate());
+            const double ioMs = 1000.0 * static_cast<double>(buf) / sr;
+            audioSetupButton.setButtonText(juce::String(buf) + " smp");
+            audioSetupButton.setTooltip(juce::String::formatted("%d samples (%.1f ms I/O) - Click for Audio/MIDI Settings", buf, ioMs));
+        }
+        if (!audioSetupButton.isVisible()) audioSetupButton.setVisible(true);
+    }
+
     const bool tunerOn = proc.isTunerMode();
     if (tunerOn != cachedTunerMode) {
         cachedTunerMode = tunerOn;
@@ -1244,7 +1265,7 @@ void FretMIDIEditor::drawHeader(juce::Graphics& g, juce::Rectangle<int> area) {
     g.drawText("MIDI", 62, 9, 60, 26, juce::Justification::centredLeft);
 
     const int archV = proc.getEngineArchVersion();
-    const juce::String verText = (archV >= 9) ? "v12"
+    const juce::String verText = (archV >= 9) ? "v13"
                                : ((archV >= 8) ? "v9" : ((archV >= 6) ? "v8" : ((archV == 5) ? "v7" : "v6")));
     const juce::Colour verCol  = (archV >= 8) ? kAccentCyan
                                : ((archV >= 6) ? kAccentViolet : ((archV == 5) ? kAccentGreen : kAccentTeal));
@@ -2177,6 +2198,7 @@ void FretMIDIEditor::resized() {
     // Header: 5 Preset Pills centered, Live/Studio + Learn + Tuner + Levels + Pro + All Off right-aligned
     const int pillW = 64;
     const int pillGap = 3;
+    audioSetupButton.setBounds(158, 12, 60, 20);
     const int pillStartX = 224;
     for (int i = 0; i < 5; ++i) {
         presetPills[static_cast<size_t>(i)].setBounds(pillStartX + i * (pillW + pillGap), 18, pillW, 28);

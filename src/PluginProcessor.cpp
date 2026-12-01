@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "StandaloneBridge.h"
 #include "dsp/ModelWeights.h"
 
 #include <chrono>
@@ -157,12 +158,12 @@ FretMIDIProcessor::FretMIDIProcessor()
 
     engine.loadWeights(fretmidi::MODEL_WEIGHTS_DATA, fretmidi::MODEL_WEIGHTS_SIZE);
     if (fretmidi::AUX_WEIGHTS_0_DATA != nullptr && fretmidi::AUX_WEIGHTS_0_SIZE > 0) {
-        engine.loadAuxBrain(0, fretmidi::AUX_WEIGHTS_0_DATA, fretmidi::AUX_WEIGHTS_0_SIZE, 0.35f);
+        engine.loadAuxBrain(0, fretmidi::AUX_WEIGHTS_0_DATA, fretmidi::AUX_WEIGHTS_0_SIZE, 0.30f);
     }
     if (fretmidi::AUX_WEIGHTS_1_DATA != nullptr && fretmidi::AUX_WEIGHTS_1_SIZE > 0) {
         engine.loadAuxBrain(1, fretmidi::AUX_WEIGHTS_1_DATA, fretmidi::AUX_WEIGHTS_1_SIZE, 0.0f);
     }
-    engine.setEnsembleWeights(0.65f, 0.35f, 0.0f);
+    engine.setEnsembleWeights(0.70f, 0.30f, 0.0f);
     loadGuitarProfileFromDisk();
 
     if (wrapperType == wrapperType_Standalone) {
@@ -499,6 +500,14 @@ void FretMIDIProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     rawMonoInput.assign(cap, 0.0f);
     monoInput.assign(cap, 0.0f);
     engine.prepare(sampleRate, std::max(samplesPerBlock, 2048));
+    engine.setAsyncLiveMode(!isNonRealtime());
+#if JUCE_MAC
+    if (fretmidi::standalone::isAvailable()) {
+        juce::MessageManager::callAsync([]() {
+            fretmidi::standalone::configureLowLatency(64);
+        });
+    }
+#endif
     previewSynth.prepare(sampleRate);
     calibrator.reset();
     smoothedInputGain = juce::Decibels::decibelsToGain(apvts.getRawParameterValue("inputGainDb")->load());
@@ -513,6 +522,7 @@ void FretMIDIProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
 }
 
 void FretMIDIProcessor::releaseResources() {
+    engine.setAsyncLiveMode(false);
     engine.reset();
     previewSynth.reset();
     calibrator.reset();
@@ -559,15 +569,19 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.fastOnsetThresh = std::clamp(0.52f + delta * 0.7f, 0.30f, 0.86f);
     cfg.legatoFrameThresh = std::clamp(0.90f + delta * 0.6f, 0.60f, 0.98f);
     cfg.reattackThresh = std::clamp(0.48f + delta * 0.8f, 0.28f, 0.86f);
+    cfg.reattackValleyDelta = 0.0f;
+    cfg.reattackArmThresh = 0.16f;
+    cfg.reattackArmRatio = 0.0f;
     cfg.reattackMinAgeFrames = 6;
     cfg.reopenCooldownFrames = 5;
-    cfg.chordStrumFrameDrop = 0.08f;
+    cfg.chordStrumFrameDrop = 0.06f;
     cfg.crossStrReattackBoost = 0.04f;
-    cfg.chordChangeReattackDrop = 0.06f;
+    cfg.chordChangeReattackDrop = 0.02f;
     cfg.offHoldFrames = 2;
     cfg.lowOnsetHoldFrames = 7;
     cfg.highOnsetHoldFrames = 5;
     cfg.lowPitchCutoffMidi = 55;
+    cfg.harmonicGhostMargin = 0.46f;
     cfg.harmonicGhostOpCap = 0.52f;
     cfg.confirmFrames = 1;
     cfg.octaveConfirmFrames = 1;
@@ -576,10 +590,10 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.swapStealMargin = 0.02f;
     cfg.softRiseFrameThresh = 0.70f;
     cfg.hexForceStealProb = 0.75f;
-    cfg.hexAltFreeProb = 0.45f;
+    cfg.hexAltFreeProb = 0.35f;
     cfg.hexHandPrior = 0.22f;
     cfg.hexChordSpanPen = 0.0f;
-    cfg.hexForceStealMinAge = 12;
+    cfg.hexForceStealMinAge = 10;
     cfg.fastFrameOnThresh = 1.10f;
     cfg.fastJointSum = 1.12f;
     cfg.attackHoldFrames = 0;
@@ -766,7 +780,7 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         if (tunerRisingEdge) engine.resetTunerState();
     }
     if (tunerFallingEdge || learnFallingEdge) {
-        engine.getMidiStateMachine().reset();
+        engine.resetMidiStateMachine();
         uiTunerDetected.store(false, std::memory_order_relaxed);
     }
 
@@ -827,6 +841,7 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         uiTunerFreqHz.store(tr.freqHz, std::memory_order_relaxed);
         uiTunerConfidence.store(tr.confidence, std::memory_order_relaxed);
     } else {
+        engine.ensureLiveWorkerStarted();
         nBlockEvents = engine.processBlock(monoInput.data(), nProc, eventScratch.data(),
                                            static_cast<int>(eventScratch.size()));
         for (int i = 0; i < nBlockEvents; ++i) emitToOutputs(eventScratch[i]);

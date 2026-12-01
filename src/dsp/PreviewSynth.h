@@ -40,7 +40,7 @@ public:
     static constexpr uint32_t MaskEtherealCat = 1u << 4;
     static constexpr uint32_t MaskAll         = MaskRhodes | MaskLushPad | MaskSubBass | MaskVangelis | MaskEtherealCat;
 
-    static constexpr int MAX_SYNTH_VOICES = 12;
+    static constexpr int MAX_SYNTH_VOICES = 24;
 
     void prepare(double sampleRate) {
         sr = std::max(8000.0, sampleRate);
@@ -202,24 +202,24 @@ public:
             return s * (0.775f + 0.225f * std::abs(s));
         };
 
-        const float rhAtt  = 1.0f / (0.004f * static_cast<float>(sr));
+        const float rhAtt  = 1.0f / (0.0025f * static_cast<float>(sr));
         const float rhDec  = std::exp(-invSr / 1.45f);
         const float rhRel  = std::exp(-invSr / 0.14f);
         const float tineDec = std::exp(-invSr / 0.085f);
 
-        const float padAtt = 1.0f / (0.075f * static_cast<float>(sr));
+        const float padAtt = 1.0f / (0.016f * static_cast<float>(sr));
         const float padRel = std::exp(-invSr / 0.30f);
 
-        const float bassAtt = 1.0f / (0.005f * static_cast<float>(sr));
+        const float bassAtt = 1.0f / (0.003f * static_cast<float>(sr));
         const float bassDec = std::exp(-invSr / 1.80f);
         const float bassRel = std::exp(-invSr / 0.09f);
         const float filtDec = std::exp(-invSr / 0.16f);
 
-        const float vangAtt = 1.0f / (0.095f * static_cast<float>(sr));
+        const float vangAtt = 1.0f / (0.012f * static_cast<float>(sr));
         const float vangRel = std::exp(-invSr / 0.32f);
-        const float vangBrAtt = 1.0f / (0.125f * static_cast<float>(sr));
+        const float vangBrAtt = 1.0f / (0.048f * static_cast<float>(sr));
 
-        const float catAtt  = 1.0f / (0.042f * static_cast<float>(sr));
+        const float catAtt  = 1.0f / (0.008f * static_cast<float>(sr));
         const float catDec  = std::exp(-invSr / 1.65f);
         const float catRel  = std::exp(-invSr / 0.30f);
         const float catBreathDec = std::exp(-invSr / 0.055f);
@@ -282,7 +282,7 @@ public:
                         v.cachedBassCoeff = std::clamp(1.0f - std::exp(-kTwoPi * cutoffHz * invSr), 0.01f, 0.65f);
                     }
                     if (enVang) {
-                        const float brassShape = v.vangBrassEnv * (0.55f + 0.45f * std::exp(-v.noteAgeSec * 1.4f));
+                        const float brassShape = std::min(1.0f, 0.25f * v.velocity + v.vangBrassEnv * (0.55f + 0.45f * std::exp(-v.noteAgeSec * 1.4f)));
                         v.cachedBrassShape = brassShape;
                         const float cutoffHz = std::clamp(
                             260.0f + 3100.0f * brassShape * (0.45f + 0.55f * v.velocity) + 1400.0f * pres + 750.0f * slide,
@@ -292,16 +292,16 @@ public:
                     if (enCat) {
                         const float t = v.noteAgeSec;
                         const float catBaseMidi = (midiF < 52.0f) ? (midiF + 12.0f) : midiF;
-                        const float rise = 1.0f - std::exp(-t / 0.036f);
+                        const float rise = 1.0f - std::exp(-t / 0.022f);
                         const float peakBump = std::exp(-((t - 0.085f) * (t - 0.085f)) / 0.0045f);
                         const float relDroop = v.releasing ? (-0.28f * (1.0f - v.envCat)) : 0.0f;
                         v.catVibratoPhase += 5.1f * invSr * 16.0f;
                         if (v.catVibratoPhase >= 1.0f) v.catVibratoPhase -= 1.0f;
                         const float vibDepth = 0.13f * std::clamp((t - 0.08f) * 4.5f, 0.0f, 1.0f);
-                        const float catSemiOffset = -1.65f * (1.0f - rise) + 0.32f * peakBump + relDroop + vibDepth * fastSin01(v.catVibratoPhase);
+                        const float catSemiOffset = -0.85f * (1.0f - rise) + 0.28f * peakBump + relDroop + vibDepth * fastSin01(v.catVibratoPhase);
                         const float catFreq = 440.0f * std::pow(2.0f, (catBaseMidi + catSemiOffset - 69.0f) / 12.0f);
                         v.cachedCatInc = catFreq * invSr;
-                        const float u = std::clamp(t / 0.36f, 0.0f, 1.0f);
+                        const float u = std::clamp(t / 0.24f, 0.0f, 1.0f);
                         float f1 = 480.0f, f2 = 1600.0f, f3 = 3000.0f;
                         if (u < 0.22f) {
                             const float k = u / 0.22f;

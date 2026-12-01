@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "dsp/GuitarMidiEngine.h"
@@ -90,7 +91,7 @@ int main(int argc, char** argv) {
     std::string wavPath = argv[1];
     std::string extWeightsPath;
     std::string aux0Path, aux1Path;
-    float aux0W = 0.35f, aux1W = 0.0f;
+    float aux0W = 0.30f, aux1W = 0.0f;
     bool useEmbeddedAux = true;
     bool monoMode = false;
     float gateDb = -58.4f;  // Matches v8 Cycle-2 Val-tuned noiseGateRms=0.0012f
@@ -114,12 +115,17 @@ int main(int argc, char** argv) {
     float chordStrumDropOverride = -1.0f;
     float fastFrameOnOverride = -1.0f;
     float fastJointSumOverride = -1.0f;
+    float reattackValleyOverride = -1.0f;
+    float reattackArmOverride = -1.0f;
+    int attackHoldOverride = -1;
+    bool asyncTest = false;
     bool studioMode = false;
 
     for (int i = 2; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--mono") monoMode = true;
         else if (arg == "--studio") studioMode = true;
+        else if (arg == "--async-test") asyncTest = true;
         else if (arg == "--no-aux") useEmbeddedAux = false;
         else if (arg == "--weights" && i + 1 < argc) extWeightsPath = argv[++i];
         else if (arg == "--aux0" && i + 2 < argc) { aux0Path = argv[++i]; aux0W = std::stof(argv[++i]); }
@@ -145,6 +151,9 @@ int main(int argc, char** argv) {
         else if (arg == "--rapid-frame" && i + 1 < argc) rapidFrameOverride = std::stof(argv[++i]);
         else if (arg == "--rapid-delta" && i + 1 < argc) rapidDeltaOverride = std::stof(argv[++i]);
         else if (arg == "--rapid-onset" && i + 1 < argc) rapidOnsetOverride = std::stof(argv[++i]);
+        else if (arg == "--reattack-valley" && i + 1 < argc) reattackValleyOverride = std::stof(argv[++i]);
+        else if (arg == "--reattack-arm" && i + 1 < argc) reattackArmOverride = std::stof(argv[++i]);
+        else if (arg == "--attack-hold" && i + 1 < argc) attackHoldOverride = std::stoi(argv[++i]);
     }
 
     std::vector<float> audio;
@@ -178,7 +187,7 @@ int main(int argc, char** argv) {
         if (AUX_WEIGHTS_1_DATA != nullptr && AUX_WEIGHTS_1_SIZE > 0) {
             engine.loadAuxBrain(1, AUX_WEIGHTS_1_DATA, AUX_WEIGHTS_1_SIZE, aux1W);
         }
-        engine.setEnsembleWeights(0.65f, aux0W, aux1W);
+        engine.setEnsembleWeights(0.70f, aux0W, aux1W);
     }
     if (!aux0Path.empty()) {
         std::vector<uint8_t> wb;
@@ -226,12 +235,16 @@ int main(int argc, char** argv) {
     if (chordStrumDropOverride >= 0.0f) cfg.chordStrumFrameDrop = chordStrumDropOverride;
     if (fastFrameOnOverride >= 0.0f) cfg.fastFrameOnThresh = fastFrameOnOverride;
     if (fastJointSumOverride >= 0.0f) cfg.fastJointSum = fastJointSumOverride;
+    if (reattackValleyOverride >= 0.0f) cfg.reattackValleyDelta = reattackValleyOverride;
+    if (reattackArmOverride >= 0.0f) cfg.reattackArmThresh = reattackArmOverride;
+    if (attackHoldOverride >= 0) cfg.attackHoldFrames = attackHoldOverride;
     cfg.minMidiNote = minMidi;
     cfg.studioMode = studioMode;
     cfg.bendMode = MidiStateMachine::BendMode::MPE;
     cfg.pitchBendRange = 48;
     cfg.bendDeadzoneCents = 0.0f;  // Raw unclipped contour precision for scientific eval
     engine.setConfig(cfg);
+    if (asyncTest) engine.setAsyncLiveMode(true);
 
     struct OpenNote { bool open{false}; double onset{0.0}; float vel{0.8f}; int stringIndex{-1}; };
     OpenNote openMap[17][128]{};
@@ -243,12 +256,48 @@ int main(int argc, char** argv) {
 
     std::array<GuitarMidiEngine::TimestampedMidiEvent, GuitarMidiEngine::MAX_OUT_EVENTS> evs{};
 
+    auto handleEvs = [&](int nEv, double defaultTimeSec) {
+        for (int e = 0; e < nEv; ++e) {
+            const auto& m = evs[e].ev;
+            if (m.type == MidiStateMachine::EventType::NoteOn) {
+                if (openMap[m.channel][m.note].open) {
+                    if (defaultTimeSec > openMap[m.channel][m.note].onset) {
+                        finished.push_back({openMap[m.channel][m.note].onset, defaultTimeSec, m.note,
+                                            openMap[m.channel][m.note].vel, m.channel,
+                                            openMap[m.channel][m.note].stringIndex, false});
+                    }
+                }
+                openMap[m.channel][m.note] = {true, defaultTimeSec, m.value / 127.0f, m.stringIndex};
+            } else if (m.type == MidiStateMachine::EventType::NoteOff) {
+                if (openMap[m.channel][m.note].open) {
+                    if (defaultTimeSec > openMap[m.channel][m.note].onset) {
+                        finished.push_back({openMap[m.channel][m.note].onset, defaultTimeSec, m.note,
+                                            openMap[m.channel][m.note].vel, m.channel,
+                                            openMap[m.channel][m.note].stringIndex, false});
+                    }
+                    openMap[m.channel][m.note].open = false;
+                }
+            }
+        }
+    };
+
+    const size_t blkStep = asyncTest ? 64u : static_cast<size_t>(kBlockSize);
     auto t0 = std::chrono::steady_clock::now();
     const double pdcSec = studioMode ? (2.0 * static_cast<double>(CausalFrontend::HOP) / static_cast<double>(CausalFrontend::SR)) : 0.0;
     int lastContourIdx = -1;
-    for (size_t offset = 0; offset < audio.size(); offset += kBlockSize) {
-        int n = static_cast<int>(std::min<size_t>(kBlockSize, audio.size() - offset));
+    double asyncSumUs = 0.0, asyncMaxUs = 0.0;
+    int asyncBlocks = 0;
+    for (size_t offset = 0; offset < audio.size(); offset += blkStep) {
+        int n = static_cast<int>(std::min<size_t>(blkStep, audio.size() - offset));
+        const auto cb0 = std::chrono::steady_clock::now();
         int nEv = engine.processBlock(audio.data() + offset, n, evs.data(), static_cast<int>(evs.size()));
+        const auto cb1 = std::chrono::steady_clock::now();
+        if (asyncTest) {
+            const double cbUs = std::chrono::duration<double, std::micro>(cb1 - cb0).count();
+            asyncSumUs += cbUs;
+            asyncMaxUs = std::max(asyncMaxUs, cbUs);
+            asyncBlocks++;
+        }
 
         for (int e = 0; e < nEv; ++e) {
             double tSec = std::max(0.0, static_cast<double>(offset + evs[e].sampleOffset) / static_cast<double>(sr) - pdcSec);
@@ -283,6 +332,20 @@ int main(int argc, char** argv) {
             for (int k = lastContourIdx + 1; k <= ci; ++k) contours10ms[k] = pitches;
             lastContourIdx = ci;
         }
+        if (asyncTest) {
+            std::this_thread::sleep_for(std::chrono::microseconds(1200));
+        }
+    }
+    if (asyncTest) {
+        std::array<float, 64> zero64{};
+        for (int d = 0; d < 4; ++d) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            int nEv = engine.processBlock(zero64.data(), 64, evs.data(), static_cast<int>(evs.size()));
+            handleEvs(nEv, totalDur);
+        }
+        engine.setAsyncLiveMode(false);
+        std::fprintf(stderr, "[async-test] blocks=%d avg=%.2fus max=%.2fus\n",
+                     asyncBlocks, asyncSumUs / std::max(1, asyncBlocks), asyncMaxUs);
     }
     if (studioMode) {
         int nTail = engine.flushStudioTail(0, evs.data(), static_cast<int>(evs.size()));

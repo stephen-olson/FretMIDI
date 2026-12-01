@@ -252,7 +252,223 @@ def sample_uneven_chord_chunk(
     return out.astype(np.float32), notes, None
 
 
+_FF_SHAPES: List[List[Tuple[int, int]]] = [
+    [(40, 0), (47, 1), (52, 2), (55, 3), (59, 4), (64, 5)],  # Em
+    [(40, 0), (47, 1), (52, 2), (56, 3), (59, 4), (64, 5)],  # E
+    [(43, 0), (47, 1), (50, 2), (55, 3), (59, 4), (67, 5)],  # G
+    [(45, 1), (52, 2), (57, 3), (60, 4), (64, 5)],           # Am
+    [(48, 1), (52, 2), (55, 3), (60, 4), (64, 5)],           # C
+    [(50, 2), (57, 3), (62, 4), (66, 5)],                    # D
+    [(50, 2), (57, 3), (60, 4), (65, 5)],                    # Dm7
+    [(41, 0), (48, 1), (53, 2), (57, 3), (60, 4), (65, 5)],  # F barre
+    [(43, 0), (50, 1), (55, 2), (59, 3), (62, 4), (67, 5)],  # G barre
+    [(45, 0), (52, 1), (57, 2), (61, 3), (64, 4), (69, 5)],  # A barre
+    [(40, 0), (47, 1), (50, 2), (57, 3), (59, 4), (67, 5)],  # Em7/11
+    [(45, 1), (52, 2), (55, 3), (60, 4), (67, 5)],           # Am7
+]
+
+
+def _numpy_soft_lpf(x: np.ndarray, alpha: float) -> np.ndarray:
+    """Fast pure-NumPy causal exponential damping/warmth filter (flesh-pad pluck!)."""
+    if len(x) < 4 or alpha >= 0.99:
+        return x
+    # Exact causal EMA via small block vectorized approximation or IIR loop over short note (<1.5s)
+    # Use vectorized 3-tap binomial smooth repeated k times for speed + zero scipy!
+    out = x.copy()
+    n_passes = 2 if alpha < 0.45 else 1
+    for _ in range(n_passes):
+        p = np.pad(out, (2, 0), mode="edge")
+        out = (0.20 * p[:-2] + 0.35 * p[1:-1] + 0.45 * p[2:]).astype(np.float32)
+    return out
+
+
 def sample_fast_fingerstyle_chunk(
+    chord6_bank,
+    rng: np.random.Generator,
+    chunk_samples: int,
+    chunk_sec: float,
+    force_style: Optional[str] = None,
+) -> Tuple[np.ndarray, List[Dict], None]:
+    """
+    v13 True 0ms-Gap Per-String Damped Fast Fingerstyle Generator (Pure NumPy):
+      - 6 independent physical string buffers (`str_buf[0..5]`) so other strings let-ring
+        continuously while re-plucking the SAME string damps over 3-7 ms right before attack
+        and truncates previous same-string note's ground-truth offset cleanly at `t_on` (0ms gap).
+      - Covers 4 real fingerstyle challenges:
+        (1) travis: alternating thumb bass + syncopated soft treble (65-145 ms gaps)
+        (2) arpeggio: rolling classical P-i-m-a across chord changes (65-115 ms per pluck)
+        (3) tremolo_pedal: rapid same-string/same-pitch re-plucks (65-125 ms intervals!)
+        (4) pinch_groove: thumb bass + 2-3-note staggered pinches with -13..-2 dB treble!
+    """
+    from train import augment_guitar_audio
+
+    style = force_style or str(rng.choice(["travis", "arpeggio", "tremolo_pedal", "pinch_groove"],
+                                          p=[0.34, 0.26, 0.22, 0.18]))
+    str_buf = np.zeros((6, chunk_samples), dtype=np.float32)
+    active_on_str: List[Optional[Dict]] = [None] * 6
+    notes: List[Dict] = []
+
+    def _pluck(t_on: float, midi: int, s: int, gain_db: float, flesh_soft: bool = False):
+        if t_on < 0.01 or t_on >= chunk_sec - 0.075:
+            return
+        i_on = int(round(t_on * SR))
+        if i_on >= chunk_samples - 256:
+            return
+
+        # 0ms-gap per-string physical damping: truncate active note on SAME string s cleanly!
+        prev_nt = active_on_str[s]
+        if prev_nt is not None and float(prev_nt["offset"]) > t_on:
+            prev_nt["offset"] = float(t_on)
+            damp_samp = int(rng.integers(66, 155))  # 3-7 ms finger-touch damping right before re-pluck
+            d0 = max(0, i_on - damp_samp)
+            if i_on > d0:
+                fade = (0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, i_on - d0, dtype=np.float32)))).astype(np.float32)
+                str_buf[s, d0:i_on] *= fade
+            str_buf[s, i_on:] = 0.0
+
+        clip, cs = chord6_bank.get_note_for_string(midi, s, rng)
+        if clip is None or len(clip) < int(0.08 * SR):
+            return
+        seg = clip[: min(len(clip), int(rng.uniform(0.45, 1.35) * SR))].astype(np.float32).copy()
+        if flesh_soft:
+            seg = _numpy_soft_lpf(seg, 0.42)
+        gain_lin = 10.0 ** (gain_db / 20.0)
+        seg *= gain_lin
+
+        max_copy = min(len(seg), chunk_samples - i_on)
+        if max_copy <= 64:
+            return
+        fade_tail = min(96, max_copy // 4)
+        seg_slice = seg[:max_copy].copy()
+        if fade_tail > 4:
+            seg_slice[-fade_tail:] *= np.linspace(1.0, 0.0, fade_tail, dtype=np.float32)
+        str_buf[s, i_on : i_on + max_copy] += seg_slice
+
+        t_off = min(chunk_sec, t_on + float(max_copy) / float(SR))
+        vel = float(np.clip(0.30 + 0.58 * (gain_lin / 1.12), 0.16, 0.96))
+        nt = {
+            "onset": float(t_on),
+            "offset": float(t_off),
+            "midi": int(midi),
+            "velocity": vel,
+            "string": int(s),
+            "canonical_string": int(cs),
+            "canonical_vel": None,
+            "articulation": "NO",
+        }
+        notes.append(nt)
+        active_on_str[s] = nt
+
+    t = float(rng.uniform(0.05, 0.12))
+    shape_idx = int(rng.integers(0, len(_FF_SHAPES)))
+    cur_shape = _FF_SHAPES[shape_idx]
+
+    if style == "travis":
+        step = float(rng.uniform(0.072, 0.135))
+        bass_notes = [ns for ns in cur_shape if ns[1] <= 2]
+        treb_notes = [ns for ns in cur_shape if ns[1] >= 2]
+        beat = 0
+        while t < chunk_sec - 0.10:
+            if beat > 0 and beat % int(rng.integers(10, 17)) == 0:
+                cur_shape = _FF_SHAPES[int(rng.integers(0, len(_FF_SHAPES)))]
+                bass_notes = [ns for ns in cur_shape if ns[1] <= 2]
+                treb_notes = [ns for ns in cur_shape if ns[1] >= 2]
+            if beat % 2 == 0:
+                bm, bs = bass_notes[(beat // 2) % len(bass_notes)]
+                _pluck(t, bm, bs, float(rng.uniform(-3.0, 1.5)), flesh_soft=False)
+                if rng.random() < 0.42:
+                    tm, ts = treb_notes[int(rng.integers(0, len(treb_notes)))]
+                    if ts != bs:
+                        _pluck(t + float(rng.uniform(0.0, 0.008)), tm, ts, float(rng.uniform(-12.5, -2.5)), flesh_soft=True)
+            else:
+                tm, ts = treb_notes[beat % len(treb_notes)]
+                _pluck(t, tm, ts, float(rng.uniform(-13.0, -2.0)), flesh_soft=(rng.random() < 0.70))
+            t += step * float(rng.uniform(0.92, 1.08))
+            beat += 1
+
+    elif style == "arpeggio":
+        step = float(rng.uniform(0.068, 0.112))
+        chord_idx = shape_idx
+        while t < chunk_sec - 0.10:
+            voicing = _FF_SHAPES[chord_idx % len(_FF_SHAPES)]
+            order = voicing + list(reversed(voicing[1:-1])) if len(voicing) >= 4 else voicing
+            for idx_n, (m, s) in enumerate(order):
+                if t >= chunk_sec - 0.09:
+                    break
+                is_treble = (s >= 3)
+                gdb = float(rng.uniform(-12.5, -2.0)) if is_treble else float(rng.uniform(-3.5, 1.5))
+                _pluck(t, m, s, gdb, flesh_soft=(is_treble and rng.random() < 0.65))
+                t += step * float(rng.uniform(0.93, 1.07))
+            chord_idx += 1
+
+    elif style == "tremolo_pedal":
+        # Intense same-string rapid re-plucking & classical tremolo (65-125 ms intervals!)
+        step = float(rng.uniform(0.065, 0.115))
+        bass_pair = [ns for ns in cur_shape if ns[1] <= 2][:2]
+        treb_note = cur_shape[-1]
+        count = 0
+        while t < chunk_sec - 0.10:
+            if count > 0 and count % 16 == 0:
+                cur_shape = _FF_SHAPES[int(rng.integers(0, len(_FF_SHAPES)))]
+                bass_pair = [ns for ns in cur_shape if ns[1] <= 2][:2]
+                treb_note = cur_shape[-1]
+            if count % 4 == 0:
+                bm, bs = bass_pair[(count // 4) % len(bass_pair)]
+                _pluck(t, bm, bs, float(rng.uniform(-2.5, 1.5)), flesh_soft=False)
+            else:
+                tm, ts = treb_note
+                _pluck(t, tm, ts, float(rng.uniform(-11.5, -2.0)), flesh_soft=(rng.random() < 0.60))
+            t += step * float(rng.uniform(0.94, 1.06))
+            count += 1
+
+    else:  # pinch_groove
+        step = float(rng.uniform(0.090, 0.148))
+        count = 0
+        while t < chunk_sec - 0.10:
+            if count > 0 and count % 8 == 0:
+                cur_shape = _FF_SHAPES[int(rng.integers(0, len(_FF_SHAPES)))]
+            bm, bs = cur_shape[0]
+            _pluck(t, bm, bs, float(rng.uniform(-2.5, 1.5)), flesh_soft=False)
+            if count % 2 == 0 and len(cur_shape) >= 3:
+                k_pinch = min(len(cur_shape) - 1, int(rng.integers(2, 4)))
+                for pj in range(k_pinch):
+                    pm, ps = cur_shape[-(pj + 1)]
+                    if ps != bs:
+                        _pluck(t + float(rng.uniform(0.0, 0.008)), pm, ps, float(rng.uniform(-12.0, -2.5)), flesh_soft=True)
+            t += step * float(rng.uniform(0.92, 1.08))
+            count += 1
+
+    audio = np.sum(str_buf, axis=0).astype(np.float32)
+    peak = float(np.max(np.abs(audio)))
+    if peak > 0.88:
+        audio *= 0.88 / peak
+    # Realistic mix of warm fingerstyle DI + acoustic-colored pickup response (pure causal aug)
+    if rng.random() < 0.72:
+        audio = augment_guitar_audio(audio, rng, is_electric_di=bool(rng.random() < 0.65), v6_physics=True)
+    return audio, notes, None
+
+
+def build_ff_0ms_val_suite(
+    chord6_bank,
+    n_tracks: int = 12,
+    chunk_sec: float = 4.5,
+    seed: int = 131313,
+) -> List[Tuple[str, List[Dict], float, np.ndarray]]:
+    """Deterministic zero-leak 0ms-gap fingerstyle validation suite (never touches P05/P3/EGDB test/chord6)."""
+    rng = np.random.default_rng(seed)
+    styles = ["travis", "arpeggio", "tremolo_pedal", "pinch_groove"]
+    chunk_samples = int(round(chunk_sec * SR))
+    out = []
+    for k in range(n_tracks):
+        st = styles[k % len(styles)]
+        aud, notes, _ = sample_fast_fingerstyle_chunk(chord6_bank, rng, chunk_samples, chunk_sec, force_style=st)
+        if k % 3 == 2:
+            aud = apply_room_mic_aug(aud, rng)
+        out.append((f"ff0ms_{st}_{k:02d}", notes, chunk_sec, aud))
+    return out
+
+
+def _legacy_sample_fast_fingerstyle_chunk(
     bank,
     rng: np.random.Generator,
     chunk_samples: int,

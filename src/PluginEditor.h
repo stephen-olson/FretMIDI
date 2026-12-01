@@ -73,6 +73,7 @@ private:
     int activePresetIdx{0};
 
     // Header actions
+    juce::TextButton audioSetupButton{"64 smp"};
     juce::TextButton studioModeButton{"Live"};
     juce::TextButton learnGuitarButton{"Learn"};
     juce::TextButton tunerButton{"Tuner"};
@@ -162,6 +163,7 @@ private:
     bool cachedLearnActive{false};
     bool cachedGuitarCalibrated{false};
     bool cachedStudioMode{false};
+    int cachedStandaloneBuf{0};
     juce::String calSummaryToast;
     int calToastTicksRemaining{0};
     float cachedRms{0.0f};

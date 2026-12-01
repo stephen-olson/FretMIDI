@@ -1,48 +1,48 @@
-# FretMIDI v12 — 4.51M Parallel Titan+Web Guitar-to-MIDI (Mac VST3 + Live Web App)
+# FretMIDI v13 — Instant Fingerstyle & Zero-Lag Guitar-to-MIDI (Mac VST3 + Live Web App)
 
-**FretMIDI v12** is a free, zero-hardware, zero-calibration **Guitar-to-MIDI engine** that turns any standard electric or acoustic guitar into a 6-string polyphonic & MPE synth controller — both natively on **Apple Silicon macOS (Ableton Live 12 VST3 + Standalone App + CoreMIDI MPE Port + 1-Click `.pkg`)** and **live right in your web browser via WebAssembly**.
+**FretMIDI v13** is a free, zero-hardware, zero-calibration **Guitar-to-MIDI engine** that turns any standard electric or acoustic guitar into a 6-string polyphonic & MPE synth controller — both natively on **Apple Silicon macOS (Ableton Live 12 VST3 + Standalone App + CoreMIDI MPE Port + 1-Click `.pkg`)** and **live right in your web browser via WebAssembly**.
 
 > **Try It Live in Your Browser (Zero Install):** Open **[https://stephen-olson.github.io/FretMIDI/](https://stephen-olson.github.io/FretMIDI/)** to plug in your guitar (or click *Try Sample Guitar*) and layer built-in **Rhodes / Pad / Bass / Vangelis / Ethereal Cat** synths or Web MIDI locally via WebAssembly.
 >
-> **1-Click Mac Download (Apple Silicon):** Download **`FretMIDI-v12-AppleSilicon.pkg`** from the **[Latest GitHub Release](https://github.com/stephen-olson/FretMIDI/releases/latest)** to install both `FretMIDI.vst3` and `FretMIDI.app` in seconds.
+> **1-Click Mac Download (Apple Silicon):** Download **`FretMIDI-v13-AppleSilicon.pkg`** from the **[Latest GitHub Release](https://github.com/stephen-olson/FretMIDI/releases/latest)** to install both `FretMIDI.vst3` and `FretMIDI.app` in seconds.
 
-Plug straight into any standard 1/4" mono audio interface — **no \$350–\$999 hexaphonic pickup (Fishman TriplePlay / Roland GK-5 / BOSS GM-800), no special 13-pin cable, and no calibration step required.** FretMIDI v12 runs a lock-free **4.51M 2-Brain Parallel Engine** (`Titan 3.89M` + `Web 621k`) paired with our **Zero-Calibration Peak-Hold Auto-Leveler** (`0` false notes on `-46 dBFS` 60/120/180 Hz single-coil hum).
+Plug straight into any standard 1/4" mono audio interface — **no \$350–\$999 hexaphonic pickup (Fishman TriplePlay / Roland GK-5 / BOSS GM-800), no special 13-pin cable, and no calibration step required.** FretMIDI v13 moves neural inference off the CoreAudio thread into a **Lock-Free Async P-Core Engine** (`0.96 us` avg / `15.04 us` max callback), drops Standalone CoreAudio I/O from `512` to **`64` samples (`1.3 ms`)**, and runs a calibrated **4.51M 2-Brain Parallel Ensemble** (`Titan 3.89M [0.70]` + `Web 621k [0.30]`) with our **Zero-Calibration Peak-Hold Auto-Leveler** (`0` false notes on `-46 dBFS` 60/120/180 Hz single-coil hum).
 
 <p align="center">
-  <img src="docs/screenshots/fretmidi_v12_simple_6chord.png" alt="FretMIDI v12 Simple Studio View — Live 6/6 Open E Major + Multi-Layer Rhodes/Vangelis/Cat Synths" width="900"/>
+  <img src="docs/screenshots/fretmidi_v13_simple_6chord.png" alt="FretMIDI v13 Simple Studio View — Live 6/6 Open E Major + Multi-Layer Rhodes/Vangelis/Cat Synths" width="900"/>
 </p>
 
 ---
 
-## What's New in FretMIDI v12
+## What's New in FretMIDI v13
 
-- **4.51M Parallel 2-Brain Titan + Web Engine:** Combines the new **Titan 3.89M** (`c_fine=96, c_semi=192`, 12-head, 6× AxialPitchAttn) brain with `v12_web` (621k) concurrently via a lock-free `std::thread` ensemble (`36.6%–58.9%` RT wall-clock on Apple M4), sweeping all-time FretMIDI records across every held-out real-world guitar suite:
-  - **6-Notes-At-Once (`chord6_bench`, 80 chords):** **97.5% (`78/80`) 5+/6 complete chords** Studio / **96.2% (`77/80`)** Live (`+17.4%` Live over v11!), **72.5% Exact 6/6 Simultaneous** (`5.71/6` mean notes/chord), and **88.2% Live Virtual Hex 6-String**!
-  - **Held-Out Real Acoustic (`GuitarSet P05`, 60 songs):** **87.1% Micro / 88.3% Macro** (`+1.4%` over v11) with **3.5 ms median Live latency** and **80.5% Virtual Hex 6-String**!
-  - **Held-Out Real Electric DI (`EGDB Test 216..240`, 25 songs):** **79.1% Micro / 79.2% Macro Studio** / **78.1% Micro Live** (`+2.4%` Studio / `+2.1%` Live over v11), hitting **100.0%** on `egdb_DI_236` at **36.6%–43.7% RT CPU**!
-  - **Held-Out Real Electric DI (`Guitar-TECHS P3_music`, 12 songs):** **77.6% Micro / 77.8% Macro / 82.5% Frame** (`+4.7%` over v11)!
-- **Fast Fingerstyle & 4–6-Note Chord Tracking:** Re-tuned causal re-attack (`6` hops / `35 ms`, `5`-hop cooldown) and anchored chord-strum sustain (`chordStrumFrameDrop = 0.08`) hit **94.2% Micro / 94.3% Macro** across fast fingerstyle patterns (`0` stuck notes, `<=6` polyphony).
-- **Stackable 5-Layer MPE Synth (`Rhodes`, `Pad`, `Bass`, `Vangelis`, `Cat`):** Layer any combination of **Warm Rhodes**, **Lush Pad**, **Sub Bass**, **Vangelis** (CS-80 brass/drift), and **Ethereal Cat** (vocal formant meow + octave shimmer tank) simultaneously in both the Mac app and live WebAssembly studio (`1/sqrt(N)` gain-compensated).
+- **Lock-Free Async P-Core Engine & Auto 64-Sample CoreAudio:** CoreAudio callbacks push hops over a wait-free SPSC ring to a dedicated `QOS_CLASS_USER_INTERACTIVE` Apple Silicon P-core thread (`0.96 us` avg / `15.04 us` max callback latency, `0` dropouts), while Standalone automatically configures CoreAudio to **`64`/`128` samples** (down from JUCE's default `512` / `21.3 ms`) with a clickable header audio-settings pill.
+- **24-Voice Snappy Multi-Layer Synth & Re-Tuned 2-Brain `0.70 / 0.30` Ensemble:** Doubled built-in polyphony from `12 -> 24` voices with tighter attack envelopes across all 5 stackable MPE layers (**Warm Rhodes**, **Lush Pad**, **Sub Bass**, **Vangelis**, **Ethereal Cat**) paired with a zero-leakage re-tuned **`0.70 Titan + 0.30 Web`** ensemble (`0.7445` full validation score; `0.7274` Web-only browser improvement; `0` hum false positives):
+  - **6-Notes-At-Once (`chord6_bench`, 80 chords):** **97.5% (`78/80`) 5+/6 complete chords** Studio (`0.898` OnF1 / `0.937` FrameF1 / `73.8%` `6/6` Onset / `70.0%` Exact `6/6` Simultaneous) & **96.2% (`77/80`)** Live (`0.889` OnF1 / **`87.3%` Live Virtual Hex** @ **`27.35%` RT CPU**)!
+  - **Held-Out Real Acoustic (`GuitarSet P05`, 60 songs):** **87.3% Micro / 88.4% Macro Studio** & **87.1% Micro / 88.3% Macro Live** with **`3.5 ms` median Live latency**, **`2.5%` OctErr**, and **`81.0%` Virtual Hex 6-String** @ **`27.89%` RT CPU**!
+  - **Held-Out Real Electric DI (`EGDB Test 216..240`, 25 songs):** **79.3% Micro / 79.4% Macro Studio** (**`100.0%` on `egdb_DI_236`**, **`71.1%` Virtual Hex**) & **78.4% Micro Live** (`70.2%` Virtual Hex @ **`28.43%` RT CPU**)!
+  - **Held-Out Real Electric DI (`Guitar-TECHS P3_music`, 12 songs):** **77.1% Micro / 77.2% Macro / 82.4% Frame Studio** (`2.2%` OctErr @ `28.44%–30.33%` RT CPU)!
+- **Refined Re-Attack & Harmonic Ghost Guard (`oMem`):** Configurable valley-reattack arming + causal `oMem` octave exemption cuts octave errors while maintaining `0` stuck notes across rapid fingerpicking and 0ms-gap chord changes (`0.640` Micro / `0.876` Frame compiled-C++ on the 12-track zero-leak 0ms-gap `FF_0MS_VAL` fingerstyle suite @ `28.02%` RT CPU).
 
 <p align="center">
-  <img src="docs/screenshots/fretmidi_v12_pro_tuner.png" alt="FretMIDI v12 Built-In Mute Pro Chromatic Strobe Tuner" width="445"/>
-  <img src="docs/screenshots/fretmidi_v12_advanced_hex.png" alt="FretMIDI v12 Advanced Pro Drawer with Virtual Hex Split/Mute Matrix" width="445"/>
+  <img src="docs/screenshots/fretmidi_v13_pro_tuner.png" alt="FretMIDI v13 Built-In Mute Pro Chromatic Strobe Tuner" width="445"/>
+  <img src="docs/screenshots/fretmidi_v13_advanced_hex.png" alt="FretMIDI v13 Advanced Pro Drawer with Virtual Hex Split/Mute Matrix" width="445"/>
 </p>
 
 ---
 
-## Why FretMIDI v12?
+## Why FretMIDI v13?
 
-| Capability | FretMIDI v12 (Free) | Hardware Hex (GK-5 / TriplePlay / GM-800) | Software Poly MIDI (MIDI Guitar 2 / 3) |
+| Capability | FretMIDI v13 (Free) | Hardware Hex (GK-5 / TriplePlay / GM-800) | Software Poly MIDI (MIDI Guitar 2 / 3) |
 |---|---|---|---|
 | **Price & Hardware** | **\$0 — 1 standard mono 1/4" cable** | \$350–\$999 + pickup mount & 13-pin/USB dongle | \$150–\$200 (mono cable) |
 | **Zero-Calibration Auto-Leveling** | **Built-in Peak-Hold `CausalAutoLeveler` (0 ms lag, 0 hum boost)** | Manual per-string sensitivity setup | Manual input gain / gate |
-| **Live In-Browser Version** | **Runs locally via WebAssembly (`index.html`, multi-synth layering & Web MIDI)** | Not available | Desktop install only |
+| **Live In-Browser Version** | **Runs locally via WebAssembly SIMD128 (`index.html`, `48%` RT @ 48 kHz, multi-synth & Web MIDI)** | Not available | Desktop install only |
+| **Lock-Free Async P-Core Engine** | **Wait-free SPSC ring (`0.96 us` avg callback) + auto 64-sample Standalone I/O** | Hardware DSP | Single audio callback |
 | **1-Click Live / Studio Switch** | **0 ms Live (3.5 ms acoustic lat) OR +12 ms Studio (auto Ableton PDC)** | Fixed single mode | Fixed single mode |
-| **Per-String Physical Assignment** | **Virtual Hex AI (88.2% 6-chords · 80.5% acoustic · 69.8% EGDB) → MPE Ch 2–7** | Hardware 6-coil separation | Pitch-only channel round-robin |
-| **Playing-Style Articulation** | **7th Head: Hammer-On/Pull-Off, Slide & Palm-Mute badges + legato assist** | Pitch-bend only | Pitch-bend only |
-| **Built-In Multi-Layer MPE Synth** | **Stack any mix of `Rhodes`, `Pad`, `Bass`, `Vangelis`, & `Ethereal Cat`** | Hardware synth (GM-800) / desktop host | Built-in test synth |
-| **Speed & Packaging** | **36.6%–58.9% M4 wall-clock RT (`Titan 3.89M + Web 621k`) · 0 3rd-party dylibs · 1-Click `.pkg`** | Dedicated hardware DSP | Proprietary closed-box |
+| **Per-String Physical Assignment** | **Virtual Hex AI (87.3% 6-chords · 81.0% acoustic · 71.1% EGDB) → MPE Ch 2–7** | Hardware 6-coil separation | Pitch-only channel round-robin |
+| **Built-In 24-Voice Multi-Layer Synth** | **Stack any mix of `Rhodes`, `Pad`, `Bass`, `Vangelis`, & `Ethereal Cat`** | Hardware synth (GM-800) / desktop host | Built-in test synth |
+| **Speed & Packaging** | **27.4%–28.4% M4 Live CPU (`Titan 3.89M + Web 621k`) · 0 3rd-party dylibs · 1-Click `.pkg`** | Dedicated hardware DSP | Proprietary closed-box |
 | **Open Reproducible Proof** | **1-command `./scripts/verify_all.sh` across 5 held-out suites (0% test leakage)** | None published | None published |
 
 ---
@@ -83,9 +83,11 @@ Every release is evaluated strictly in **compiled C++** (`FretMIDIBenchCLI`) wit
 | **v11 Live (0 ms)** | **`CausalGuitarNetV11` + `CausalAutoLeveler` (1.67M, 7-Head)** | 0.961 / 0.969 / 0.893 | 0.856 / 0.908 / 78.8% / 82.5% | **0.857 / 0.875** / 2.0% / **4.7 ms** / 81.5% | 0.760 / 0.771 / 2.9% / 73.1% | 0.731 / 0.807 / 1.9% / 58.6% | **0 / 0 / 0 / 6** |
 | **v11 Studio (+11.6 ms)** | `CausalGuitarNetV11` + `CausalAutoLeveler` (1.67M, 7-Head) | **0.978 / 0.984 / 0.912** (`0.0%` Oct!) | 0.869 / 0.913 / 86.2% / 83.9% | 0.857 / 0.875 / 2.0% / — / **81.8%** | 0.767 / 0.778 / 2.8% / **75.6%** (`74.9%` Amb!) | 0.729 / 0.809 / 1.9% / **59.2%** | **0 / 0 / 0 / 6** |
 | **v12 Live (0 ms)** | **Parallel 2-Brain `Titan 3.89M + Web 621k` (4.51M, 7-Head)** | 0.961 / 0.959 / 0.888 | 0.887 / 0.927 / 96.2% / **88.2%** | 0.870 / **0.883** / 2.7% / **3.5 ms** / 80.5% | 0.781 / 0.784 / 4.2% / 69.7% | 0.774 / 0.822 / 2.2% / 56.0% | **0 / 0 / 0 / 6** |
-| **v12 Studio (+11.6 ms)** | **Parallel 2-Brain `Titan 3.89M + Web 621k` (4.51M, 7-Head)** | 0.959 / 0.951 / 0.907 | **0.895 / 0.939 / 97.5%** (`72.5%` 6/6Sim!) / 86.6% | **0.871 / 0.883** / 2.9% / -2.3 ms / 80.5% | **0.791 / 0.792** / 3.9% / 69.8% (`100%` #236!) | **0.776 / 0.825** / 2.2% / 57.1% | **0 / 0 / 0 / 6** |
+| **v12 Studio (+11.6 ms)** | Parallel 2-Brain `Titan 3.89M + Web 621k` (4.51M, 7-Head) | 0.959 / 0.951 / 0.907 | **0.895 / 0.939 / 97.5%** (`72.5%` 6/6Sim!) / 86.6% | 0.871 / 0.883 / 2.9% / -2.3 ms / 80.5% | 0.791 / 0.792 / 3.9% / 69.8% (`100%` #236!) | **0.776 / 0.825** / 2.2% / 57.1% | **0 / 0 / 0 / 6** |
+| **v13 Live (0 ms)** | **Lock-Free Async `Titan 3.89M + Web 621k` (`0.70 / 0.30`)** | 0.959 / 0.954 / 0.889 | 0.889 / 0.930 / 96.2% / **87.3%** | 0.871 / 0.883 / **2.5%** / **3.5 ms** / 80.9% | 0.784 / 0.786 / 3.9% / 70.2% | 0.768 / 0.821 / 2.2% / 55.7% | **0 / 0 / 0 / 6** |
+| **v13 Studio (+11.6 ms)** | **Lock-Free Async `Titan 3.89M + Web 621k` (`0.70 / 0.30`)** | 0.959 / 0.951 / 0.906 | **0.898 / 0.937 / 97.5%** (`70.0%` 6/6Sim!) / 86.7% | **0.873 / 0.884** / 2.6% / -2.2 ms / **81.0%** | **0.793 / 0.794** / 3.8% / **71.1%** (`100%` #236!) | 0.771 / 0.824 / 2.2% / **57.3%** | **0 / 0 / 0 / 6** |
 
-> **Apple M4 Real-Time Speed & Parity:** **`36.6%–58.9%` wall-clock real-time CPU** across all 5 suites (`Titan 3.89M + Web 621k` lock-free 2-core parallel; **`0.942` Micro F1** on compiled-C++ Fast Fingerstyle), **`0.000e+00`** strict causality across AutoLeveler + 60-ch Frontend + all 7 Titan neural heads, and **`< 1.38e-4`** bit-exact 7-head Python↔C++ parity.
+> **Apple M4 Real-Time Speed & Parity:** **`27.35%–28.44%` Live / `27.49%–44.36%` Studio CPU** across all 5 suites, **`0.96 us` avg / `15.04 us` max** lock-free 64-sample CoreAudio callback latency, **`0.000e+00`** strict causality across AutoLeveler + 60-ch Frontend + all 7 Titan neural heads, and **`< 1.38e-4`** bit-exact 7-head Python↔C++ parity.
 
 ---
 
@@ -97,7 +99,7 @@ Every release is evaluated strictly in **compiled C++** (`FretMIDIBenchCLI`) wit
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j8
 
-# 2. Build the 1-click Apple Silicon .pkg installer -> dist/FretMIDI-v12-AppleSilicon.pkg
+# 2. Build the 1-click Apple Silicon .pkg installer -> dist/FretMIDI-v13-AppleSilicon.pkg
 ./scripts/build_pkg.sh
 
 # 3. Run the 1-command scientific verification suite (causality, 20/20 parity/unit tests, hum immunity, 5 C++ suites)

@@ -25,6 +25,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <thread>
 #include <vector>
 
 #include "dsp/AutoCalibrator.h"
@@ -1510,6 +1511,234 @@ int main(int argc, char** argv) {
             }
             std::cout << "[PASS] FretMIDI v11: Zero-Calibration CausalAutoLeveler (0 hum boost, "
                       << alQuiet.getCurrentGain() << "x quiet passive lift, strict causal)!\n";
+        }
+
+        // 13. FretMIDI v13 AsyncLiveMode 64-Sample Real-Time Callback Stress Test
+        {
+            GuitarMidiEngine asyncEng;
+            if (!asyncEng.loadWeights(MODEL_WEIGHTS_DATA, MODEL_WEIGHTS_SIZE)) {
+                std::cerr << "FAIL: AsyncLiveMode could not load embedded weights!\n";
+                return 1;
+            }
+            if (AUX_WEIGHTS_0_DATA != nullptr && AUX_WEIGHTS_0_SIZE > 0) {
+                asyncEng.loadAuxBrain(0, AUX_WEIGHTS_0_DATA, AUX_WEIGHTS_0_SIZE, 0.35f);
+                asyncEng.setEnsembleWeights(0.65f, 0.35f, 0.0f);
+            }
+            constexpr double kSr = 48000.0;
+            constexpr int kBlk = 64;
+            asyncEng.prepare(kSr, 256);
+            asyncEng.setAsyncLiveMode(true);
+
+            const int totalSamples = static_cast<int>(2.10 * kSr);
+            std::vector<float> audio(static_cast<size_t>(totalSamples), 0.0f);
+            auto addChord = [&](double t0, double t1, const std::vector<int>& notes) {
+                const int i0 = static_cast<int>(t0 * kSr);
+                const int i1 = std::min(totalSamples, static_cast<int>(t1 * kSr));
+                for (int n = i0; n < i1; ++n) {
+                    const double dt = static_cast<double>(n - i0) / kSr;
+                    const double env = (dt < 0.004 ? dt / 0.004 : 1.0) * std::exp(-dt * 2.2);
+                    double s = 0.0;
+                    for (int m : notes) {
+                        const double f0 = 440.0 * std::pow(2.0, (m - 69) / 12.0);
+                        s += 0.55 * std::sin(2.0 * 3.14159265 * f0 * dt)
+                           + 0.30 * std::sin(4.0 * 3.14159265 * f0 * dt)
+                           + 0.15 * std::sin(6.0 * 3.14159265 * f0 * dt);
+                    }
+                    audio[static_cast<size_t>(n)] += static_cast<float>(0.12 * env * s);
+                }
+            };
+            addChord(0.06, 0.72, {40, 45, 50, 55});
+            addChord(1.20, 1.60, {50, 57, 62, 66});
+
+            std::array<GuitarMidiEngine::TimestampedMidiEvent, GuitarMidiEngine::MAX_OUT_EVENTS> evs{};
+            double sumCbUs = 0.0;
+            double maxCbUs = 0.0;
+            int nBlocks = 0;
+            int noteOns = 0;
+            int activeNotes[17][128]{};
+            int openNotes = 0;
+            int maxSimultaneousVoices = 0;
+
+            auto nextPace = std::chrono::steady_clock::now();
+            for (int off = 0; off < totalSamples; off += kBlk) {
+                const int n = std::min(kBlk, totalSamples - off);
+                const auto c0 = std::chrono::steady_clock::now();
+                const int nEv = asyncEng.processBlock(audio.data() + off, n, evs.data(), static_cast<int>(evs.size()));
+                const auto c1 = std::chrono::steady_clock::now();
+                const double cbUs = std::chrono::duration<double, std::micro>(c1 - c0).count();
+                sumCbUs += cbUs;
+                maxCbUs = std::max(maxCbUs, cbUs);
+                nBlocks++;
+
+                for (int e = 0; e < nEv; ++e) {
+                    const auto& m = evs[static_cast<size_t>(e)].ev;
+                    if (m.type == MidiStateMachine::EventType::NoteOn) {
+                        noteOns++;
+                        if (activeNotes[m.channel][m.note] == 0) openNotes++;
+                        activeNotes[m.channel][m.note] = 1;
+                    } else if (m.type == MidiStateMachine::EventType::NoteOff) {
+                        if (activeNotes[m.channel][m.note] != 0) openNotes--;
+                        activeNotes[m.channel][m.note] = 0;
+                    }
+                }
+                const auto snap = asyncEng.getActiveVoices();
+                int snapCnt = 0;
+                for (const auto& sv : snap) if (sv.active) snapCnt++;
+                maxSimultaneousVoices = std::max(maxSimultaneousVoices, snapCnt);
+
+                nextPace += std::chrono::microseconds(1333);
+                std::this_thread::sleep_until(nextPace);
+            }
+            // Drain any residual events produced by the last silent block
+            std::array<float, kBlk> zero64{};
+            for (int d = 0; d < 4; ++d) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                const int nEv = asyncEng.processBlock(zero64.data(), kBlk, evs.data(), static_cast<int>(evs.size()));
+                for (int e = 0; e < nEv; ++e) {
+                    const auto& m = evs[static_cast<size_t>(e)].ev;
+                    if (m.type == MidiStateMachine::EventType::NoteOn) {
+                        noteOns++;
+                        if (activeNotes[m.channel][m.note] == 0) openNotes++;
+                        activeNotes[m.channel][m.note] = 1;
+                    } else if (m.type == MidiStateMachine::EventType::NoteOff) {
+                        if (activeNotes[m.channel][m.note] != 0) openNotes--;
+                        activeNotes[m.channel][m.note] = 0;
+                    }
+                }
+            }
+            asyncEng.setAsyncLiveMode(false);
+
+            const double avgCbUs = sumCbUs / static_cast<double>(std::max(1, nBlocks));
+            if (avgCbUs >= 100.0 || maxCbUs >= 500.0) {
+                std::cerr << "FAIL: AsyncLiveMode audio callback too slow! avg=" << avgCbUs
+                          << "us max=" << maxCbUs << "us\n";
+                return 1;
+            }
+            if (noteOns < 3 || maxSimultaneousVoices > 6 || openNotes != 0) {
+                std::cerr << "FAIL: AsyncLiveMode tracking invariant failed! noteOns=" << noteOns
+                          << " maxVoices=" << maxSimultaneousVoices << " open=" << openNotes << "\n";
+                return 1;
+            }
+            std::cout << "[PASS] FretMIDI v13: AsyncLiveMode 64-smp (avg=" << avgCbUs << "us max="
+                      << maxCbUs << "us noteOns=" << noteOns << " maxVoices=" << maxSimultaneousVoices
+                      << " stuck=0)!\n";
+        }
+
+        // 14. FretMIDI v13 Valley Re-Attack + Harmonic Ghost oMem Fix
+        {
+            auto countReattacks = [](const std::vector<float>& opSeq, float reattThresh, bool useValley = false) -> int {
+                MidiStateMachine sm;
+                auto cfg = sm.getConfig();
+                cfg.noiseGateRms = 0.001f;
+                cfg.releaseGateRms = 0.0004f;
+                cfg.reattackThresh = reattThresh;
+                if (useValley) {
+                    cfg.reattackValleyDelta = 0.12f;
+                    cfg.reattackArmThresh = 0.26f;
+                    cfg.reattackArmRatio = 0.58f;
+                }
+                sm.setConfig(cfg);
+
+                std::array<float, CausalFrontend::N_SEMITONES> fp{}, op{};
+                std::array<float, CausalFrontend::N_BINS> cp{};
+                std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> evs{};
+                int ons = 0;
+                const int sIdx = 64 - CausalFrontend::MIDI_MIN;  // E4
+                for (float v : opSeq) {
+                    fp.fill(0.0f);
+                    op.fill(0.0f);
+                    cp.fill(0.0f);
+                    fp[static_cast<size_t>(sIdx)] = 0.88f;
+                    op[static_cast<size_t>(sIdx)] = v;
+                    cp[static_cast<size_t>(3 * sIdx + 1)] = 0.90f;
+                    int nEv = sm.processFrame(fp.data(), op.data(), cp.data(), 0.05f,
+                                              evs.data(), static_cast<int>(evs.size()));
+                    for (int e = 0; e < nEv; ++e) {
+                        if (evs[static_cast<size_t>(e)].type == MidiStateMachine::EventType::NoteOn) ons++;
+                    }
+                }
+                return ons;
+            };
+
+            // 14a: 4 fast plucks every ~65 ms (11 frames) dipping only to 0.22 -> 0.44 (never <0.16!)
+            std::vector<float> pulse44;
+            for (int p = 0; p < 4; ++p) {
+                const float peak = (p == 0) ? 0.68f : 0.44f;
+                const float seq[11] = {peak, 0.36f, 0.28f, 0.24f, 0.22f, 0.22f, 0.22f, 0.22f, 0.25f, 0.32f, 0.38f};
+                for (float v : seq) pulse44.push_back(v);
+            }
+            const int reatt44 = countReattacks(pulse44, 0.42f, true);
+            if (reatt44 != 4) {
+                std::cerr << "FAIL: Valley reattack 0.22->0.44 expected 4 NoteOns, got " << reatt44 << "!\n";
+                return 1;
+            }
+
+            // 14b: Steady 0.30 sustained onset after initial attack -> 0 false re-triggers under both valley and v13 default!
+            std::vector<float> steady30 = {0.68f, 0.50f, 0.35f};
+            steady30.insert(steady30.end(), 40, 0.30f);
+            const int reatt30Val = countReattacks(steady30, 0.42f, true);
+            const int reatt30Def = countReattacks(steady30, 0.42f, false);
+            if (reatt30Val != 1 || reatt30Def != 1) {
+                std::cerr << "FAIL: Steady 0.30 onset expected 1 NoteOn, got valley=" << reatt30Val
+                          << " def=" << reatt30Def << "!\n";
+                return 1;
+            }
+
+            // 14c: Harmonic ghost exemption using oMem (frame t-1 op[52]=0.42 held, frame t op[52]=0.14)
+            MidiStateMachine smG;
+            auto cfgG = smG.getConfig();
+            cfgG.noiseGateRms = 0.001f;
+            cfgG.releaseGateRms = 0.0004f;
+            cfgG.harmonicGhostMargin = 0.25f;
+            smG.setConfig(cfgG);
+            std::array<float, CausalFrontend::N_SEMITONES> fp{}, op{};
+            std::array<float, CausalFrontend::N_BINS> cp{};
+            std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> evs{};
+            const int sFund = 40 - CausalFrontend::MIDI_MIN;
+            const int sOct = 52 - CausalFrontend::MIDI_MIN;
+            bool octEmitted = false;
+            for (int f = 0; f < 16; ++f) {
+                fp.fill(0.0f); op.fill(0.0f); cp.fill(0.0f);
+                fp[static_cast<size_t>(sFund)] = 0.98f;
+                op[static_cast<size_t>(sFund)] = (f == 0) ? 0.85f : 0.10f;
+                cp[static_cast<size_t>(3 * sFund + 1)] = 0.90f;
+                if (f == 10) {
+                    fp[static_cast<size_t>(sOct)] = 0.45f;
+                    op[static_cast<size_t>(sOct)] = 0.42f;  // populates oMem[sOct]
+                    cp[static_cast<size_t>(3 * sOct + 1)] = 0.85f;
+                } else if (f >= 11) {
+                    fp[static_cast<size_t>(sOct)] = 0.68f;  // passes frameOnThresh (0.67), raw < fund - margin (0.73)
+                    op[static_cast<size_t>(sOct)] = 0.14f;  // raw onset < 0.75 * onsetThresh, oMem holds 0.42!
+                    cp[static_cast<size_t>(3 * sOct + 1)] = 0.85f;
+                }
+                int nEv = smG.processFrame(fp.data(), op.data(), cp.data(), 0.05f,
+                                           evs.data(), static_cast<int>(evs.size()));
+                for (int e = 0; e < nEv; ++e) {
+                    if (evs[static_cast<size_t>(e)].type == MidiStateMachine::EventType::NoteOn &&
+                        evs[static_cast<size_t>(e)].note == 52) {
+                        octEmitted = true;
+                    }
+                }
+            }
+            if (!octEmitted) {
+                std::cerr << "FAIL: Harmonic ghost oMem exemption failed for octave note 52!\n";
+                return 1;
+            }
+
+            // 14d: Louder re-attack (0.50 -> 0.05 -> 0.85 -> 0.05 -> 0.92): valley depth preserved under BOTH modes!
+            std::vector<float> louderSeq = {
+                0.50f, 0.42f, 0.30f, 0.18f, 0.08f, 0.05f, 0.05f, 0.05f,
+                0.30f, 0.85f, 0.65f, 0.40f, 0.22f, 0.08f, 0.05f, 0.05f,
+                0.35f, 0.92f, 0.70f, 0.40f
+            };
+            const int reattLouderDef = countReattacks(louderSeq, 0.48f, false);
+            const int reattLouderVal = countReattacks(louderSeq, 0.48f, true);
+            if (reattLouderDef != 3 || reattLouderVal != 3) {
+                std::cerr << "FAIL: Louder reattack 0.50->0.05->0.85 expected 3 NoteOns, got def="
+                          << reattLouderDef << " val=" << reattLouderVal << "!\n";
+                return 1;
+            }
+            std::cout << "[PASS] FretMIDI v13: Valley reattack (0.22->0.44 = 4/4, steady 0.30 = 1/1, louder = 3/3) & harmonic ghost oMem!\n";
         }
     }
 
