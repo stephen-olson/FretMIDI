@@ -417,21 +417,21 @@ def main():
     ap.add_argument("--out-json", type=str, default=str(ROOT / "checkpoints/decoder_v14_tuned.json"))
     args = ap.parse_args()
 
-    device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    device = torch.device("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu"))
     web14_p = Path(args.web).resolve()
     titan14_p = Path(args.titan).resolve()
-    web12_p = Path(args.v12_web).resolve()
-    titan12_p = Path(args.v12_titan).resolve()
+    web12_p = Path(args.v12_web).resolve() if args.v12_web else None
+    titan12_p = Path(args.v12_titan).resolve() if args.v12_titan else None
     cache_dir = Path(args.cache_dir)
 
-    print(f"=== FretMIDI v14 Strict Zero-Leakage Dual-Head Sweep ({'WEB GATE' if args.web_only else 'FULL ENSEMBLE + WEB'}) ===", flush=True)
+    print(f"=== FretMIDI Strict Zero-Leakage Dual-Head Sweep on {device} ({'WEB GATE' if args.web_only else 'FULL ENSEMBLE + WEB'}) ===", flush=True)
 
     c_w14 = _load_cache(cache_dir / "v14_web.pkl", web14_p)
     c_t14 = None if args.web_only else _load_cache(cache_dir / "v14_titan.pkl", titan14_p)
-    c_w12 = _load_cache(cache_dir / "v12_web.pkl", web12_p) if web12_p.exists() else None
-    c_t12 = None if (args.web_only or not titan12_p.exists()) else _load_cache(cache_dir / "v12_titan.pkl", titan12_p)
+    c_w12 = _load_cache(cache_dir / "v12_web.pkl", web12_p) if (web12_p is not None and web12_p.exists()) else None
+    c_t12 = None if (args.web_only or titan12_p is None or not titan12_p.exists()) else _load_cache(cache_dir / "v12_titan.pkl", titan12_p)
 
-    need_extract = (c_w14 is None) or ((not args.web_only) and c_t14 is None) or (web12_p.exists() and c_w12 is None)
+    need_extract = (c_w14 is None) or ((not args.web_only) and c_t14 is None) or (web12_p is not None and web12_p.exists() and c_w12 is None)
     if need_extract:
         fe = CausalFrontendV7(SR)
         val_suites = load_strict_val_tracks(fe)
@@ -443,16 +443,18 @@ def main():
         if (not args.web_only) and c_t14 is None:
             c_t14 = cache_model_outputs(titan14_p, val_suites, device)
             _save_cache(cache_dir / "v14_titan.pkl", titan14_p, c_t14)
-        if web12_p.exists() and c_w12 is None:
+        if web12_p is not None and web12_p.exists() and c_w12 is None:
             c_w12 = cache_model_outputs(web12_p, val_suites, device)
             _save_cache(cache_dir / "v12_web.pkl", web12_p, c_w12)
-        if (not args.web_only) and titan12_p.exists() and c_t12 is None:
+        if (not args.web_only) and titan12_p is not None and titan12_p.exists() and c_t12 is None:
             c_t12 = cache_model_outputs(titan12_p, val_suites, device)
             _save_cache(cache_dir / "v12_titan.pkl", titan12_p, c_t12)
         del val_suites, fe
         gc.collect()
         if device.type == "mps":
             torch.mps.empty_cache()
+        elif device.type == "cuda":
+            torch.cuda.empty_cache()
 
     torch.set_num_threads(1)
     global _G_V14_T, _G_V14_W, _G_V14_PRE, _G_V12_T, _G_V12_W
@@ -465,11 +467,14 @@ def main():
     v13_json_p = Path(args.v13_json)
     if v13_json_p.exists():
         v13_blob = json.loads(v13_json_p.read_text())
+        cfg_dict = v13_blob.get("config") or v13_blob.get("native_live", {}).get("config", {})
         valid_fields = {f for f in asdict(DecoderConfig()).keys()}
-        v13_cfg = DecoderConfig(**{k: v for k, v in v13_blob["config"].items() if k in valid_fields})
+        v13_cfg = DecoderConfig(**{k: v for k, v in cfg_dict.items() if k in valid_fields})
 
     v14_init_d = asdict(v13_cfg)
-    v14_init_d.update(reattack_min_age_frames=6, reattack_prob_thresh=0.48, reattack_prob_cross_boost=0.06, age_scale=0.75, studio_mode=False)
+    if "native_live" not in (json.loads(v13_json_p.read_text()) if v13_json_p.exists() else {}):
+        v14_init_d.update(reattack_min_age_frames=6, reattack_prob_thresh=0.48, reattack_prob_cross_boost=0.06, age_scale=0.75)
+    v14_init_d["studio_mode"] = False
     v14_live_init = DecoderConfig(**v14_init_d)
 
     n_workers = min(8, os.cpu_count() or 4)

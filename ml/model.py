@@ -863,7 +863,7 @@ class CausalGuitarNetV8(nn.Module):
         # Training-Only Auxiliary 0..6 Polyphony-Count Head (0 C++ FLOPs, not exported!)
         self.aux_poly_head = nn.Linear(c_semi * 2, 7)
 
-    def forward(self, x: torch.Tensor, return_aux: bool = False):
+    def forward(self, x: torch.Tensor, return_aux: bool = False, return_feat: bool = False):
         # x: (B, T, 52, 159)
         xf_raw = x.permute(0, 2, 3, 1).contiguous()  # (B, 52, 159, T)
         # Raw un-normalized log_long (h=1, 2, 3) averaged per semitone (3 fine bins -> 1) for velocity head
@@ -984,7 +984,7 @@ class CausalGuitarNetV8Apex(CausalGuitarNetV8):
         self.string_third = ResFreq2d(48, k_f=3, d_f=4)   # Exact G3<->B3 major-3rd string interval (+-4 st)
         self.string_head = nn.Conv2d(48, 6, kernel_size=(1, 1))
 
-    def forward(self, x: torch.Tensor, return_aux: bool = False):
+    def forward(self, x: torch.Tensor, return_aux: bool = False, return_feat: bool = False):
         # x: (B, T, 52, 159)
         xf_raw = x.permute(0, 2, 3, 1).contiguous()
         raw_abs_h123 = F.avg_pool2d(xf_raw[:, 1:4, :, :], kernel_size=(3, 1), stride=(3, 1))
@@ -1090,7 +1090,7 @@ class CausalGuitarNetV9(CausalGuitarNetV8Apex):
         self.arch_version = 8
         self.string_conv = nn.Conv2d(c_semi + c_skip + 4, 48, kernel_size=(3, 3), padding=(1, 0), bias=False)
 
-    def forward(self, x: torch.Tensor, return_aux: bool = False):
+    def forward(self, x: torch.Tensor, return_aux: bool = False, return_feat: bool = False):
         # x: (B, T, 60, 159)
         xf_raw = x.permute(0, 2, 3, 1).contiguous()
         raw_abs_h123 = F.avg_pool2d(xf_raw[:, 1:4, :, :], kernel_size=(3, 1), stride=(3, 1))
@@ -1219,7 +1219,7 @@ class CausalGuitarNetV10(CausalGuitarNetV9):
         self.artic_bn = nn.BatchNorm2d(32)
         self.artic_head = nn.Conv2d(32, 4, kernel_size=(1, 1))
 
-    def forward(self, x: torch.Tensor, return_aux: bool = False):
+    def forward(self, x: torch.Tensor, return_aux: bool = False, return_feat: bool = False):
         # x: (B, T, 60, 159)
         xf_raw = x.permute(0, 2, 3, 1).contiguous()
         raw_abs_h123 = F.avg_pool2d(xf_raw[:, 1:4, :, :], kernel_size=(3, 1), stride=(3, 1))
@@ -1447,7 +1447,7 @@ class CausalGuitarNetV14(CausalGuitarNetV10):
             nn.init.zeros_(self.rls_head.bias)
         self.age_head = nn.Conv2d(c_crf, 1, kernel_size=(1, 1))
 
-    def forward(self, x: torch.Tensor, return_aux: bool = False):
+    def forward(self, x: torch.Tensor, return_aux: bool = False, return_feat: bool = False):
         # x: (B, T, 72, 159)
         xf_raw = x.permute(0, 2, 3, 1).contiguous()
         raw_abs_h123 = F.avg_pool2d(xf_raw[:, 1:4, :, :], kernel_size=(3, 1), stride=(3, 1))
@@ -1543,10 +1543,17 @@ class CausalGuitarNetV14(CausalGuitarNetV10):
             pre_onset_logits = self.pre_onset_head(pre_oh).squeeze(1).transpose(1, 2)
             poly_feat = torch.cat([xs.mean(dim=2), xs.amax(dim=2)], dim=1).transpose(1, 2)
             poly_logits = self.aux_poly_head(poly_feat)
+            if return_feat:
+                return (
+                    frame_logits, onset_logits, fine_logits, offset_logits, string_logits, vel_logits,
+                    pre_frame_logits, pre_onset_logits, poly_logits, artic_logits, reattack_logits, age_logits, xs,
+                )
             return (
                 frame_logits, onset_logits, fine_logits, offset_logits, string_logits, vel_logits,
                 pre_frame_logits, pre_onset_logits, poly_logits, artic_logits, reattack_logits, age_logits,
             )
+        if return_feat:
+            return frame_logits, onset_logits, fine_logits, offset_logits, string_logits, vel_logits, artic_logits, reattack_logits, age_logits, xs
         return frame_logits, onset_logits, fine_logits, offset_logits, string_logits, vel_logits, artic_logits, reattack_logits, age_logits
 
 
