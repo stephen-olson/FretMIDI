@@ -59,9 +59,9 @@ def main() -> None:
         b_titan, ga_titan = 16, 2
         b_web, ga_web = 24, 1
     else:
-        b_teacher, ga_teacher = 8, 3
-        b_titan, ga_titan = 10, 2
-        b_web, ga_web = 16, 2
+        b_teacher, ga_teacher = 6, 4
+        b_titan, ga_titan = 8, 3
+        b_web, ga_web = 12, 2
     num_workers = min(10, max(2, n_cpus - 2))
     chunk_frames = int(os.environ.get("V15_CHUNK_FRAMES", "384"))
     teacher_steps = int(os.environ.get("V15_TEACHER_STEPS", "6000"))
