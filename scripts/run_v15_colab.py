@@ -39,6 +39,7 @@ def main() -> None:
     for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
         os.environ[k] = "1"
     os.environ["PYTHONUNBUFFERED"] = "1"
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
     import torch
 
@@ -50,16 +51,16 @@ def main() -> None:
     log(f"GPU: {gpu_name} ({vram_gb:.1f} GB VRAM) | bf16={bf16_ok} | CPUs={n_cpus}")
 
     if vram_gb >= 70:
-        b_teacher, ga_teacher = 32, 1
+        b_teacher, ga_teacher = 24, 1
         b_titan, ga_titan = 32, 1
         b_web, ga_web = 32, 1
     elif vram_gb >= 35:
-        b_teacher, ga_teacher = 20, 1
-        b_titan, ga_titan = 24, 1
-        b_web, ga_web = 32, 1
+        b_teacher, ga_teacher = 12, 2
+        b_titan, ga_titan = 16, 2
+        b_web, ga_web = 24, 1
     else:
-        b_teacher, ga_teacher = 10, 2
-        b_titan, ga_titan = 12, 2
+        b_teacher, ga_teacher = 8, 3
+        b_titan, ga_titan = 10, 2
         b_web, ga_web = 16, 2
     num_workers = min(10, max(2, n_cpus - 2))
     chunk_frames = int(os.environ.get("V15_CHUNK_FRAMES", "384"))

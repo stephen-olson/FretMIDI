@@ -343,8 +343,13 @@ class OracleGuitarTeacherV15(nn.Module):
         xs = self.bi_gru(xs)
         xs = self.hex_bissm(xs)
 
-        for blk in self.axial_blocks:
-            xs = blk(xs)
+        if self.training and xs.requires_grad:
+            from torch.utils.checkpoint import checkpoint as _grad_ckpt
+            for blk in self.axial_blocks:
+                xs = _grad_ckpt(blk, xs, use_reentrant=False)
+        else:
+            for blk in self.axial_blocks:
+                xs = blk(xs)
         xs = self.final_pitch_attn(xs)  # (B, 256, 53, T) -> rich non-causal hint feature!
 
         pre_frame_map = self.pre_frame_head(xs)
