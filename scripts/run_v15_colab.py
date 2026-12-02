@@ -144,27 +144,42 @@ def main() -> None:
         log(f"Restored {restored} checkpoint(s) from {drive_out} -> {local_v15}")
 
     # ---------------- STAGE A: NON-CAUSAL ORACLE TEACHER ----------------
-    write_status(status_path, "stage_a_teacher", f"Training 19.44M Oracle Teacher ({teacher_steps} steps)")
-    teacher_cmd = [
-        sys.executable, "ml/teacher_v15.py",
-        "--data-root", str(data_dir),
-        "--out-dir", str(local_v15),
-        "--drive-sync-dir", str(drive_out),
-        "--steps", str(teacher_steps),
-        "--batch-size", str(b_teacher),
-        "--grad-accum", str(ga_teacher),
-        "--chunk-frames", str(chunk_frames),
-        "--n-conformer-pairs", "5",
-        "--lr", "5.5e-4",
-        "--eval-every", "400",
-        "--num-workers", str(num_workers),
-        "--bn-batches", "32",
-        "--resume",
-    ]
-    log("Running Stage A: " + " ".join(teacher_cmd))
-    subprocess.check_call(teacher_cmd)
-
     t_best = local_v15 / "teacher_v15_best.pt"
+    if not t_best.exists() and (drive_out / "teacher_v15_best.pt").exists():
+        shutil.copy2(drive_out / "teacher_v15_best.pt", t_best)
+
+    skip_teacher = False
+    if t_best.exists() and not (local_v15 / "teacher_v15_last.pt").exists():
+        try:
+            _ck = torch.load(t_best, map_location="cpu", weights_only=False)
+            _c = float((_ck.get("val") or {}).get("comb", 0.0))
+            if _c >= 0.85:
+                log(f"[SKIP STAGE A] Pre-trained Oracle Teacher already present: {t_best.name} (comb={_c:.4f})")
+                skip_teacher = True
+        except Exception as e:
+            log(f"Warning: could not inspect existing {t_best.name}: {e}")
+
+    if not skip_teacher:
+        write_status(status_path, "stage_a_teacher", f"Training 19.44M Oracle Teacher ({teacher_steps} steps)")
+        teacher_cmd = [
+            sys.executable, "ml/teacher_v15.py",
+            "--data-root", str(data_dir),
+            "--out-dir", str(local_v15),
+            "--drive-sync-dir", str(drive_out),
+            "--steps", str(teacher_steps),
+            "--batch-size", str(b_teacher),
+            "--grad-accum", str(ga_teacher),
+            "--chunk-frames", str(chunk_frames),
+            "--n-conformer-pairs", "5",
+            "--lr", "5.5e-4",
+            "--eval-every", "400",
+            "--num-workers", str(num_workers),
+            "--bn-batches", "32",
+            "--resume",
+        ]
+        log("Running Stage A: " + " ".join(teacher_cmd))
+        subprocess.check_call(teacher_cmd)
+
     if not t_best.exists() and (drive_out / "teacher_v15_best.pt").exists():
         shutil.copy2(drive_out / "teacher_v15_best.pt", t_best)
     t_ck = torch.load(t_best, map_location="cpu", weights_only=False)
@@ -176,6 +191,21 @@ def main() -> None:
 
     teacher_ckpt = str(t_best)
 
+    def _already_finished_seed(variant: str, name: str, min_comb: float) -> bool:
+        bp = local_v15 / f"{variant}_v15_{name}_best.pt"
+        lp = local_v15 / f"{variant}_v15_{name}_last.pt"
+        if bp.exists() and not lp.exists():
+            try:
+                ck = torch.load(bp, map_location="cpu", weights_only=False)
+                ev = ck.get("val") or {}
+                c = float(ev.get("comb", 0.0))
+                if c >= min_comb:
+                    log(f"[SKIP] Completed seed already present: {bp.name} (comb={c:.4f})")
+                    return True
+            except Exception as e:
+                log(f"Warning: could not inspect {bp.name}: {e}")
+        return False
+
     # ---------------- STAGE B: 5-SEED TITAN v15 DISTILLATION ----------------
     titan_runs = [
         ("s1", "balanced",            1.00, 0.55, 1.40, 2.6e-4, 2026151),
@@ -185,6 +215,8 @@ def main() -> None:
         ("s5", "chords",              0.80, 0.55, 1.55, 2.3e-4, 2026155),
     ]
     for idx, (name, mix, aug_s, kdw, kdt, lr, seed) in enumerate(titan_runs, 1):
+        if _already_finished_seed("titan", name, min_comb=0.80):
+            continue
         write_status(status_path, f"stage_b_titan_{name}", f"Titan v15 seed {idx}/5 ({mix}, {titan_steps} steps)", {"teacher_comb": t_comb})
         log(f"================ TITAN v15 SEED {name} ({mix}, aug={aug_s}, kd={kdw}, T={kdt}) ================")
         cmd = [
@@ -221,6 +253,8 @@ def main() -> None:
         ("s5", "chords",              0.80, 0.58, 1.55, 3.3e-4, 2026255),
     ]
     for idx, (name, mix, aug_s, kdw, kdt, lr, seed) in enumerate(web_runs, 1):
+        if _already_finished_seed("web", name, min_comb=0.72):
+            continue
         write_status(status_path, f"stage_c_web_{name}", f"Web v15 seed {idx}/5 ({mix}, {web_steps} steps)", {"teacher_comb": t_comb})
         log(f"================ WEB v15 SEED {name} ({mix}, aug={aug_s}, kd={kdw}, T={kdt}) ================")
         cmd = [
