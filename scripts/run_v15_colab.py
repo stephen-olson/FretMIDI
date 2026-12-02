@@ -177,11 +177,11 @@ def main() -> None:
 
     # ---------------- STAGE B: 5-SEED TITAN v15 DISTILLATION ----------------
     titan_runs = [
-        ("s1", "balanced",    1.00, 0.55, 1.40, 2.6e-4, 2026151),
-        ("s2", "electric",    1.25, 0.60, 1.25, 2.8e-4, 2026152),
-        ("s3", "chords",      0.85, 0.50, 1.60, 2.4e-4, 2026153),
-        ("s4", "fingerstyle", 1.05, 0.60, 1.30, 2.7e-4, 2026154),
-        ("s5", "clean_hex",   0.55, 0.55, 1.50, 2.2e-4, 2026155),
+        ("s1", "balanced",            1.00, 0.55, 1.40, 2.6e-4, 2026151),
+        ("s2", "electric",            1.25, 0.60, 1.25, 2.8e-4, 2026152),
+        ("s3", "classical_bluegrass", 0.70, 0.60, 1.30, 2.5e-4, 2026153),
+        ("s4", "fingerstyle",         0.95, 0.60, 1.35, 2.7e-4, 2026154),
+        ("s5", "chords",              0.80, 0.55, 1.55, 2.3e-4, 2026155),
     ]
     for idx, (name, mix, aug_s, kdw, kdt, lr, seed) in enumerate(titan_runs, 1):
         write_status(status_path, f"stage_b_titan_{name}", f"Titan v15 seed {idx}/5 ({mix}, {titan_steps} steps)", {"teacher_comb": t_comb})
@@ -213,11 +213,11 @@ def main() -> None:
 
     # ---------------- STAGE C: 5-SEED WEB v15 DISTILLATION ----------------
     web_runs = [
-        ("s1", "balanced",    1.00, 0.60, 1.40, 3.6e-4, 2026251),
-        ("s2", "electric",    1.20, 0.65, 1.25, 3.8e-4, 2026252),
-        ("s3", "chords",      0.90, 0.55, 1.60, 3.4e-4, 2026253),
-        ("s4", "fingerstyle", 1.05, 0.65, 1.30, 3.7e-4, 2026254),
-        ("s5", "clean_hex",   0.55, 0.60, 1.50, 3.2e-4, 2026255),
+        ("s1", "balanced",            1.00, 0.60, 1.40, 3.6e-4, 2026251),
+        ("s2", "electric",            1.20, 0.65, 1.25, 3.8e-4, 2026252),
+        ("s3", "classical_bluegrass", 0.70, 0.65, 1.30, 3.5e-4, 2026253),
+        ("s4", "fingerstyle",         0.95, 0.65, 1.35, 3.7e-4, 2026254),
+        ("s5", "chords",              0.80, 0.58, 1.55, 3.3e-4, 2026255),
     ]
     for idx, (name, mix, aug_s, kdw, kdt, lr, seed) in enumerate(web_runs, 1):
         write_status(status_path, f"stage_c_web_{name}", f"Web v15 seed {idx}/5 ({mix}, {web_steps} steps)", {"teacher_comb": t_comb})

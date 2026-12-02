@@ -186,7 +186,7 @@ def main():
     ap.add_argument("--out-dir", type=str, default=str(ROOT / "checkpoints/v15"))
     ap.add_argument("--drive-sync-dir", type=str, default="")
     ap.add_argument("--run-name", type=str, default="s1")
-    ap.add_argument("--mix-preset", choices=["balanced", "electric", "chords", "fingerstyle", "clean_hex"], default="balanced")
+    ap.add_argument("--mix-preset", choices=["balanced", "electric", "classical_bluegrass", "fingerstyle", "chords", "clean_hex"], default="balanced")
     ap.add_argument("--aug-strength", type=float, default=1.0)
     ap.add_argument("--kd-weight", type=float, default=0.55)
     ap.add_argument("--kd-temp", type=float, default=1.4)

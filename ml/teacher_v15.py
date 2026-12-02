@@ -494,11 +494,12 @@ def load_v15_datasets(data_root: Path, need_val: bool = True):
 
 MIX_PRESETS: Dict[str, List[float]] = {
     # Order: fast_fingerstyle, gaps, uneven_chord, chord6_real, elec_phrase, poly_mixup, guitartechs, egdb, guitarset, idmt, silence
-    "balanced":    [0.16, 0.08, 0.14, 0.10, 0.10, 0.07, 0.13, 0.13, 0.05, 0.01, 0.03],
-    "electric":    [0.17, 0.06, 0.11, 0.09, 0.13, 0.08, 0.16, 0.13, 0.03, 0.01, 0.03],
-    "chords":      [0.14, 0.09, 0.17, 0.14, 0.08, 0.07, 0.11, 0.11, 0.05, 0.01, 0.03],
-    "fingerstyle": [0.22, 0.10, 0.12, 0.08, 0.10, 0.05, 0.13, 0.12, 0.04, 0.01, 0.03],
-    "clean_hex":   [0.14, 0.09, 0.13, 0.12, 0.08, 0.06, 0.14, 0.13, 0.07, 0.01, 0.03],
+    "balanced":            [0.22, 0.14, 0.11, 0.08, 0.06, 0.05, 0.11, 0.11, 0.08, 0.01, 0.03],
+    "electric":            [0.18, 0.08, 0.10, 0.08, 0.11, 0.07, 0.16, 0.14, 0.04, 0.01, 0.03],
+    "classical_bluegrass": [0.30, 0.22, 0.09, 0.06, 0.03, 0.03, 0.06, 0.05, 0.12, 0.01, 0.03],
+    "fingerstyle":         [0.28, 0.16, 0.11, 0.07, 0.06, 0.04, 0.09, 0.08, 0.07, 0.01, 0.03],
+    "chords":              [0.16, 0.12, 0.17, 0.14, 0.06, 0.05, 0.10, 0.10, 0.06, 0.01, 0.03],
+    "clean_hex":           [0.18, 0.13, 0.13, 0.11, 0.06, 0.05, 0.12, 0.11, 0.07, 0.01, 0.03],
 }
 
 
@@ -555,6 +556,8 @@ class FretMidiV15IterableDataset(IterableDataset):
                 audio = np.clip(audio, -1.0, 1.0).astype(np.float32)
                 notes, contours = [], []
             elif pick == "fast_fingerstyle":
+                # 65% acoustic nylon/steel classical & bluegrass mic/piezo, 35% electric DI/amp
+                is_electric = bool(rng.random() < 0.35)
                 audio, notes, contours = sample_fast_fingerstyle_chunk(tp["chord6_bank"], rng, chunk_samples, chunk_sec)
             elif pick == "uneven_chord":
                 audio, notes, contours = sample_uneven_chord_chunk(tp["chord6_bank"], rng, chunk_samples, chunk_sec)

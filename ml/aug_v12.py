@@ -302,8 +302,13 @@ def sample_fast_fingerstyle_chunk(
     """
     from train import augment_guitar_audio
 
-    style = force_style or str(rng.choice(["travis", "arpeggio", "tremolo_pedal", "pinch_groove"],
-                                          p=[0.34, 0.26, 0.22, 0.18]))
+    style = force_style or str(rng.choice(
+        [
+            "travis", "arpeggio", "tremolo_pedal", "pinch_groove",
+            "bluegrass_roll", "classical_counterpoint", "fast_crosspick_run",
+        ],
+        p=[0.18, 0.14, 0.12, 0.10, 0.18, 0.16, 0.12],
+    ))
     str_buf = np.zeros((6, chunk_samples), dtype=np.float32)
     active_on_str: List[Optional[Dict]] = [None] * 6
     notes: List[Dict] = []
@@ -420,6 +425,171 @@ def sample_fast_fingerstyle_chunk(
                 _pluck(t, tm, ts, float(rng.uniform(-11.5, -2.0)), flesh_soft=(rng.random() < 0.60))
             t += step * float(rng.uniform(0.94, 1.06))
             count += 1
+
+    elif style == "bluegrass_roll":
+        # Fast bluegrass Scruggs/Carter crosspicking rolls, alternating boom-chick bass,
+        # open-string drones, and rapid G/C/D/A/E runs (50-84 ms = 12-20 notes/sec!)
+        bg_keys = [
+            # G major bluegrass (open G, C, D7 voicings + G-run pentatonic/major scale)
+            (
+                [[(43, 0), (47, 1), (50, 2), (55, 3), (59, 4), (67, 5)],
+                 [(48, 1), (52, 2), (55, 3), (60, 4), (64, 5)],
+                 [(50, 2), (57, 3), (62, 4), (66, 5), (60, 4)]],
+                [(43, 0), (45, 0), (47, 1), (48, 1), (50, 2), (52, 2), (54, 2), (55, 3),
+                 (57, 3), (59, 4), (60, 4), (62, 4), (64, 5), (66, 5), (67, 5)],
+            ),
+            # C major bluegrass / Carter family
+            (
+                [[(48, 1), (52, 2), (55, 3), (60, 4), (64, 5)],
+                 [(41, 0), (48, 1), (53, 2), (57, 3), (60, 4), (65, 5)],
+                 [(43, 0), (47, 1), (50, 2), (55, 3), (59, 4), (65, 5)]],
+                [(43, 0), (45, 1), (47, 1), (48, 1), (50, 2), (52, 2), (53, 2), (55, 3),
+                 (57, 3), (59, 4), (60, 4), (62, 4), (64, 5), (65, 5), (67, 5)],
+            ),
+            # D major / A major bluegrass crosspicking
+            (
+                [[(50, 2), (57, 3), (62, 4), (66, 5), (45, 1)],
+                 [(43, 0), (47, 1), (50, 2), (55, 3), (59, 4), (62, 4)],
+                 [(45, 1), (52, 2), (57, 3), (61, 3), (64, 5)]],
+                [(45, 1), (47, 1), (49, 1), (50, 2), (52, 2), (54, 2), (55, 3), (57, 3),
+                 (59, 4), (61, 4), (62, 4), (64, 5), (66, 5), (67, 5), (69, 5)],
+            ),
+        ]
+        chords_k, scale_k = bg_keys[int(rng.integers(0, len(bg_keys)))]
+        step = float(rng.uniform(0.050, 0.084))  # 12..20 notes/sec blazing bluegrass!
+        roll_patterns = [
+            [0, 1, 2, 0, 1, 2, 0, 2],  # Forward roll (T-I-M-T-I-M-T-M)
+            [2, 1, 0, 2, 1, 0, 1, 2],  # Backward roll (M-I-T-M-I-T-I-M)
+            [0, 1, 2, 1, 0, 2, 1, 0],  # Forward-reverse / Carter crosspick
+            [0, 2, 1, 2, 0, 1, 2, 1],  # Alternating thumb roll
+        ]
+        pat = roll_patterns[int(rng.integers(0, len(roll_patterns)))]
+        beat = 0
+        c_idx = 0
+        bg_dir = 1
+        bg_cur = 0
+        while t < chunk_sec - 0.08:
+            if beat > 0 and beat % 16 == 0:
+                c_idx = (c_idx + 1) % len(chords_k)
+                if rng.random() < 0.45:
+                    pat = roll_patterns[int(rng.integers(0, len(roll_patterns)))]
+            ch = chords_k[c_idx]
+            bass_c = [ns for ns in ch if ns[1] <= 2] or ch[:2]
+            treb_c = [ns for ns in ch if ns[1] >= 2] or ch[-3:]
+            # Every 3rd bar inject a rapid 8-note bluegrass scalar G-run / flatpick lick!
+            if (beat % 24) >= 16 and len(scale_k) >= 8:
+                run_off = (beat % 24) - 16
+                if run_off == 0:
+                    base_i = int(rng.integers(0, max(1, len(scale_k) - 8)))
+                    bg_dir = 1 if rng.random() < 0.5 else -1
+                    bg_cur = base_i if bg_dir > 0 else min(len(scale_k) - 1, base_i + 7)
+                else:
+                    bg_cur = int(np.clip(bg_cur + bg_dir, 0, len(scale_k) - 1))
+                sm, ss = scale_k[bg_cur]
+                _pluck(t, sm, ss, float(rng.uniform(-5.5, 1.5)), flesh_soft=False)
+                # Occasional simultaneous open-string drone or double-stop
+                if run_off == 0 and rng.random() < 0.5:
+                    bm, bs = bass_c[0]
+                    if bs != ss:
+                        _pluck(t + float(rng.uniform(0.0, 0.005)), bm, bs, float(rng.uniform(-4.0, 1.0)), flesh_soft=False)
+            else:
+                slot = pat[beat % len(pat)]
+                if beat % 4 == 0:
+                    bm, bs = bass_c[(beat // 4) % len(bass_c)]
+                    _pluck(t, bm, bs, float(rng.uniform(-2.5, 1.8)), flesh_soft=False)
+                    if rng.random() < 0.35:
+                        tm, ts = treb_c[slot % len(treb_c)]
+                        if ts != bs:
+                            _pluck(t + float(rng.uniform(0.0, 0.006)), tm, ts, float(rng.uniform(-9.5, -1.0)), flesh_soft=False)
+                else:
+                    tm, ts = treb_c[slot % len(treb_c)]
+                    _pluck(t, tm, ts, float(rng.uniform(-9.5, 0.5)), flesh_soft=(rng.random() < 0.25))
+            t += step * float(rng.uniform(0.93, 1.07))
+            beat += 1
+
+    elif style == "classical_counterpoint":
+        # Classical nylon/fingerstyle Bach/Sor/Tarrega:
+        # Independent sustaining thumb bass (strings 0-2) + fast upper arpeggio/scale counterpoint
+        # + occasional Recuerdos-style p-a-m-i rapid tremolo (52-88 ms, soft flesh/nail attacks!)
+        step = float(rng.uniform(0.054, 0.092))
+        cl_scales = [
+            # Am / C harmonic & natural minor classical positions
+            [(40, 0), (45, 1), (47, 1), (48, 1), (50, 2), (52, 2), (53, 2), (55, 3),
+             (56, 3), (57, 3), (59, 4), (60, 4), (62, 4), (64, 5), (65, 5), (67, 5), (69, 5), (71, 5), (72, 5)],
+            # Em / G classical positions
+            [(40, 0), (42, 0), (43, 0), (45, 1), (47, 1), (48, 1), (50, 2), (52, 2),
+             (54, 2), (55, 3), (57, 3), (59, 4), (60, 4), (62, 4), (64, 5), (66, 5), (67, 5), (71, 5)],
+            # Dm / F classical positions
+            [(41, 0), (45, 1), (46, 1), (48, 1), (50, 2), (52, 2), (53, 2), (55, 3),
+             (57, 3), (58, 3), (60, 4), (61, 4), (62, 4), (64, 5), (65, 5), (67, 5), (69, 5)],
+        ]
+        sc = cl_scales[int(rng.integers(0, len(cl_scales)))]
+        bass_pool = [ns for ns in sc if ns[1] <= 2]
+        treb_pool = [ns for ns in sc if ns[1] >= 2]
+        use_tremolo = (rng.random() < 0.35)
+        b_idx = int(rng.integers(0, len(bass_pool)))
+        m_idx = int(rng.integers(max(0, len(treb_pool) // 2 - 2), len(treb_pool)))
+        beat = 0
+        while t < chunk_sec - 0.08:
+            if use_tremolo:
+                # Classic p-a-m-i 4-step cycle: 1 thumb bass + 3 rapid same-string melody tremolos
+                if beat % 4 == 0:
+                    if beat > 0 and beat % 8 == 0:
+                        b_idx = int(np.clip(b_idx + int(rng.choice([-2, -1, 1, 2])), 0, len(bass_pool) - 1))
+                    if beat > 0 and beat % 4 == 0 and rng.random() < 0.65:
+                        m_idx = int(np.clip(m_idx + int(rng.choice([-2, -1, 0, 1, 2])), 0, len(treb_pool) - 1))
+                    bm, bs = bass_pool[b_idx]
+                    _pluck(t, bm, bs, float(rng.uniform(-4.5, 1.0)), flesh_soft=True)
+                else:
+                    tm, ts = treb_pool[m_idx]
+                    _pluck(t, tm, ts, float(rng.uniform(-12.5, -2.5)), flesh_soft=True)
+            else:
+                # 2-voice Bach-style counterpoint: steady quarter/half bass + rapid 16th treble + inner chord tone
+                if beat % 4 == 0:
+                    b_idx = int(np.clip(b_idx + int(rng.choice([-2, -1, 1, 2])), 0, len(bass_pool) - 1))
+                    bm, bs = bass_pool[b_idx]
+                    _pluck(t, bm, bs, float(rng.uniform(-3.5, 1.2)), flesh_soft=(rng.random() < 0.6))
+                    tm, ts = treb_pool[m_idx]
+                    if ts != bs:
+                        _pluck(t + float(rng.uniform(0.0, 0.006)), tm, ts, float(rng.uniform(-12.0, -2.0)), flesh_soft=True)
+                else:
+                    m_idx = int(np.clip(m_idx + int(rng.choice([-2, -1, 1, 2])), 0, len(treb_pool) - 1))
+                    tm, ts = treb_pool[m_idx]
+                    _pluck(t, tm, ts, float(rng.uniform(-13.5, -2.0)), flesh_soft=True)
+            t += step * float(rng.uniform(0.93, 1.07))
+            beat += 1
+
+    elif style == "fast_crosspick_run":
+        # Ultra-fast alternating-string scalar runs (classical picado & bluegrass flatpicking,
+        # 48-74 ms per note!) across 2-3 octaves with occasional ringing open pedal string
+        step = float(rng.uniform(0.048, 0.074))
+        root_off = int(rng.integers(0, 7))
+        intervals = [0, 2, 4, 5, 7, 9, 11] if rng.random() < 0.55 else [0, 2, 3, 5, 7, 8, 10]
+        run_notes = []
+        for oct_i in range(3):
+            for iv in intervals:
+                m = 40 + root_off + 12 * oct_i + iv
+                if MIDI_MIN <= m <= MIDI_MAX:
+                    # Pick natural guitar string for pitch m
+                    cand_s = [s for s in range(6) if 0 <= (m - OPEN_MIDI[s]) <= 15]
+                    if cand_s:
+                        s_pick = cand_s[min(len(cand_s) - 1, max(0, len(cand_s) // 2))]
+                        run_notes.append((m, s_pick))
+        idx_r = int(rng.integers(0, max(1, len(run_notes) // 2)))
+        direction = 1 if rng.random() < 0.6 else -1
+        pedal_note = (OPEN_MIDI[int(rng.integers(0, 3))], int(rng.integers(0, 3)))
+        pedal_note = (OPEN_MIDI[pedal_note[1]], pedal_note[1])
+        beat = 0
+        while t < chunk_sec - 0.08 and run_notes:
+            m, s = run_notes[idx_r]
+            _pluck(t, m, s, float(rng.uniform(-8.5, 1.0)), flesh_soft=(rng.random() < 0.45))
+            if beat % 8 == 0 and rng.random() < 0.45 and pedal_note[1] != s:
+                _pluck(t + float(rng.uniform(0.0, 0.005)), pedal_note[0], pedal_note[1], float(rng.uniform(-4.0, 0.5)), flesh_soft=True)
+            if rng.random() < 0.14 or idx_r <= 0 or idx_r >= len(run_notes) - 1:
+                direction = 1 if idx_r <= 0 else (-1 if idx_r >= len(run_notes) - 1 else -direction)
+            idx_r = int(np.clip(idx_r + direction * int(rng.choice([1, 1, 1, 2])), 0, len(run_notes) - 1))
+            t += step * float(rng.uniform(0.93, 1.07))
+            beat += 1
 
     else:  # pinch_groove
         step = float(rng.uniform(0.090, 0.148))
