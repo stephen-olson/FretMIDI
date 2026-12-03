@@ -3,79 +3,83 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-<title>FretMIDI — Studio Guitar Synth &amp; Harmonizer</title>
-<meta name="description" content="Real-time local WebAssembly guitar-to-MIDI engine with live waveforms, layered studio synths, polyphonic harmonizer, and speaker-safe acoustic mic anti-feedback." />
-<meta name="theme-color" content="#FAF9F5" id="metaThemeColor" />
+<title>Felt — Studio Guitar Synth &amp; Harmonizer</title>
+<meta name="description" content="Felt: local WebAssembly guitar-to-MIDI instrument with layered studio synths, honest real-time oscilloscope, 2D XY effects, polyphonic harmonizer, and speaker-safe acoustic mic anti-feedback." />
+<meta name="theme-color" content="#ECEBE5" id="metaThemeColor" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-<meta name="apple-mobile-web-app-title" content="FretMIDI" />
+<meta name="apple-mobile-web-app-title" content="Felt" />
 <link rel="manifest" href="manifest.json" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23FAF9F5'/%3E%3Crect x='24' y='24' width='464' height='464' rx='76' fill='%23FFFFFF' stroke='%2322211F' stroke-width='10'/%3E%3Cpath d='M86 300 C150 300 176 188 242 188 C308 188 334 276 426 234' fill='none' stroke='%23826BC8' stroke-width='18' stroke-linecap='round' opacity='0.82'/%3E%3Cpath d='M86 334 C158 334 180 232 248 232 C316 232 338 320 426 280' fill='none' stroke='%233D8B68' stroke-width='24' stroke-linecap='round'/%3E%3Ccircle cx='426' cy='280' r='14' fill='%23181715'/%3E%3Ccircle cx='426' cy='234' r='10' fill='%23826BC8'/%3E%3C/svg%3E" />
-<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23FAF9F5'/%3E%3Crect x='24' y='24' width='464' height='464' rx='76' fill='%23FFFFFF' stroke='%2322211F' stroke-width='10'/%3E%3Cpath d='M86 300 C150 300 176 188 242 188 C308 188 334 276 426 234' fill='none' stroke='%23826BC8' stroke-width='18' stroke-linecap='round' opacity='0.82'/%3E%3Cpath d='M86 334 C158 334 180 232 248 232 C316 232 338 320 426 280' fill='none' stroke='%233D8B68' stroke-width='24' stroke-linecap='round'/%3E%3Ccircle cx='426' cy='280' r='14' fill='%23181715'/%3E%3Ccircle cx='426' cy='234' r='10' fill='%23826BC8'/%3E%3C/svg%3E" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23F6F5F0'/%3E%3Crect x='24' y='24' width='464' height='464' rx='72' fill='%23FFFFFF' stroke='%231E1D1B' stroke-width='12'/%3E%3Ccircle cx='396' cy='116' r='30' fill='%23E8502A'/%3E%3Cpath d='M84 304 C150 304 176 196 244 196 C312 196 336 284 428 242' fill='none' stroke='%237C64C8' stroke-width='16' stroke-linecap='round' opacity='0.78'/%3E%3Cpath d='M84 338 C156 338 180 236 248 236 C316 236 340 326 428 286' fill='none' stroke='%232A8C62' stroke-width='24' stroke-linecap='round'/%3E%3Ccircle cx='428' cy='286' r='14' fill='%231E1D1B'/%3E%3C/svg%3E" />
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23F6F5F0'/%3E%3Crect x='24' y='24' width='464' height='464' rx='72' fill='%23FFFFFF' stroke='%231E1D1B' stroke-width='12'/%3E%3Ccircle cx='396' cy='116' r='30' fill='%23E8502A'/%3E%3Cpath d='M84 304 C150 304 176 196 244 196 C312 196 336 284 428 242' fill='none' stroke='%237C64C8' stroke-width='16' stroke-linecap='round' opacity='0.78'/%3E%3Cpath d='M84 338 C156 338 180 236 248 236 C316 236 340 326 428 286' fill='none' stroke='%232A8C62' stroke-width='24' stroke-linecap='round'/%3E%3Ccircle cx='428' cy='286' r='14' fill='%231E1D1B'/%3E%3C/svg%3E" />
 <script>
 (() => {
   try {
-    const t = localStorage.getItem('fretmidi-theme');
-    if (t === 'ink') {
+    if (localStorage.getItem('felt-theme') === 'ink') {
       document.documentElement.setAttribute('data-theme', 'ink');
       const m = document.getElementById('metaThemeColor');
-      if (m) m.setAttribute('content', '#121210');
+      if (m) m.setAttribute('content', '#0D0D0C');
     }
   } catch (_) {}
 })();
 </script>
 <style>
   :root {
-    --bg: #FAF9F5;
-    --surface: #FFFFFF;
-    --recessed: #F3F0EA;
-    --ink: #181715;
-    --ink-soft: #4A4741;
-    --muted: #706C64;
-    --border: #22211F;
-    --grid: #E2DFD7;
-    --grid-soft: #EFECE5;
+    --page: #ECEBE5;
+    --chassis: #F6F5F0;
+    --bay: #ECEAE3;
+    --screen: #FFFFFF;
+    --cap: #FAF9F6;
+    --ink: #1B1A18;
+    --ink-soft: #4D4B45;
+    --muted: #7A776F;
+    --border: #1E1D1B;
+    --hair: #D9D6CD;
+    --hair-soft: #E8E5DC;
 
-    --sage: #3D8B68;
-    --sage-tint: #DFF0E7;
-    --periwinkle: #5874E6;
-    --periwinkle-tint: #DCE4FF;
-    --ochre: #D99B38;
-    --ochre-tint: #FDEAC0;
-    --terracotta: #C96444;
-    --terracotta-tint: #F6E0D8;
-    --iris: #826BC8;
-    --iris-tint: #EAE4FA;
+    /* Teenage Engineering OP-1 Field Matte Industrial Accents */
+    --vermilion: #E8502A;
+    --vermilion-tint: rgba(232, 80, 42, 0.13);
+    --sage: #2A8C62;
+    --sage-tint: rgba(42, 140, 98, 0.13);
+    --cobalt: #3562DC;
+    --cobalt-tint: rgba(53, 98, 220, 0.14);
+    --ochre: #D49428;
+    --ochre-tint: rgba(212, 148, 40, 0.16);
+    --iris: #7C64C8;
+    --iris-tint: rgba(124, 100, 200, 0.15);
 
-    --serif: "Newsreader", Baskerville, "New York", Georgia, "Times New Roman", serif;
-    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", system-ui, sans-serif;
-    --mono: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+    --display: "Space Grotesk", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
 
   html[data-theme="ink"] {
-    --bg: #121210;
-    --surface: #191917;
-    --recessed: #22211E;
-    --ink: #F2EFE8;
-    --ink-soft: #C6C1B7;
-    --muted: #8F8B81;
-    --border: #383630;
-    --grid: #292722;
-    --grid-soft: #21201C;
+    --page: #0D0D0C;
+    --chassis: #151513;
+    --bay: #1D1C1A;
+    --screen: #10100F;
+    --cap: #201F1D;
+    --ink: #F2F0E8;
+    --ink-soft: #C4C0B6;
+    --muted: #848078;
+    --border: #36342F;
+    --hair: #2A2824;
+    --hair-soft: #21201D;
 
-    --sage: #58B088;
-    --sage-tint: rgba(88, 176, 136, 0.18);
-    --periwinkle: #7E96F2;
-    --periwinkle-tint: rgba(126, 150, 242, 0.22);
-    --ochre: #E6B156;
-    --ochre-tint: rgba(230, 177, 86, 0.22);
-    --terracotta: #DF7B5B;
-    --terracotta-tint: rgba(223, 123, 91, 0.20);
-    --iris: #A58FE4;
-    --iris-tint: rgba(165, 143, 228, 0.20);
+    --vermilion: #F0613C;
+    --vermilion-tint: rgba(240, 97, 60, 0.18);
+    --sage: #44AD7E;
+    --sage-tint: rgba(68, 173, 126, 0.18);
+    --cobalt: #5F86F0;
+    --cobalt-tint: rgba(95, 134, 240, 0.20);
+    --ochre: #E6AD46;
+    --ochre-tint: rgba(230, 173, 70, 0.20);
+    --iris: #9E88E2;
+    --iris-tint: rgba(158, 136, 226, 0.20);
   }
 
   * {
@@ -86,14 +90,14 @@
   }
 
   html, body {
-    background: var(--bg);
+    background: var(--page);
     color: var(--ink);
     font-family: var(--sans);
     min-height: 100vh;
     min-height: 100dvh;
     -webkit-font-smoothing: antialiased;
     overflow-x: hidden;
-    transition: background-color 0.2s ease, color 0.2s ease;
+    transition: background-color 0.18s ease, color 0.18s ease;
   }
 
   body {
@@ -101,244 +105,261 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: max(22px, env(safe-area-inset-top)) 16px max(22px, env(safe-area-inset-bottom));
+    padding: max(20px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom));
   }
 
   .shell {
     width: 100%;
-    max-width: 890px;
+    max-width: 904px;
     min-width: 0;
   }
 
-  /* ---- Architectural Studio Frame ---- */
-  .instrument {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 3px;
+  /* ---- OP-1 Field Matte Bone-Aluminum Instrument Chassis ---- */
+  .chassis {
     width: 100%;
     max-width: 100%;
     min-width: 0;
-    position: relative;
+    background: var(--chassis);
+    border: 1.5px solid var(--border);
+    border-radius: 7px;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.55) inset, 0 16px 40px rgba(20, 19, 16, 0.07);
     overflow: hidden;
+    position: relative;
+  }
+  html[data-theme="ink"] .chassis {
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 20px 50px rgba(0, 0, 0, 0.45);
   }
 
-  /* ---- Header Bar (Guitarcatcher gallery calm) ---- */
-  .inst-head {
+  /* ---- Top Hardware Deck Bar ---- */
+  .deck-head {
     display: grid;
-    grid-template-columns: auto minmax(180px, 310px) auto;
+    grid-template-columns: auto minmax(190px, 326px) auto;
     align-items: center;
     justify-content: space-between;
-    gap: 14px;
-    padding: 13px 18px 12px;
-    border-bottom: 1px solid var(--grid);
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--hair);
+    background: var(--chassis);
     min-width: 0;
   }
 
+  .brand-lock {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    user-select: none;
+  }
+  .brand-led {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--vermilion);
+    flex-shrink: 0;
+  }
   .wordmark {
-    font-family: var(--serif);
-    font-size: 1.72rem;
-    font-weight: 600;
-    letter-spacing: -0.025em;
+    font-family: var(--display);
+    font-size: 1.48rem;
+    font-weight: 700;
+    letter-spacing: -0.045em;
     line-height: 1;
     color: var(--ink);
-    user-select: none;
-    white-space: nowrap;
+  }
+  .unit-code {
+    font-family: var(--mono);
+    font-size: 0.6rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    padding: 2px 5px;
+    border: 1px solid var(--hair);
+    border-radius: 3px;
+    background: var(--bay);
+    text-transform: uppercase;
   }
 
-  /* Centered hairline preset bar: ← still water → */
+  /* Machined Cartridge Preset Display */
   .preset-wrap {
     position: relative;
     width: 100%;
+    min-width: 0;
   }
-
   .preset-bar {
     display: grid;
-    grid-template-columns: 32px minmax(0, 1fr) 32px;
+    grid-template-columns: 30px minmax(0, 1fr) 30px;
     align-items: center;
     height: 32px;
+    background: var(--screen);
     border: 1px solid var(--border);
-    background: var(--surface);
-    border-radius: 2px;
+    border-radius: 4px;
+    overflow: hidden;
   }
-
   .preset-arrow {
     height: 100%;
     background: transparent;
     border: none;
     color: var(--ink-soft);
-    font-size: 0.88rem;
+    font-family: var(--mono);
+    font-size: 0.82rem;
     cursor: pointer;
     display: grid;
     place-items: center;
-    transition: color 0.12s, background 0.12s;
+    transition: background 0.1s, color 0.1s;
   }
-  .preset-arrow:hover {
-    background: var(--recessed);
-    color: var(--ink);
-  }
+  .preset-arrow:hover { background: var(--bay); color: var(--ink); }
 
   .preset-btn {
     height: 100%;
     background: transparent;
     border: none;
-    border-left: 1px solid var(--grid);
-    border-right: 1px solid var(--grid);
+    border-left: 1px solid var(--hair);
+    border-right: 1px solid var(--hair);
     color: var(--ink);
-    font-family: var(--serif);
-    font-size: 0.94rem;
-    font-weight: 400;
-    letter-spacing: 0.005em;
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    font-weight: 500;
+    letter-spacing: 0.01em;
     cursor: pointer;
-    padding: 0 10px;
+    padding: 0 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    transition: background 0.12s;
   }
-  .preset-btn:hover { background: var(--recessed); }
-  .preset-btn.edited { font-style: italic; }
+  .preset-btn:hover { background: var(--bay); }
+  .preset-idx { color: var(--vermilion); font-weight: 600; }
+  .preset-btn.edited .preset-title::after { content: " *"; color: var(--vermilion); }
 
   .preset-menu {
     position: absolute;
     top: calc(100% + 4px);
     left: 0;
     right: 0;
-    background: var(--surface);
+    background: var(--screen);
     border: 1px solid var(--border);
-    border-radius: 2px;
+    border-radius: 4px;
     z-index: 40;
     display: none;
     padding: 4px 0;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.09);
   }
   .preset-menu.open { display: block; }
   .preset-item {
     width: 100%;
     background: transparent;
     border: none;
-    padding: 7px 12px;
+    padding: 7px 11px;
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 10px;
-    text-align: left;
+    gap: 8px;
     cursor: pointer;
     color: var(--ink);
-    transition: background 0.1s;
+    font-family: var(--mono);
+    font-size: 0.72rem;
   }
-  .preset-item:hover { background: var(--recessed); }
-  .preset-item.active { background: var(--recessed); }
-  .preset-item-name {
-    font-family: var(--serif);
-    font-size: 0.92rem;
-    color: var(--ink);
-  }
-  .preset-item.active .preset-item-name::before {
-    content: "\2022\00A0";
-    color: var(--sage);
-  }
-  .preset-item-sub {
-    font-size: 0.68rem;
-    color: var(--muted);
-    letter-spacing: 0.01em;
-    white-space: nowrap;
-  }
+  .preset-item:hover, .preset-item.active { background: var(--bay); }
+  .preset-item-left { display: flex; align-items: baseline; gap: 7px; }
+  .preset-item-num { color: var(--muted); font-size: 0.64rem; }
+  .preset-item.active .preset-item-num { color: var(--vermilion); font-weight: 600; }
+  .preset-item-sub { font-family: var(--sans); font-size: 0.65rem; color: var(--muted); }
 
-  /* Header right minimal actions */
+  /* Hardware Keycap Actions */
   .head-actions {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
   }
-
-  .hbtn {
+  .kbtn {
     height: 32px;
     padding: 0 11px;
     border: 1px solid var(--border);
-    border-radius: 2px;
-    background: var(--surface);
+    border-radius: 4px;
+    background: var(--cap);
     color: var(--ink);
-    font-family: var(--sans);
-    font-size: 0.74rem;
+    font-family: var(--mono);
+    font-size: 0.68rem;
     font-weight: 500;
-    letter-spacing: 0.01em;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
     white-space: nowrap;
-    transition: background 0.14s, color 0.14s, border-color 0.14s;
+    box-shadow: 0 1px 0 var(--hair);
+    transition: background 0.12s, color 0.12s, border-color 0.12s, transform 0.06s;
     user-select: none;
   }
-  .hbtn:hover { background: var(--recessed); }
+  .kbtn:hover { background: var(--bay); }
+  .kbtn:active { transform: translateY(1px); }
 
-  .hbtn-start {
+  .kbtn-start {
     background: var(--ink);
-    color: var(--bg);
+    color: var(--chassis);
     border-color: var(--ink);
-    padding: 0 14px;
-    font-weight: 500;
+    padding: 0 13px;
+    font-weight: 600;
   }
-  .hbtn-start:hover { opacity: 0.88; background: var(--ink); }
-  .hbtn-start.live {
-    background: var(--sage);
-    border-color: var(--sage);
+  .kbtn-start:hover { background: var(--ink); opacity: 0.9; }
+  .kbtn-start.live {
+    background: var(--vermilion);
+    border-color: var(--vermilion);
     color: #FFFFFF;
   }
-  .hbtn-start.live:hover { background: var(--sage); opacity: 0.92; }
-
-  .hbtn-quiet {
-    border-color: transparent;
-    color: var(--ink-soft);
-    padding: 0 7px;
-  }
-  .hbtn-quiet:hover {
-    background: var(--recessed);
-    color: var(--ink);
-  }
-  .hbtn-quiet.active {
-    color: var(--sage);
-    background: var(--sage-tint);
-    border-color: var(--sage);
-  }
-
-  .hbtn-icon {
-    width: 32px;
-    padding: 0;
-    font-size: 0.88rem;
-    border-color: var(--grid);
-    color: var(--ink-soft);
-  }
-  .hbtn-icon:hover { border-color: var(--border); color: var(--ink); }
-
-  .live-pip {
+  .kbtn-start .led-pip {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: currentColor;
-    flex-shrink: 0;
+    background: var(--vermilion);
   }
-  .hbtn-start:not(.live) .live-pip { display: none; }
+  .kbtn-start.live .led-pip { background: #FFFFFF; }
 
-  /* ---- Upper Hero Stage (Guitarcatcher 3-Column Architectural Rhythm) ---- */
-  .upper-stage {
+  .kbtn-quiet {
+    border-color: var(--hair);
+    background: var(--bay);
+    color: var(--ink-soft);
+    box-shadow: none;
+  }
+  .kbtn-quiet:hover { border-color: var(--border); color: var(--ink); }
+  .kbtn-quiet.active {
+    background: var(--sage-tint);
+    border-color: var(--sage);
+    color: var(--sage);
+  }
+  .kbtn-icon {
+    width: 32px;
+    padding: 0;
+    font-size: 0.85rem;
+  }
+
+  /* ---- Upper Hardware Deck (Left Input/Gate Bay | Center 01 PITCH Screen | Right Encoders) ---- */
+  .upper-deck {
     display: grid;
-    grid-template-columns: 122px minmax(0, 1fr) 152px;
-    gap: 14px;
+    grid-template-columns: 142px minmax(0, 1fr) 168px;
+    gap: 12px;
     align-items: stretch;
-    padding: 15px 18px 13px;
-    border-bottom: 1px solid var(--border);
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--hair);
+    min-width: 0;
   }
 
-  /* Left: Input Circular Dial + Sweet Spot Meter + 1-tap Mic Picker */
-  .stage-left {
+  .bay-card {
+    background: var(--bay);
+    border: 1px solid var(--hair);
+    border-radius: 5px;
+    padding: 10px 10px 8px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
+    min-width: 0;
   }
 
-  .left-meters {
+  .bay-top-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -346,101 +367,102 @@
     flex: 1;
   }
 
-  /* Circular Hairline Rotary Dial */
-  .dial-col {
+  /* Machined Teenage Engineering Rotary Encoder */
+  .enc-col {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 4px;
     user-select: none;
   }
-
-  .micro-lbl {
-    font-size: 0.67rem;
-    font-weight: 500;
-    letter-spacing: 0.03em;
+  .enc-lbl {
+    font-family: var(--mono);
+    font-size: 0.58rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
     color: var(--muted);
-    text-transform: lowercase;
-    line-height: 1.1;
-    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .enc-lbl i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    display: inline-block;
   }
 
   .dial {
     position: relative;
-    width: 66px;
-    height: 66px;
+    width: 62px;
+    height: 62px;
     cursor: ns-resize;
     touch-action: none;
     outline: none;
     border-radius: 50%;
   }
-  .dial:focus-visible {
-    box-shadow: 0 0 0 2px var(--sage);
-  }
-  .dial svg {
-    width: 100%;
-    height: 100%;
-    display: block;
-    overflow: visible;
-  }
-  .dial-ring {
-    fill: var(--surface);
+  .dial:focus-visible { box-shadow: 0 0 0 2px var(--vermilion); }
+  .dial svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .enc-ticks { stroke: var(--muted); stroke-width: 0.9; opacity: 0.55; }
+  .enc-track { fill: none; stroke: var(--hair); stroke-width: 2.4; stroke-linecap: round; }
+  .enc-arc { fill: none; stroke-width: 2.6; stroke-linecap: round; }
+  .enc-arc.sage { stroke: var(--sage); }
+  .enc-arc.cobalt { stroke: var(--cobalt); }
+  .enc-arc.iris { stroke: var(--iris); }
+  .enc-cap {
+    fill: var(--cap);
     stroke: var(--border);
-    stroke-width: 1;
+    stroke-width: 1.1;
   }
-  .dial-track {
+  .enc-cap-inner {
     fill: none;
-    stroke: var(--grid);
-    stroke-width: 1.5;
-    stroke-linecap: round;
+    stroke: var(--hair);
+    stroke-width: 0.8;
   }
-  .dial-arc {
-    fill: none;
-    stroke: var(--sage);
-    stroke-width: 1.8;
-    stroke-linecap: round;
-  }
-  .dial-arc.iris { stroke: var(--iris); }
-  .dial-arc.ink { stroke: var(--ink); }
-  .dial-tick {
+  .enc-notch {
     stroke: var(--ink);
-    stroke-width: 1.3;
+    stroke-width: 2.1;
     stroke-linecap: round;
   }
-  .dial-val {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    font-family: var(--serif);
-    font-size: 0.78rem;
-    font-weight: 400;
+  .enc-val {
+    font-family: var(--mono);
+    font-size: 0.63rem;
+    font-weight: 500;
     color: var(--ink);
     font-variant-numeric: tabular-nums;
-    pointer-events: none;
     letter-spacing: -0.01em;
+    line-height: 1;
   }
 
-  /* Slender Vertical Sweet Spot Level Bar */
+  /* Vertical Sweet Spot Level Bar + Draggable Vermilion Noise Gate */
   .vmeter {
     display: flex;
     align-items: center;
     gap: 5px;
-    height: 94px;
+    height: 92px;
     user-select: none;
   }
   .vmeter-track-wrap {
     position: relative;
-    width: 10px;
+    width: 16px;
     height: 100%;
+    cursor: ns-resize;
+    touch-action: none;
+    outline: none;
+    display: flex;
+    justify-content: center;
+  }
+  .vmeter-track-wrap:focus-visible .vmeter-track {
+    box-shadow: 0 0 0 2px var(--vermilion);
   }
   .vmeter-track {
     position: relative;
     width: 10px;
     height: 100%;
-    background: var(--surface);
+    background: var(--screen);
     border: 1px solid var(--border);
-    border-radius: 1px;
+    border-radius: 2px;
     overflow: hidden;
   }
   .vmeter-fill {
@@ -450,9 +472,9 @@
     bottom: 0;
     height: 0%;
     background: var(--sage);
-    transition: height 32ms linear, background-color 120ms linear;
+    transition: height 30ms linear, background-color 110ms linear;
   }
-  .vmeter.hot .vmeter-fill { background: var(--terracotta); }
+  .vmeter.hot .vmeter-fill { background: var(--vermilion); }
   .vmeter-peak {
     position: absolute;
     left: 0;
@@ -461,68 +483,99 @@
     bottom: 0%;
     background: var(--ink);
     opacity: 0;
-    transition: bottom 40ms linear, opacity 180ms;
   }
-  /* Sweet spot spans -28 dB (56.9%) to -10 dB (84.6%) on [-65, 0] dB */
+  /* Draggable Vermilion Gate Line on [-75, 0] dB scale */
+  .meter-gate-line {
+    position: absolute;
+    left: 0;
+    right: -1px;
+    bottom: 22.7%;
+    height: 2px;
+    background: var(--vermilion);
+    pointer-events: none;
+    z-index: 3;
+  }
+  .meter-gate-line::before {
+    content: "";
+    position: absolute;
+    left: -3px;
+    top: -3.5px;
+    width: 0;
+    height: 0;
+    border-top: 4.5px solid transparent;
+    border-bottom: 4.5px solid transparent;
+    border-left: 5px solid var(--vermilion);
+  }
+  /* Sweet spot spans -28 dB (62.7%) to -10 dB (86.7%) on [-75, 0] dB */
   .sweet-bracket {
     position: absolute;
-    bottom: 56.9%;
-    height: 27.7%;
-    left: 11px;
+    bottom: 62.7%;
+    height: 24.0%;
+    left: 14px;
     width: 4px;
     border-top: 1px solid var(--border);
     border-right: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
     pointer-events: none;
-    opacity: 0.55;
-    transition: border-color 0.14s, opacity 0.14s;
+    opacity: 0.45;
   }
-  .vmeter.in-sweet .sweet-bracket {
-    border-color: var(--sage);
-    opacity: 1;
-  }
+  .vmeter.in-sweet .sweet-bracket { border-color: var(--sage); opacity: 1; }
   .vmeter-meta {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     height: 100%;
-    padding: 4px 0 2px;
+    padding: 2px 0;
   }
   .sweet-lbl {
-    font-size: 0.56rem;
-    line-height: 1.1;
+    font-family: var(--mono);
+    font-size: 0.5rem;
+    line-height: 1.15;
     color: var(--muted);
-    letter-spacing: 0.02em;
-    text-transform: lowercase;
-    margin-top: 12px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin-top: 7px;
   }
   .vmeter.in-sweet .sweet-lbl { color: var(--sage); font-weight: 600; }
+  .vmeter-readouts { display: flex; flex-direction: column; gap: 2px; }
   .vmeter-db {
     font-family: var(--mono);
-    font-size: 0.58rem;
-    color: var(--muted);
+    font-size: 0.56rem;
+    color: var(--ink-soft);
     font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+  .vmeter-gate-db {
+    font-family: var(--mono);
+    font-size: 0.53rem;
+    font-weight: 600;
+    color: var(--vermilion);
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
   }
 
-  /* Quiet 1-tap Mic Picker tucked cleanly under input dial */
+  /* 1-Tap DJI Mic Selector inside Left Input Bay */
   .mic-inline {
     display: flex;
     align-items: center;
-    gap: 4px;
-    border-top: 1px solid var(--grid-soft);
-    padding-top: 6px;
+    gap: 5px;
+    background: var(--screen);
+    border: 1px solid var(--hair);
+    border-radius: 3px;
+    padding: 3px 6px;
+    min-width: 0;
   }
   .mic-dot {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--grid);
+    background: var(--hair);
     flex-shrink: 0;
-    transition: background 0.15s;
+    transition: background 0.14s;
   }
   .mic-dot.on { background: var(--sage); }
   .mic-dot.loading { background: var(--ochre); }
-  .mic-dot.error { background: var(--terracotta); }
+  .mic-dot.error { background: var(--vermilion); }
 
   .micro-select {
     flex: 1;
@@ -531,12 +584,11 @@
     -webkit-appearance: none;
     background: transparent;
     border: none;
-    color: var(--ink-soft);
-    font-family: var(--sans);
-    font-size: 0.67rem;
-    font-weight: 500;
+    color: var(--ink);
+    font-family: var(--mono);
+    font-size: 0.61rem;
     cursor: pointer;
-    padding: 2px 10px 2px 0;
+    padding: 1px 11px 1px 0;
     text-overflow: ellipsis;
     overflow: hidden;
     white-space: nowrap;
@@ -545,91 +597,95 @@
     background-size: 3.5px 3.5px, 3.5px 3.5px;
     background-repeat: no-repeat;
   }
-  .micro-select:focus { outline: none; color: var(--ink); }
+  .micro-select:focus { outline: none; }
 
-  /* Center: Crisp 1px Hero Waveform + Pitch & Harmony Canvas */
+  /* Center: 01 / PITCH Screen */
   .stage-center {
     display: flex;
     flex-direction: column;
     min-width: 0;
+    gap: 6px;
   }
-
-  .hero-canvas-frame {
+  .screen-frame {
     position: relative;
-    height: 158px;
-    background: var(--surface);
+    height: 162px;
+    background: var(--screen);
     border: 1px solid var(--border);
-    border-radius: 1px;
+    border-radius: 4px;
     overflow: hidden;
   }
+  canvas#pitchCanvas { width: 100%; height: 100%; display: block; }
 
-  canvas#pitchCanvas {
-    width: 100%;
-    height: 100%;
-    display: block;
-  }
-
-  /* Editorial Serif ChordLab Floating Overlay */
-  .chord-hero {
-    position: absolute;
-    top: 8px;
-    left: 11px;
-    pointer-events: none;
-    display: flex;
-    align-items: baseline;
-    gap: 7px;
-    padding: 2px 7px 2px 4px;
-    background: color-mix(in srgb, var(--surface) 84%, transparent);
-    border-radius: 2px;
-    opacity: 0;
-    transform: translateY(-2px);
-    transition: opacity 0.14s ease, transform 0.14s ease;
-    max-width: calc(100% - 170px);
-  }
-  .chord-hero.show { opacity: 1; transform: translateY(0); }
-  .chord-hero.fading { opacity: 0.45; }
-  .chord-hero-name {
-    font-family: var(--serif);
-    font-size: clamp(1.32rem, 2.5vw, 1.82rem);
-    font-weight: 500;
-    letter-spacing: -0.02em;
-    line-height: 1.05;
-    color: var(--ink);
-    white-space: nowrap;
-  }
-  .chord-hero-sub {
-    font-size: 0.64rem;
-    font-weight: 500;
-    letter-spacing: 0.03em;
-    text-transform: lowercase;
-    color: var(--sage);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  /* Whisper-clean top-right corner controls inside hero canvas */
-  .canvas-corner {
+  .screen-idx {
     position: absolute;
     top: 7px;
+    left: 9px;
+    font-family: var(--mono);
+    font-size: 0.56rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    text-transform: uppercase;
+    pointer-events: none;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .screen-idx b { color: var(--vermilion); font-weight: 600; }
+
+  /* Top-Right Overlay: Bold Chord + Key Sync + Rec */
+  .screen-hud-tr {
+    position: absolute;
+    top: 6px;
     right: 8px;
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     z-index: 4;
+  }
+
+  .chord-badge {
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    padding: 1px 6px;
+    background: color-mix(in srgb, var(--screen) 88%, transparent);
+    border-radius: 3px;
+    opacity: 0;
+    transition: opacity 0.14s ease;
+    pointer-events: none;
+  }
+  .chord-badge.show { opacity: 1; }
+  .chord-badge.fading { opacity: 0.42; }
+  .chord-name {
+    font-family: var(--display);
+    font-size: 1.24rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    color: var(--ink);
+  }
+  .chord-sub {
+    font-family: var(--mono);
+    font-size: 0.55rem;
+    letter-spacing: 0.03em;
+    color: var(--sage);
+    text-transform: uppercase;
   }
 
   .tiny-act {
     height: 22px;
     padding: 0 7px;
-    border: 1px solid var(--grid);
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    border: 1px solid var(--hair);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--screen) 92%, transparent);
     color: var(--muted);
-    font-family: var(--sans);
-    font-size: 0.64rem;
+    font-family: var(--mono);
+    font-size: 0.59rem;
     font-weight: 500;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
@@ -638,51 +694,42 @@
     transition: border-color 0.12s, color 0.12s, background 0.12s;
   }
   .tiny-act:hover:not(:disabled) { border-color: var(--border); color: var(--ink); }
-  .tiny-act:disabled { opacity: 0.42; cursor: default; }
+  .tiny-act:disabled { opacity: 0.45; cursor: default; }
   .tiny-act.key-ready {
     border-color: var(--iris);
     color: var(--iris);
-    background: color-mix(in srgb, var(--iris-tint) 70%, var(--surface));
+    background: color-mix(in srgb, var(--iris-tint) 65%, var(--screen));
   }
   .tiny-act.key-synced {
     border-color: var(--sage);
     color: var(--sage);
-    background: color-mix(in srgb, var(--sage-tint) 75%, var(--surface));
+    background: color-mix(in srgb, var(--sage-tint) 70%, var(--screen));
   }
   .tiny-act.recording {
-    border-color: var(--terracotta);
-    color: var(--terracotta);
-    background: color-mix(in srgb, var(--terracotta-tint) 85%, var(--surface));
+    border-color: var(--vermilion);
+    color: var(--vermilion);
+    background: color-mix(in srgb, var(--vermilion-tint) 85%, var(--screen));
   }
-  .tiny-act.export-ready {
-    border-color: var(--sage);
-    color: var(--sage);
-  }
+  .tiny-act.export-ready { border-color: var(--sage); color: var(--sage); }
   .rec-dot {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--terracotta);
+    background: var(--vermilion);
     flex-shrink: 0;
   }
-  .tiny-act.recording .rec-dot {
-    animation: gentleBlink 1.1s ease-in-out infinite;
-  }
-  @keyframes gentleBlink {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.25; }
-  }
 
-  /* Quiet 18px caption strip right under hero canvas */
-  .canvas-foot {
+  /* Caption strip right under 01 PITCH screen: fret BEFORE keys */
+  .screen-foot {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-top: 6px;
     min-height: 18px;
-    font-size: 0.66rem;
+    font-family: var(--mono);
+    font-size: 0.61rem;
     color: var(--muted);
+    padding: 0 2px;
   }
   .foot-left {
     display: flex;
@@ -700,166 +747,138 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    font-family: var(--mono);
-    font-size: 0.64rem;
     white-space: nowrap;
   }
   .note-tag { color: var(--sage); font-weight: 600; }
   .note-tag.harm { color: var(--iris); font-weight: 500; }
-  .wake-tag {
-    display: none;
-    color: var(--sage);
-    font-size: 0.62rem;
-    letter-spacing: 0.02em;
-  }
+  .wake-tag { display: none; color: var(--sage); }
   .wake-tag.on { display: inline; }
 
   .foot-toggles {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     flex-shrink: 0;
   }
   .link-toggle {
     background: none;
     border: none;
-    padding: 0;
-    font-family: var(--sans);
-    font-size: 0.67rem;
+    padding: 1px 0;
+    font-family: var(--mono);
+    font-size: 0.62rem;
     font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
     color: var(--muted);
     cursor: pointer;
-    letter-spacing: 0.02em;
-    border-bottom: 1px solid transparent;
+    border-bottom: 1.5px solid transparent;
     transition: color 0.12s, border-color 0.12s;
   }
   .link-toggle:hover { color: var(--ink); }
-  .link-toggle.active {
-    color: var(--ink);
-    border-bottom-color: var(--ink);
-  }
-  .link-toggle.safe-on {
-    color: var(--sage);
-    border-bottom-color: var(--sage);
-  }
+  .link-toggle.active { color: var(--ink); border-bottom-color: var(--vermilion); }
+  .link-toggle.safe-on { color: var(--sage); border-bottom-color: var(--sage); }
+  .sep-slash { color: var(--hair); user-select: none; }
 
-  /* Right: Mix & Harm Circular Dials + Whisper-Clean Speaker-Safe Toggle */
-  .stage-right {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px;
-  }
+  /* Right Encoder Bay */
   .right-dials {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 12px;
+    justify-content: space-around;
+    gap: 8px;
     flex: 1;
   }
-  .right-foot {
+  .bay-foot {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    width: 100%;
-    border-top: 1px solid var(--grid-soft);
+    border-top: 1px solid var(--hair);
     padding-top: 6px;
-    font-size: 0.66rem;
-    color: var(--muted);
   }
-  .sep-slash { color: var(--grid); user-select: none; }
 
-  /* ---- Hidden-by-Default Collapsible Keyboard & Fretboard Drawers ---- */
+  /* ---- Hidden-by-Default Collapsible Fretboard & Keyboard Drawers ---- */
   .opt-drawer {
     display: none;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface);
-    padding: 10px 18px 12px;
+    border-bottom: 1px solid var(--hair);
+    background: var(--bay);
+    padding: 10px 16px 12px;
   }
   .opt-drawer.open { display: block; }
   .opt-drawer-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 7px;
-    font-size: 0.66rem;
+    margin-bottom: 6px;
+    font-family: var(--mono);
+    font-size: 0.6rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     color: var(--muted);
   }
-  .legend-inline {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .leg-dot {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .leg-dot i {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    display: inline-block;
-  }
+  .legend-inline { display: flex; align-items: center; gap: 10px; }
+  .leg-dot { display: inline-flex; align-items: center; gap: 4px; }
+  .leg-dot i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
   .piano-wrap {
     height: 48px;
     border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: 3px;
+    background: var(--screen);
     overflow: hidden;
   }
   canvas#pianoCanvas { width: 100%; height: 100%; display: block; }
-
   .fb-canvas-wrap {
-    height: 106px;
+    height: 104px;
     border: 1px solid var(--border);
-    background: var(--surface);
+    border-radius: 3px;
+    background: var(--screen);
     overflow: hidden;
   }
   canvas#fretboard { width: 100%; height: 100%; display: block; }
 
-  /* ---- Lower Split: Left (Voices Waveform + Harmonizer) | Right (3×2 Graphic-Art Squares) ---- */
-  .lower-grid {
+  /* ---- Lower Split: Left (Voices + Honest Scope + Harmonizer) | Right (6 True 2D XY FX Screens) ---- */
+  .lower-deck {
     display: grid;
-    grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.03fr) minmax(0, 1fr);
     min-width: 0;
   }
 
   .lower-left {
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--grid);
+    border-right: 1px solid var(--hair);
     min-width: 0;
   }
 
-  /* Lower-Left Top: Large Voices / Live Synth Waveform Panel */
-  .voices-panel {
-    padding: 13px 18px 14px;
-    border-bottom: 1px solid var(--grid);
+  /* Lower-Left Top: Voices + Honest Wet-Synth Oscilloscope */
+  .voices-bay {
+    padding: 13px 16px 14px;
+    border-bottom: 1px solid var(--hair);
     display: flex;
     flex-direction: column;
     gap: 9px;
     flex: 1;
     min-width: 0;
   }
-
   .mod-bar {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
   }
-  .mod-name {
-    font-family: var(--serif);
-    font-size: 0.88rem;
-    font-weight: 400;
+  .mod-tag {
+    font-family: var(--mono);
+    font-size: 0.62rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
     color: var(--ink);
-    letter-spacing: 0.005em;
   }
+  .mod-tag b { color: var(--sage); margin-right: 5px; }
+  .mod-tag.iris b { color: var(--iris); }
   .mod-sub {
-    font-size: 0.65rem;
+    font-family: var(--mono);
+    font-size: 0.6rem;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
@@ -867,87 +886,85 @@
   .voice-tabs {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 5px;
     flex-wrap: wrap;
   }
   .vtab {
-    background: none;
-    border: none;
-    padding: 1px 0 3px;
-    font-family: var(--sans);
-    font-size: 0.72rem;
-    font-weight: 500;
+    height: 23px;
+    padding: 0 8px;
+    border: 1px solid var(--hair);
+    border-radius: 3px;
+    background: var(--cap);
     color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.63rem;
+    font-weight: 500;
+    letter-spacing: 0.02em;
     cursor: pointer;
-    border-bottom: 1.5px solid transparent;
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    transition: color 0.12s, border-color 0.12s;
+    transition: border-color 0.12s, color 0.12s, background 0.12s;
   }
-  .vtab:hover { color: var(--ink); }
+  .vtab:hover { border-color: var(--border); color: var(--ink); }
   .vtab .vpip {
     width: 5px;
     height: 5px;
     border-radius: 50%;
-    background: var(--grid);
-    transition: background 0.12s;
+    background: var(--hair);
   }
   .vtab.active {
-    color: var(--ink);
-    border-bottom-color: var(--sage);
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--chassis);
   }
   .vtab.active .vpip { background: var(--sage); }
 
-  .voice-wave-box {
+  .scope-frame {
     position: relative;
-    height: 130px;
+    height: 132px;
     width: 100%;
-    background: var(--surface);
-    border: 1px solid var(--grid);
-    border-radius: 1px;
+    background: var(--screen);
+    border: 1px solid var(--border);
+    border-radius: 4px;
     overflow: hidden;
   }
-  canvas#voiceCanvas {
-    width: 100%;
-    height: 100%;
-    display: block;
-  }
-  .wave-caption {
+  canvas#voiceCanvas { width: 100%; height: 100%; display: block; }
+  .scope-caption {
     position: absolute;
     bottom: 6px;
     right: 8px;
     font-family: var(--mono);
-    font-size: 0.59rem;
+    font-size: 0.55rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
     color: var(--muted);
     pointer-events: none;
-    opacity: 0.85;
   }
 
-  /* Lower-Left Bottom: Compact Architectural Harmonizer Strip */
-  .harm-panel {
-    padding: 12px 18px 15px;
+  /* Lower-Left Bottom: Compact TE Harmonizer Module */
+  .harm-bay {
+    padding: 12px 16px 14px;
     display: flex;
     flex-direction: column;
     gap: 9px;
+    min-width: 0;
   }
-
   .harm-controls {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
   }
-
   .inline-sel {
     appearance: none;
     -webkit-appearance: none;
-    background: var(--surface);
-    border: 1px solid var(--grid);
-    border-radius: 2px;
+    background: var(--screen);
+    border: 1px solid var(--hair);
+    border-radius: 3px;
     color: var(--ink);
-    font-family: var(--sans);
-    font-size: 0.71rem;
+    font-family: var(--mono);
+    font-size: 0.66rem;
     font-weight: 500;
     height: 26px;
     padding: 0 20px 0 8px;
@@ -957,24 +974,22 @@
     background-size: 4px 4px, 4px 4px;
     background-repeat: no-repeat;
   }
-  .inline-sel:hover, .inline-sel:focus {
-    outline: none;
-    border-color: var(--border);
-  }
+  .inline-sel:hover, .inline-sel:focus { outline: none; border-color: var(--border); }
 
   .snap-mini {
     height: 26px;
     padding: 0 8px;
-    border: 1px solid var(--grid);
-    border-radius: 2px;
-    background: var(--surface);
+    border: 1px solid var(--hair);
+    border-radius: 3px;
+    background: var(--cap);
     color: var(--muted);
-    font-family: var(--sans);
-    font-size: 0.69rem;
+    font-family: var(--mono);
+    font-size: 0.62rem;
     font-weight: 500;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
     cursor: pointer;
     margin-left: auto;
-    transition: border-color 0.12s, color 0.12s, background 0.12s;
   }
   .snap-mini:hover { border-color: var(--border); color: var(--ink); }
   .snap-mini.active {
@@ -987,65 +1002,76 @@
     display: grid;
     grid-template-columns: repeat(8, minmax(0, 1fr));
     border: 1px solid var(--border);
-    border-radius: 1px;
+    border-radius: 4px;
     overflow: hidden;
+    background: var(--screen);
   }
   .int-btn {
     height: 30px;
     border: none;
-    border-right: 1px solid var(--grid);
-    background: var(--surface);
+    border-right: 1px solid var(--hair);
+    background: var(--screen);
     color: var(--ink-soft);
     font-family: var(--mono);
-    font-size: 0.69rem;
+    font-size: 0.66rem;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.12s, color 0.12s;
+    transition: background 0.1s, color 0.1s;
   }
   .int-btn:last-child { border-right: none; }
-  .int-btn:hover { background: var(--recessed); color: var(--ink); }
+  .int-btn:hover { background: var(--bay); color: var(--ink); }
   .int-btn.active {
     background: var(--ink);
-    color: var(--bg);
-    box-shadow: inset 0 2px 0 var(--iris);
+    color: var(--chassis);
+    box-shadow: inset 0 2.5px 0 var(--iris);
   }
 
-  /* Lower-Right: 3×2 Generative Graphic-Art XY Control Squares */
+  /* Lower-Right: 3x2 Teenage Engineering Modular 2D XY FX Screens */
   .lower-right {
-    padding: 13px 18px 15px;
+    padding: 13px 16px 14px;
     display: flex;
     flex-direction: column;
     justify-content: center;
+    background: var(--bay);
+    min-width: 0;
   }
-
   .art-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
+    gap: 10px;
   }
-
   .art-tile {
     display: flex;
     flex-direction: column;
     gap: 4px;
     user-select: none;
+    min-width: 0;
   }
-
   .art-head {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 4px;
+    padding: 0 1px;
   }
   .art-lbl {
-    font-family: var(--serif);
-    font-size: 0.78rem;
+    font-family: var(--mono);
+    font-size: 0.6rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     color: var(--ink);
-    letter-spacing: 0.005em;
+    white-space: nowrap;
+  }
+  .art-lbl i {
+    font-style: normal;
+    color: var(--muted);
+    margin-right: 3px;
+    font-weight: 500;
   }
   .art-val {
     font-family: var(--mono);
-    font-size: 0.61rem;
+    font-size: 0.59rem;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -1056,27 +1082,22 @@
     width: 100%;
     aspect-ratio: 1 / 1;
     border: 1px solid var(--border);
-    border-radius: 1px;
-    background: var(--surface);
-    cursor: grab;
+    border-radius: 4px;
+    background: var(--screen);
+    cursor: crosshair;
     touch-action: none;
     overflow: hidden;
     outline: none;
   }
-  .art-box:active { cursor: grabbing; }
-  .art-box:focus-visible { box-shadow: 0 0 0 2px var(--sage); }
-  .art-box canvas {
-    width: 100%;
-    height: 100%;
-    display: block;
-  }
+  .art-box:focus-visible { box-shadow: 0 0 0 2px var(--vermilion); }
+  .art-box canvas { width: 100%; height: 100%; display: block; }
 
-  /* ---- Collapsible Settings & Audio Setup Drawer ---- */
+  /* ---- Collapsible Settings Drawer ---- */
   .settings-drawer {
     display: none;
     border-top: 1px solid var(--border);
-    background: var(--recessed);
-    padding: 16px 18px 18px;
+    background: var(--bay);
+    padding: 14px 16px 16px;
   }
   .settings-drawer.open { display: block; }
 
@@ -1086,12 +1107,11 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-    padding: 10px 12px;
-    border: 1px solid var(--grid);
-    background: var(--surface);
-    border-radius: 2px;
-    margin-bottom: 14px;
-    transition: border-color 0.16s;
+    padding: 9px 11px;
+    border: 1px solid var(--hair);
+    background: var(--screen);
+    border-radius: 4px;
+    margin-bottom: 12px;
   }
   .safe-strip.active { border-color: var(--sage); }
   .safe-left {
@@ -1099,85 +1119,62 @@
     align-items: center;
     gap: 10px;
     flex: 1;
-    min-width: 220px;
+    min-width: 200px;
   }
   .safe-btn {
-    height: 30px;
-    padding: 0 11px;
+    height: 28px;
+    padding: 0 10px;
     border: 1px solid var(--border);
-    border-radius: 2px;
-    background: var(--surface);
+    border-radius: 3px;
+    background: var(--cap);
     color: var(--ink);
-    font-size: 0.72rem;
-    font-weight: 500;
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    font-weight: 600;
+    text-transform: uppercase;
     cursor: pointer;
     white-space: nowrap;
   }
-  .safe-btn.active {
-    background: var(--sage);
-    border-color: var(--sage);
-    color: #FFFFFF;
-  }
-  .safe-desc {
-    font-size: 0.71rem;
-    color: var(--muted);
-    line-height: 1.38;
-  }
+  .safe-btn.active { background: var(--sage); border-color: var(--sage); color: #FFFFFF; }
+  .safe-desc { font-size: 0.7rem; color: var(--muted); line-height: 1.38; }
   .erle-box {
     display: flex;
     align-items: center;
     gap: 8px;
     font-family: var(--mono);
-    font-size: 0.67rem;
+    font-size: 0.64rem;
     color: var(--muted);
   }
-  .erle-bar {
-    width: 72px;
-    height: 5px;
-    background: var(--grid);
-    border-radius: 1px;
-    overflow: hidden;
-  }
-  .erle-fill {
-    height: 100%;
-    width: 0%;
-    background: var(--sage);
-    transition: width 80ms linear;
-  }
+  .erle-bar { width: 70px; height: 5px; background: var(--hair); border-radius: 2px; overflow: hidden; }
+  .erle-fill { height: 100%; width: 0%; background: var(--sage); transition: width 80ms linear; }
   .safe-strip.active .erle-val { color: var(--sage); font-weight: 600; }
 
   .settings-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-    margin-bottom: 12px;
+    gap: 10px;
+    margin-bottom: 11px;
   }
-  .s-field {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
+  .s-field { display: flex; flex-direction: column; gap: 4px; }
   .s-field label {
-    font-size: 0.65rem;
-    font-weight: 500;
-    letter-spacing: 0.03em;
+    font-family: var(--mono);
+    font-size: 0.58rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     color: var(--muted);
-    text-transform: lowercase;
   }
-  .input-row {
-    display: flex;
-    gap: 5px;
-  }
+  .input-row { display: flex; gap: 5px; }
   .s-select {
     width: 100%;
-    height: 30px;
+    height: 29px;
     padding: 0 22px 0 8px;
     border: 1px solid var(--border);
-    border-radius: 2px;
-    background: var(--surface);
+    border-radius: 3px;
+    background: var(--screen);
     color: var(--ink);
-    font-family: var(--sans);
-    font-size: 0.73rem;
+    font-family: var(--mono);
+    font-size: 0.68rem;
     appearance: none;
     -webkit-appearance: none;
     background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
@@ -1187,45 +1184,42 @@
     cursor: pointer;
   }
   .s-icon-btn {
-    width: 30px;
-    height: 30px;
+    width: 29px;
+    height: 29px;
     flex-shrink: 0;
     border: 1px solid var(--border);
-    border-radius: 2px;
-    background: var(--surface);
+    border-radius: 3px;
+    background: var(--cap);
     color: var(--ink-soft);
     display: grid;
     place-items: center;
     cursor: pointer;
   }
-  .s-icon-btn:hover { background: var(--recessed); color: var(--ink); }
+  .s-icon-btn:hover { background: var(--screen); color: var(--ink); }
 
   .seg {
     display: flex;
     border: 1px solid var(--border);
-    border-radius: 2px;
+    border-radius: 3px;
     overflow: hidden;
-    height: 30px;
-    background: var(--surface);
+    height: 29px;
+    background: var(--screen);
   }
   .seg button {
     flex: 1;
     border: none;
-    border-right: 1px solid var(--grid);
+    border-right: 1px solid var(--hair);
     background: transparent;
     color: var(--muted);
-    font-family: var(--sans);
-    font-size: 0.69rem;
+    font-family: var(--mono);
+    font-size: 0.63rem;
     font-weight: 500;
     cursor: pointer;
-    padding: 0 5px;
+    padding: 0 4px;
     white-space: nowrap;
   }
   .seg button:last-child { border-right: none; }
-  .seg button.active {
-    background: var(--ink);
-    color: var(--bg);
-  }
+  .seg button.active { background: var(--ink); color: var(--chassis); }
 
   .settings-foot {
     display: flex;
@@ -1234,160 +1228,99 @@
     flex-wrap: wrap;
     gap: 8px;
     padding-top: 10px;
-    border-top: 1px solid var(--grid);
+    border-top: 1px solid var(--hair);
   }
-  .settings-btns {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    flex-wrap: wrap;
-  }
+  .settings-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .s-btn {
     height: 28px;
-    padding: 0 10px;
-    border: 1px solid var(--grid);
-    border-radius: 2px;
-    background: var(--surface);
+    padding: 0 9px;
+    border: 1px solid var(--hair);
+    border-radius: 3px;
+    background: var(--screen);
     color: var(--ink-soft);
-    font-family: var(--sans);
-    font-size: 0.7rem;
+    font-family: var(--mono);
+    font-size: 0.64rem;
     font-weight: 500;
     cursor: pointer;
     text-decoration: none;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
   }
   .s-btn:hover:not(:disabled) { border-color: var(--border); color: var(--ink); }
-  .s-btn.active {
-    border-color: var(--sage);
-    color: var(--sage);
-    background: var(--sage-tint);
-  }
-  .s-btn.locked-safe {
-    border-color: var(--sage);
-    color: var(--sage);
-    opacity: 0.78;
-    cursor: not-allowed;
-  }
+  .s-btn.active { border-color: var(--sage); color: var(--sage); background: var(--sage-tint); }
+  .s-btn.locked-safe { border-color: var(--sage); color: var(--sage); opacity: 0.78; cursor: not-allowed; }
   .s-btn:disabled:not(.locked-safe) { opacity: 0.4; cursor: not-allowed; }
 
-  .auto-meta {
-    font-family: var(--mono);
-    font-size: 0.65rem;
-    color: var(--muted);
-  }
+  .auto-meta { font-family: var(--mono); font-size: 0.61rem; color: var(--muted); }
 
-  /* ---- Quiet Architectural Colophon ---- */
+  /* ---- Quiet Hardware Colophon ---- */
   .colophon {
-    margin-top: 12px;
+    margin-top: 11px;
     text-align: center;
-    font-size: 0.69rem;
+    font-family: var(--mono);
+    font-size: 0.63rem;
     color: var(--muted);
-    letter-spacing: 0.015em;
-    opacity: 0.85;
+    letter-spacing: 0.03em;
   }
   .colophon a {
     color: var(--ink-soft);
     text-decoration: none;
-    border-bottom: 1px solid var(--grid);
+    border-bottom: 1px solid var(--hair);
   }
   .colophon a:hover { color: var(--ink); border-bottom-color: var(--ink); }
 
   /* ---- Responsive Tablet & Mobile (390x844 iPhone) ---- */
-  @media (max-width: 820px) {
+  @media (max-width: 840px) {
     body { justify-content: flex-start; padding: max(10px, env(safe-area-inset-top)) 10px max(16px, env(safe-area-inset-bottom)); }
-    .inst-head {
+    .deck-head {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      padding: 12px 14px;
+      gap: 9px;
+      padding: 11px 13px;
     }
     .preset-wrap { flex: 1 1 100%; order: 3; }
-    .upper-stage {
+    .upper-deck {
       grid-template-columns: minmax(0, 1fr);
-      gap: 12px;
-      padding: 12px 14px;
+      gap: 10px;
+      padding: 11px 13px;
     }
     .stage-center { order: 1; }
-    .stage-left { order: 2; min-width: 0; }
-    .stage-right { order: 3; min-width: 0; }
-    .left-meters { justify-content: center; gap: 18px; }
-    .right-dials { gap: 22px; }
-    .lower-grid { grid-template-columns: minmax(0, 1fr); }
-    .lower-left { border-right: none; border-bottom: 1px solid var(--border); }
-    .lower-right { min-width: 0; }
+    .bay-left { order: 2; }
+    .bay-right { order: 3; }
+    .lower-deck { grid-template-columns: minmax(0, 1fr); }
+    .lower-left { border-right: none; border-bottom: 1px solid var(--hair); }
     .settings-grid { grid-template-columns: 1fr 1fr; }
   }
 
   @media (max-width: 560px) {
-    body { padding: max(8px, env(safe-area-inset-top)) 8px max(16px, env(safe-area-inset-bottom)); }
-    .inst-head { padding: 10px 12px; gap: 8px; }
-    .wordmark { font-size: 1.44rem; order: 1; }
-    .head-actions {
-      order: 2;
-      gap: 4px;
-      flex-wrap: nowrap;
-    }
-    .hbtn { height: 30px; padding: 0 7px; font-size: 0.7rem; }
-    .hbtn-start { padding: 0 10px; }
-    .hbtn-icon { width: 30px; padding: 0; }
-    .preset-wrap { order: 3; flex: 1 1 100%; }
-
-    .upper-stage { padding: 10px 12px 12px; gap: 10px; }
-    .hero-canvas-frame { height: 142px; }
-    .canvas-foot { flex-wrap: wrap; gap: 4px 8px; }
-
-    .stage-left {
-      flex-direction: row;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      border-top: 1px solid var(--grid-soft);
-      padding-top: 10px;
-    }
-    .left-meters { justify-content: flex-start; gap: 10px; flex: 0 0 auto; }
-    .mic-inline {
-      border-top: none;
-      flex: 1 1 0;
-      min-width: 0;
-      border: 1px solid var(--grid);
-      border-radius: 2px;
-      padding: 6px 8px;
-      background: var(--recessed);
-    }
-    .dial { width: 56px; height: 56px; }
-    .dial-val { font-size: 0.7rem; }
-    .vmeter { height: 70px; }
-
-    .stage-right {
-      flex-direction: row;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      border-top: 1px solid var(--grid-soft);
-      padding-top: 10px;
-    }
-    .right-dials { justify-content: flex-start; gap: 12px; flex: 0 0 auto; }
-    .right-foot {
-      border-top: none;
-      padding-top: 0;
-      width: auto;
-      justify-content: flex-end;
-      flex-wrap: wrap;
-      gap: 5px;
-    }
-
-    .voices-panel, .harm-panel, .lower-right { padding: 12px; }
-    .voice-tabs { gap: 6px 10px; }
-    .voice-wave-box { height: 108px; }
-    .harm-controls { gap: 6px; }
-    .inline-sel { flex: 1 1 auto; min-width: 0; }
-    .art-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    body { padding: max(8px, env(safe-area-inset-top)) 8px max(14px, env(safe-area-inset-bottom)); }
+    .deck-head { padding: 10px 11px; gap: 7px; }
+    .wordmark { font-size: 1.32rem; }
+    .unit-code { display: none; }
+    .head-actions { gap: 4px; }
+    .kbtn { height: 30px; padding: 0 7px; font-size: 0.62rem; }
+    .kbtn-start { padding: 0 10px; }
+    .kbtn-icon { width: 30px; padding: 0; }
+    .upper-deck { padding: 10px 11px; gap: 9px; }
+    .screen-frame { height: 142px; }
+    .screen-foot { flex-wrap: wrap; gap: 4px 8px; }
+    .bay-left { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; }
+    .bay-top-row { flex: 0 0 auto; gap: 10px; }
+    .mic-inline { flex: 1 1 0; padding: 5px 7px; }
+    .bay-right { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; }
+    .right-dials { flex: 0 0 auto; gap: 12px; }
+    .bay-foot { border-top: none; padding-top: 0; flex-wrap: wrap; justify-content: flex-end; }
+    .dial { width: 54px; height: 54px; }
+    .vmeter { height: 74px; }
+    .voices-bay, .harm-bay, .lower-right { padding: 11px; }
+    .scope-frame { height: 108px; }
+    .art-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
     .interval-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .int-btn { height: 34px; border-bottom: 1px solid var(--grid); }
+    .int-btn { height: 34px; border-bottom: 1px solid var(--hair); }
     .int-btn:nth-child(4n) { border-right: none; }
     .int-btn:nth-child(n+5) { border-bottom: none; }
     .settings-grid { grid-template-columns: 1fr; }
@@ -1398,59 +1331,72 @@
 <body>
 
 <div class="shell">
-  <main class="instrument" aria-label="FretMIDI Studio Guitar Instrument">
-    <!-- TOP BAR -->
-    <header class="inst-head">
-      <div class="wordmark">FretMIDI</div>
+  <main class="chassis" aria-label="Felt Studio Guitar Instrument">
+    <!-- TOP HARDWARE DECK BAR -->
+    <header class="deck-head">
+      <div class="brand-lock">
+        <span class="brand-led" aria-hidden="true"></span>
+        <div class="wordmark">Felt</div>
+        <span class="unit-code">FIELD&middot;15</span>
+      </div>
 
       <div class="preset-wrap">
         <div class="preset-bar" role="group" aria-label="Soundscape presets">
           <button type="button" id="btnPrevPreset" class="preset-arrow" aria-label="Previous preset" title="Previous preset">&larr;</button>
-          <button type="button" id="btnPresetName" class="preset-btn" aria-haspopup="listbox" aria-expanded="false">still water</button>
+          <button type="button" id="btnPresetName" class="preset-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span id="presetIdx" class="preset-idx">01</span>
+            <span id="presetTitle" class="preset-title">tape deck tone</span>
+          </button>
           <button type="button" id="btnNextPreset" class="preset-arrow" aria-label="Next preset" title="Next preset">&rarr;</button>
         </div>
         <div id="presetMenu" class="preset-menu" role="listbox" aria-label="Choose soundscape"></div>
       </div>
 
       <div class="head-actions">
-        <button type="button" id="btnStart" class="hbtn hbtn-start">
-          <span class="live-pip" aria-hidden="true"></span>
+        <button type="button" id="btnStart" class="kbtn kbtn-start">
+          <span class="led-pip" aria-hidden="true"></span>
           <span id="startLbl">Start</span>
         </button>
-        <button type="button" id="btnDemo" class="hbtn hbtn-quiet" title="Play built-in sample guitar through WASM">sample</button>
-        <button type="button" id="btnTheme" class="hbtn hbtn-icon" title="Switch Paper Light / Ink Dark" aria-label="Toggle theme">&#9680;</button>
-        <button type="button" id="btnSettings" class="hbtn hbtn-quiet" aria-expanded="false">settings</button>
+        <button type="button" id="btnDemo" class="kbtn kbtn-quiet" title="Play sample guitar through local WASM engine">Sample</button>
+        <button type="button" id="btnTheme" class="kbtn kbtn-quiet kbtn-icon" title="Switch Field Light / Field Black" aria-label="Toggle theme">&#9680;</button>
+        <button type="button" id="btnSettings" class="kbtn kbtn-quiet" aria-expanded="false">Setup</button>
       </div>
     </header>
 
-    <!-- UPPER STAGE: INPUT DIAL + SWEET SPOT | LIVE WAVEFORM & PITCH CANVAS | MIX & HARM DIALS -->
-    <section class="upper-stage" aria-label="Input, Live Waveform and Output Controls">
-      <div class="stage-left">
-        <div class="left-meters">
-          <div class="dial-col">
-            <span class="micro-lbl">input</span>
+    <!-- UPPER HARDWARE DECK: INPUT + DRAGGABLE GATE | 01 PITCH SCREEN | MIX + HARM ENCODERS -->
+    <section class="upper-deck" aria-label="Input, Pitch Display, and Output Encoders">
+      <div class="bay-card bay-left">
+        <div class="bay-top-row">
+          <div class="enc-col">
+            <span class="enc-lbl"><i style="background:var(--sage);"></i>input</span>
             <div id="dialGain" class="dial" role="slider" tabindex="0" aria-label="Input gain" aria-valuemin="-12" aria-valuemax="18" aria-valuenow="0" title="Drag vertically to adjust input trim (double-click to reset)">
-              <svg viewBox="0 0 66 66">
-                <circle class="dial-ring" cx="33" cy="33" r="30.5" />
-                <path class="dial-track" id="dialGainTrack" />
-                <path class="dial-arc ink" id="dialGainArc" />
-                <line class="dial-tick" id="dialGainTick" x1="33" y1="33" x2="33" y2="8" />
+              <svg viewBox="0 0 64 64">
+                <g class="enc-ticks" id="dialGainTicks"></g>
+                <path class="enc-track" id="dialGainTrack" />
+                <path class="enc-arc sage" id="dialGainArc" />
+                <circle class="enc-cap" cx="32" cy="32" r="20" />
+                <circle class="enc-cap-inner" cx="32" cy="32" r="15.5" />
+                <line class="enc-notch" id="dialGainTick" x1="32" y1="32" x2="32" y2="15" />
               </svg>
-              <span id="dialGainVal" class="dial-val">0.0 dB</span>
             </div>
+            <span id="dialGainVal" class="enc-val">0.0 dB</span>
           </div>
 
-          <div id="vmeter" class="vmeter" aria-label="Input level and sweet spot">
-            <div class="vmeter-track-wrap">
+          <div id="vmeter" class="vmeter" aria-label="Input level, sweet spot, and draggable noise gate">
+            <div id="meterGateDrag" class="vmeter-track-wrap" role="slider" tabindex="0" aria-label="Noise gate threshold" aria-valuemin="-75" aria-valuemax="-20" aria-valuenow="-58" title="Drag vertically to set noise gate threshold (double-click resets to -58 dB)">
               <div class="vmeter-track">
                 <div id="meterFill" class="vmeter-fill"></div>
                 <div id="meterPeak" class="vmeter-peak"></div>
               </div>
+              <div id="meterGateLine" class="meter-gate-line"></div>
               <div class="sweet-bracket" title="Ideal guitar / mic sweet spot (-28 to -10 dB)"></div>
             </div>
             <div class="vmeter-meta">
               <span class="sweet-lbl">sweet<br>spot</span>
-              <span id="meterDb" class="vmeter-db">-&infin;</span>
+              <div class="vmeter-readouts">
+                <span id="meterDb" class="vmeter-db">-&infin;</span>
+                <span id="gateDbLbl" class="vmeter-gate-db" title="Noise gate threshold">G -58</span>
+              </div>
             </div>
           </div>
         </div>
@@ -1464,15 +1410,16 @@
       </div>
 
       <div class="stage-center">
-        <div class="hero-canvas-frame">
+        <div class="screen-frame">
           <canvas id="pitchCanvas"></canvas>
 
-          <div id="chordHero" class="chord-hero" aria-live="polite">
-            <span id="chordHeroName" class="chord-hero-name"></span>
-            <span id="chordHeroSub" class="chord-hero-sub"></span>
-          </div>
+          <div class="screen-idx"><b>01</b><span>PITCH</span></div>
 
-          <div class="canvas-corner">
+          <div class="screen-hud-tr">
+            <div id="chordHero" class="chord-badge" aria-live="polite">
+              <span id="chordHeroName" class="chord-name"></span>
+              <span id="chordHeroSub" class="chord-sub"></span>
+            </div>
             <button type="button" id="btnKeySync" class="tiny-act" disabled title="Auto-detected key — click to sync harmonizer">key &mdash;</button>
             <button type="button" id="btnRecMidi" class="tiny-act" title="Record live MIDI take">
               <span class="rec-dot"></span>
@@ -1482,7 +1429,7 @@
           </div>
         </div>
 
-        <div class="canvas-foot">
+        <div class="screen-foot">
           <div class="foot-left">
             <span id="status">ready &mdash; plug in or try sample</span>
             <span id="wakePill" class="wake-tag">&middot; awake</span>
@@ -1490,43 +1437,47 @@
           </div>
           <div class="foot-toggles">
             <span id="ovVoices" class="mod-sub" style="display:none;">0/24</span>
-            <button type="button" id="btnKeysToggle" class="link-toggle" aria-expanded="false">keys</button>
-            <span class="sep-slash">/</span>
             <button type="button" id="fbToggle" class="link-toggle" aria-expanded="false">fret</button>
+            <span class="sep-slash">/</span>
+            <button type="button" id="btnKeysToggle" class="link-toggle" aria-expanded="false">keys</button>
           </div>
         </div>
       </div>
 
-      <div class="stage-right">
+      <div class="bay-card bay-right">
         <div class="right-dials">
-          <div class="dial-col">
-            <span class="micro-lbl">mix</span>
+          <div class="enc-col">
+            <span class="enc-lbl"><i style="background:var(--cobalt);"></i>mix</span>
             <div id="dialMix" class="dial" role="slider" tabindex="0" aria-label="Synth master mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" title="Drag vertically to adjust synth mix">
-              <svg viewBox="0 0 66 66">
-                <circle class="dial-ring" cx="33" cy="33" r="30.5" />
-                <path class="dial-track" id="dialMixTrack" />
-                <path class="dial-arc" id="dialMixArc" />
-                <line class="dial-tick" id="dialMixTick" x1="33" y1="33" x2="33" y2="8" />
+              <svg viewBox="0 0 64 64">
+                <g class="enc-ticks" id="dialMixTicks"></g>
+                <path class="enc-track" id="dialMixTrack" />
+                <path class="enc-arc cobalt" id="dialMixArc" />
+                <circle class="enc-cap" cx="32" cy="32" r="20" />
+                <circle class="enc-cap-inner" cx="32" cy="32" r="15.5" />
+                <line class="enc-notch" id="dialMixTick" x1="32" y1="32" x2="32" y2="15" />
               </svg>
-              <span id="dialMixVal" class="dial-val">100%</span>
             </div>
+            <span id="dialMixVal" class="enc-val">100%</span>
           </div>
 
-          <div class="dial-col">
-            <span class="micro-lbl">harm</span>
-            <div id="dialHarm" class="dial" role="slider" tabindex="0" aria-label="Harmonizer mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="76" title="Drag vertically to adjust harmony blend">
-              <svg viewBox="0 0 66 66">
-                <circle class="dial-ring" cx="33" cy="33" r="30.5" />
-                <path class="dial-track" id="dialHarmTrack" />
-                <path class="dial-arc iris" id="dialHarmArc" />
-                <line class="dial-tick" id="dialHarmTick" x1="33" y1="33" x2="33" y2="8" />
+          <div class="enc-col">
+            <span class="enc-lbl"><i style="background:var(--iris);"></i>harm</span>
+            <div id="dialHarm" class="dial" role="slider" tabindex="0" aria-label="Harmonizer mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="72" title="Drag vertically to adjust harmony blend">
+              <svg viewBox="0 0 64 64">
+                <g class="enc-ticks" id="dialHarmTicks"></g>
+                <path class="enc-track" id="dialHarmTrack" />
+                <path class="enc-arc iris" id="dialHarmArc" />
+                <circle class="enc-cap" cx="32" cy="32" r="20" />
+                <circle class="enc-cap-inner" cx="32" cy="32" r="15.5" />
+                <line class="enc-notch" id="dialHarmTick" x1="32" y1="32" x2="32" y2="15" />
               </svg>
-              <span id="dialHarmVal" class="dial-val">76%</span>
             </div>
+            <span id="dialHarmVal" class="enc-val">72%</span>
           </div>
         </div>
 
-        <div class="right-foot">
+        <div class="bay-foot">
           <button type="button" id="btnSafeHero" class="link-toggle" title="Speaker-Safe NLMS anti-feedback for acoustic guitar &amp; DJI Mic">
             <span id="safeHeroLbl">speaker-safe</span>
           </button>
@@ -1536,21 +1487,7 @@
       </div>
     </section>
 
-    <!-- OPTIONAL HIDDEN-BY-DEFAULT 4-OCTAVE PIANO KEYBOARD -->
-    <section id="pianoDrawer" class="opt-drawer" aria-label="Live 4-Octave Keyboard">
-      <div class="opt-drawer-head">
-        <span>4-octave keyboard (E2&ndash;E6)</span>
-        <span class="legend-inline">
-          <span class="leg-dot"><i style="background:var(--sage);"></i>guitar</span>
-          <span class="leg-dot"><i style="background:var(--iris);"></i>harmony</span>
-        </span>
-      </div>
-      <div class="piano-wrap">
-        <canvas id="pianoCanvas"></canvas>
-      </div>
-    </section>
-
-    <!-- OPTIONAL HIDDEN-BY-DEFAULT 6-STRING FRETBOARD -->
+    <!-- OPTIONAL HIDDEN-BY-DEFAULT 6-STRING FRETBOARD (fret first!) -->
     <section id="fbSection" class="opt-drawer" aria-label="6-String Live Fretboard">
       <div class="opt-drawer-head">
         <span>6-string fretboard</span>
@@ -1564,13 +1501,26 @@
       </div>
     </section>
 
-    <!-- LOWER SPLIT: LEFT (VOICES LIVE WAVEFORM + HARMONIZER) | RIGHT (3x2 ART SQUARES) -->
-    <div class="lower-grid">
+    <!-- OPTIONAL HIDDEN-BY-DEFAULT 4-OCTAVE KEYBOARD -->
+    <section id="pianoDrawer" class="opt-drawer" aria-label="Live 4-Octave Keyboard">
+      <div class="opt-drawer-head">
+        <span>4-octave keyboard (E2&ndash;E6)</span>
+        <span class="legend-inline">
+          <span class="leg-dot"><i style="background:var(--sage);"></i>guitar</span>
+          <span class="leg-dot"><i style="background:var(--iris);"></i>harmony</span>
+        </span>
+      </div>
+      <div class="piano-wrap">
+        <canvas id="pianoCanvas"></canvas>
+      </div>
+    </section>
+
+    <!-- LOWER DECK: LEFT (VOICES + HONEST SCOPE + HARMONIZER) | RIGHT (6 TRUE 2D XY FX SCREENS) -->
+    <div class="lower-deck">
       <div class="lower-left">
-        <!-- Voices + Large Real-Time Synth Waveform Display -->
-        <section class="voices-panel" aria-label="Synth Voices and Live Waveform">
+        <section class="voices-bay" aria-label="Synth Voices and Live Oscilloscope">
           <div class="mod-bar">
-            <span class="mod-name">voices</span>
+            <span class="mod-tag"><b>02</b>VOICES</span>
             <div class="voice-tabs" id="patchSeg" role="group" aria-label="Stackable synth voices">
               <button type="button" class="vtab active" data-bit="1"><span class="vpip"></span>tape</button>
               <button type="button" class="vtab" data-bit="2"><span class="vpip"></span>bowed</button>
@@ -1580,16 +1530,15 @@
             </div>
           </div>
 
-          <div class="voice-wave-box">
+          <div class="scope-frame">
             <canvas id="voiceCanvas"></canvas>
-            <span id="layerPill" class="wave-caption">1 voice &middot; wet waveform</span>
+            <span id="layerPill" class="scope-caption">1 voice &middot; oscilloscope</span>
           </div>
         </section>
 
-        <!-- Compact Architectural Harmonizer -->
-        <section class="harm-panel" aria-label="Polyphonic Harmonizer">
+        <section class="harm-bay" aria-label="Polyphonic Harmonizer">
           <div class="mod-bar">
-            <span class="mod-name">harmonizer</span>
+            <span class="mod-tag iris"><b>03</b>HARMONIZER</span>
             <span id="harmPill" class="mod-sub">off</span>
           </div>
 
@@ -1647,65 +1596,65 @@
         </section>
       </div>
 
-      <!-- Lower-Right: 3x2 Interactive Graphic-Art Control Squares -->
-      <section class="lower-right" aria-label="Sound Shapers and Tracking Controls">
+      <!-- Lower-Right: 3x2 True Free 2D XY FX Screens (Zero Idle Animation!) -->
+      <section class="lower-right" aria-label="Stereo Effects 2D XY Pads">
         <div class="art-grid">
           <div class="art-tile">
             <div class="art-head">
-              <span class="art-lbl">feel</span>
-              <span id="valFeel" class="art-val">live &middot; mpe</span>
+              <span class="art-lbl"><i>01</i>warp</span>
+              <span id="valWarp" class="art-val">58%</span>
             </div>
-            <div id="padFeel" class="art-box" role="slider" tabindex="0" aria-label="Tracking feel and expression" aria-valuemin="0" aria-valuemax="100" aria-valuenow="78" title="Drag to shape tracking response (Studio lock to Live MPE)">
-              <canvas id="artFeel"></canvas>
+            <div id="padWarp" class="art-box" role="slider" tabindex="0" aria-label="Stereo chorus and tape warp" aria-valuemin="0" aria-valuemax="100" aria-valuenow="58" title="Drag in 2D: X = warp depth, Y = wave contour (double-click resets)">
+              <canvas id="artWarp"></canvas>
             </div>
           </div>
 
           <div class="art-tile">
             <div class="art-head">
-              <span class="art-lbl">tone</span>
-              <span id="valTone" class="art-val">60%</span>
+              <span class="art-lbl"><i>02</i>filter</span>
+              <span id="valTone" class="art-val">64%</span>
             </div>
-            <div id="padTone" class="art-box" role="slider" tabindex="0" aria-label="Filter tone cutoff" aria-valuemin="0" aria-valuemax="100" aria-valuenow="60" title="Drag to sweep lowpass filter tone">
+            <div id="padTone" class="art-box" role="slider" tabindex="0" aria-label="Lowpass filter cutoff" aria-valuemin="0" aria-valuemax="100" aria-valuenow="64" title="Drag in 2D: X = filter cutoff, Y = resonance contour (double-click resets)">
               <canvas id="artTone"></canvas>
             </div>
           </div>
 
           <div class="art-tile">
             <div class="art-head">
-              <span class="art-lbl">shimmer</span>
-              <span id="valShimmer" class="art-val">20%</span>
+              <span class="art-lbl"><i>03</i>shimmer</span>
+              <span id="valShimmer" class="art-val">14%</span>
             </div>
-            <div id="padShimmer" class="art-box" role="slider" tabindex="0" aria-label="Octave shimmer bloom" aria-valuemin="0" aria-valuemax="100" aria-valuenow="20" title="Drag vertically to swell octave shimmer">
+            <div id="padShimmer" class="art-box" role="slider" tabindex="0" aria-label="Octave shimmer bloom" aria-valuemin="0" aria-valuemax="100" aria-valuenow="14" title="Drag in 2D: Y = octave shimmer bloom, X/Y = orb center (double-click resets)">
               <canvas id="artShimmer"></canvas>
             </div>
           </div>
 
           <div class="art-tile">
             <div class="art-head">
-              <span class="art-lbl">tape</span>
-              <span id="valDrive" class="art-val">62%</span>
+              <span class="art-lbl"><i>04</i>drive</span>
+              <span id="valDrive" class="art-val">56%</span>
             </div>
-            <div id="padTape" class="art-box" role="slider" tabindex="0" aria-label="Tape saturation drive" aria-valuemin="0" aria-valuemax="100" aria-valuenow="62" title="Drag to dial analog tape warmth">
-              <canvas id="artTape"></canvas>
-            </div>
-          </div>
-
-          <div class="art-tile">
-            <div class="art-head">
-              <span class="art-lbl">gate</span>
-              <span id="valGate" class="art-val">-58 dB</span>
-            </div>
-            <div id="padGate" class="art-box" role="slider" tabindex="0" aria-label="Noise gate threshold" aria-valuemin="-75" aria-valuemax="-25" aria-valuenow="-58" title="Drag vertically to set noise gate threshold">
-              <canvas id="artGate"></canvas>
+            <div id="padDrive" class="art-box" role="slider" tabindex="0" aria-label="Analog saturation drive" aria-valuemin="0" aria-valuemax="100" aria-valuenow="56" title="Drag in 2D: Y = saturation drive, X = soft-clip knee bias (double-click resets)">
+              <canvas id="artDrive"></canvas>
             </div>
           </div>
 
           <div class="art-tile">
             <div class="art-head">
-              <span class="art-lbl">space</span>
-              <span id="valSpace" class="art-val">48%</span>
+              <span class="art-lbl"><i>05</i>delay</span>
+              <span id="valDelay" class="art-val">30%</span>
             </div>
-            <div id="padSpace" class="art-box" role="slider" tabindex="0" aria-label="Reverb space" aria-valuemin="0" aria-valuemax="100" aria-valuenow="48" title="Drag vertically to expand stereo space">
+            <div id="padDelay" class="art-box" role="slider" tabindex="0" aria-label="Stereo dotted-eighth tape delay" aria-valuemin="0" aria-valuemax="100" aria-valuenow="30" title="Drag in 2D: Y = echo wet level, X = repeat spread (double-click resets)">
+              <canvas id="artDelay"></canvas>
+            </div>
+          </div>
+
+          <div class="art-tile">
+            <div class="art-head">
+              <span class="art-lbl"><i>06</i>reverb</span>
+              <span id="valSpace" class="art-val">44%</span>
+            </div>
+            <div id="padSpace" class="art-box" role="slider" tabindex="0" aria-label="3D stereo reverb space" aria-valuemin="0" aria-valuemax="100" aria-valuenow="44" title="Drag in 2D: steer 3D room perspective; Y = room size (double-click resets)">
               <canvas id="artSpace"></canvas>
             </div>
           </div>
@@ -1713,7 +1662,7 @@
       </section>
     </div>
 
-    <!-- COLLAPSIBLE SETTINGS & AUDIO SETUP DRAWER (Hidden by default) -->
+    <!-- COLLAPSIBLE SETUP & AUDIO DRAWER (Hidden by default) -->
     <section id="settingsDrawer" class="settings-drawer" aria-label="Audio Setup and Advanced Settings">
       <div id="safeStrip" class="safe-strip">
         <div class="safe-left">
@@ -1750,7 +1699,7 @@
         </div>
 
         <div class="s-field">
-          <label>tracking &amp; pitch bend</label>
+          <label>tracking mode</label>
           <div class="seg" id="modeSeg">
             <button type="button" data-studio="0" class="active">Live 0ms</button>
             <button type="button" data-studio="1">Studio</button>
@@ -1765,7 +1714,7 @@
         </div>
 
         <div class="s-field">
-          <label>pitch bend mode</label>
+          <label>pitch bend</label>
           <div class="seg" id="bendSeg">
             <button type="button" data-bend="0">Off</button>
             <button type="button" data-bend="1">Std</button>
@@ -1786,12 +1735,12 @@
 
         <div class="s-field">
           <label>acoustic profile</label>
-          <button type="button" id="btnAcoustic" class="s-btn" style="height:30px;justify-content:center;">Acoustic Profile: Off</button>
+          <button type="button" id="btnAcoustic" class="s-btn" style="height:29px;">Acoustic: Off</button>
         </div>
 
         <div class="s-field">
           <label>dry monitor</label>
-          <button type="button" id="btnDry" class="s-btn" style="height:30px;justify-content:center;">Hear Guitar: Off</button>
+          <button type="button" id="btnDry" class="s-btn" style="height:29px;">Hear Guitar: Off</button>
         </div>
       </div>
 
@@ -1806,7 +1755,7 @@
   </main>
 
   <footer class="colophon">
-    FretMIDI v15 &middot; local webassembly &middot;
+    Felt &middot; local webassembly &middot;
     <a href="https://github.com/stephen-olson/FretMIDI/releases/download/v15.0.0/FretMIDI-v15-AppleSilicon.pkg">mac .pkg</a> &middot;
     <a href="https://github.com/stephen-olson/FretMIDI" target="_blank" rel="noopener">github</a>
   </footer>
@@ -1823,14 +1772,14 @@
 
   // Exact preset -> interval bitmask mirror of MidiHarmonizer::presetToIntervals
   const PRESET_MASKS = {
-    0: 0,           // Off
-    1: 8,           // 3rd (+3)
-    2: 32,          // 5th (+7)
-    3: 64,          // Oct Halo (+12)
-    4: 32 | 64,     // Power 5th (+7, +12)
-    5: 8 | 32,      // Triad (+3, +7)
-    6: 1 | 32 | 64, // Open Fifths (-12, +7, +12)
-    7: 32 | 128,    // Velvet 9th (+7, +14)
+    0: 0,
+    1: 8,
+    2: 32,
+    3: 64,
+    4: 32 | 64,
+    5: 8 | 32,
+    6: 1 | 32 | 64,
+    7: 32 | 128,
   };
   const PRESET_NAMES = {
     0: 'off',
@@ -1844,13 +1793,22 @@
     8: 'custom',
   };
 
-  // 5 Timeless Curated Soundscapes
+  // 5 Original Soundscapes (Preset 01 = default 'tape deck tone')
   const SOUNDSCAPES = [
     {
-      label: 'still water',
-      sub: 'warm tape room',
+      label: 'tape deck tone',
+      sub: 'warm vintage cassette',
       patchMask: 1, // tape
-      macros: { space: 0.48, shimmer: 0.20, tone: 0.60, drive: 0.62, mix: 1.00 },
+      macros: { space: 0.44, shimmer: 0.14, tone: 0.64, drive: 0.56, mix: 1.00, warp: 0.58, delay: 0.30 },
+      harm: { mode: 0, key: 4, scale: 0, customMask: 0, snapToScale: true, mix: 0.72 },
+      speakerSafe: false,
+      acousticProfile: false,
+    },
+    {
+      label: 'still water',
+      sub: 'clean ambient room',
+      patchMask: 1, // tape
+      macros: { space: 0.52, shimmer: 0.22, tone: 0.60, drive: 0.28, mix: 1.00, warp: 0.42, delay: 0.34 },
       harm: { mode: 0, key: 4, scale: 0, customMask: 0, snapToScale: true, mix: 0.72 },
       speakerSafe: false,
       acousticProfile: false,
@@ -1859,26 +1817,17 @@
       label: 'glass cathedral',
       sub: 'bowed + glass fifths',
       patchMask: 18, // bowed | glass
-      macros: { space: 0.86, shimmer: 0.78, tone: 0.76, drive: 0.18, mix: 1.00 },
+      macros: { space: 0.86, shimmer: 0.78, tone: 0.76, drive: 0.16, mix: 1.00, warp: 0.38, delay: 0.46 },
       harm: { mode: 6, key: 4, scale: 0, customMask: 97, snapToScale: true, mix: 0.78 },
       speakerSafe: false,
       acousticProfile: false,
     },
     {
       label: 'velvet ninth',
-      sub: 'tape + glass 9th',
+      sub: 'tape + glass ninth',
       patchMask: 17, // tape | glass
-      macros: { space: 0.72, shimmer: 0.62, tone: 0.70, drive: 0.42, mix: 1.00 },
+      macros: { space: 0.70, shimmer: 0.58, tone: 0.68, drive: 0.38, mix: 1.00, warp: 0.64, delay: 0.42 },
       harm: { mode: 7, key: 4, scale: 0, customMask: 160, snapToScale: true, mix: 0.74 },
-      speakerSafe: false,
-      acousticProfile: false,
-    },
-    {
-      label: 'distant horizon',
-      sub: 'organ + brass minor',
-      patchMask: 12, // organ | brass
-      macros: { space: 0.78, shimmer: 0.25, tone: 0.68, drive: 0.36, mix: 1.00 },
-      harm: { mode: 2, key: 4, scale: 1, customMask: 32, snapToScale: true, mix: 0.68 },
       speakerSafe: false,
       acousticProfile: false,
     },
@@ -1886,7 +1835,7 @@
       label: 'open air',
       sub: 'speaker-safe acoustic',
       patchMask: 3, // tape | bowed
-      macros: { space: 0.56, shimmer: 0.42, tone: 0.66, drive: 0.24, mix: 0.85 },
+      macros: { space: 0.52, shimmer: 0.38, tone: 0.68, drive: 0.22, mix: 0.85, warp: 0.32, delay: 0.28 },
       harm: { mode: 3, key: 4, scale: 0, customMask: 64, snapToScale: true, mix: 0.58 },
       speakerSafe: true,
       acousticProfile: true,
@@ -1895,9 +1844,11 @@
 
   const $ = (id) => document.getElementById(id);
 
-  // ---- DOM References ----
+  // ---- DOM Refs ----
   const btnPrevPreset = $('btnPrevPreset');
   const btnPresetName = $('btnPresetName');
+  const presetIdxEl = $('presetIdx');
+  const presetTitleEl = $('presetTitle');
   const btnNextPreset = $('btnNextPreset');
   const presetMenu = $('presetMenu');
 
@@ -1941,9 +1892,12 @@
   const autoGainPill = $('autoGainPill');
 
   const vmeter = $('vmeter');
+  const meterGateDrag = $('meterGateDrag');
+  const meterGateLine = $('meterGateLine');
   const meterFill = $('meterFill');
   const meterPeak = $('meterPeak');
   const meterDb = $('meterDb');
+  const gateDbLbl = $('gateDbLbl');
   const erleFill = $('erleFill');
   const erleVal = $('erleVal');
 
@@ -1958,11 +1912,11 @@
   const dialMix = $('dialMix'), dialMixVal = $('dialMixVal');
   const dialHarm = $('dialHarm'), dialHarmVal = $('dialHarmVal');
 
-  const valFeel = $('valFeel'), valTone = $('valTone'), valShimmer = $('valShimmer');
-  const valDrive = $('valDrive'), valGate = $('valGate'), valSpace = $('valSpace');
+  const valWarp = $('valWarp'), valTone = $('valTone'), valShimmer = $('valShimmer');
+  const valDrive = $('valDrive'), valDelay = $('valDelay'), valSpace = $('valSpace');
 
-  const padFeel = $('padFeel'), padTone = $('padTone'), padShimmer = $('padShimmer');
-  const padTape = $('padTape'), padGate = $('padGate'), padSpace = $('padSpace');
+  const padWarp = $('padWarp'), padTone = $('padTone'), padShimmer = $('padShimmer');
+  const padDrive = $('padDrive'), padDelay = $('padDelay'), padSpace = $('padSpace');
 
   const pitchCanvas = $('pitchCanvas'), pitchCtx = pitchCanvas.getContext('2d');
   const voiceCanvas = $('voiceCanvas'), voiceCtx = voiceCanvas.getContext('2d');
@@ -1970,52 +1924,46 @@
   const fbCanvas = $('fretboard'), fbCtx = fbCanvas.getContext('2d');
 
   const artCanvases = {
-    feel: { el: $('artFeel'), ctx: $('artFeel').getContext('2d'), w: 120, h: 120 },
-    tone: { el: $('artTone'), ctx: $('artTone').getContext('2d'), w: 120, h: 120 },
+    warp:    { el: $('artWarp'),    ctx: $('artWarp').getContext('2d'),    w: 120, h: 120 },
+    tone:    { el: $('artTone'),    ctx: $('artTone').getContext('2d'),    w: 120, h: 120 },
     shimmer: { el: $('artShimmer'), ctx: $('artShimmer').getContext('2d'), w: 120, h: 120 },
-    tape: { el: $('artTape'), ctx: $('artTape').getContext('2d'), w: 120, h: 120 },
-    gate: { el: $('artGate'), ctx: $('artGate').getContext('2d'), w: 120, h: 120 },
-    space: { el: $('artSpace'), ctx: $('artSpace').getContext('2d'), w: 120, h: 120 },
+    drive:   { el: $('artDrive'),   ctx: $('artDrive').getContext('2d'),   w: 120, h: 120 },
+    delay:   { el: $('artDelay'),   ctx: $('artDelay').getContext('2d'),   w: 120, h: 120 },
+    space:   { el: $('artSpace'),   ctx: $('artSpace').getContext('2d'),   w: 120, h: 120 },
   };
 
-  // ---- Theme Palette Reader (for Canvas Drawing) ----
+  // ---- Theme Palette Reader ----
   let palette = {};
   function readPalette() {
     const cs = getComputedStyle(document.documentElement);
     const g = (k) => cs.getPropertyValue(k).trim();
     palette = {
       dark: document.documentElement.getAttribute('data-theme') === 'ink',
-      bg: g('--bg') || '#FAF9F5',
-      surface: g('--surface') || '#FFFFFF',
-      recessed: g('--recessed') || '#F3F0EA',
-      ink: g('--ink') || '#181715',
-      inkSoft: g('--ink-soft') || '#4A4741',
-      muted: g('--muted') || '#706C64',
-      border: g('--border') || '#22211F',
-      grid: g('--grid') || '#E2DFD7',
-      gridSoft: g('--grid-soft') || '#EFECE5',
-      sage: g('--sage') || '#3D8B68',
-      sageTint: g('--sage-tint') || '#DFF0E7',
-      periwinkle: g('--periwinkle') || '#5874E6',
-      periwinkleTint: g('--periwinkle-tint') || '#DCE4FF',
-      ochre: g('--ochre') || '#D99B38',
-      ochreTint: g('--ochre-tint') || '#FDEAC0',
-      terracotta: g('--terracotta') || '#C96444',
-      terracottaTint: g('--terracotta-tint') || '#F6E0D8',
-      iris: g('--iris') || '#826BC8',
-      irisTint: g('--iris-tint') || '#EAE4FA',
+      page: g('--page') || '#ECEBE5',
+      chassis: g('--chassis') || '#F6F5F0',
+      bay: g('--bay') || '#ECEAE3',
+      screen: g('--screen') || '#FFFFFF',
+      ink: g('--ink') || '#1B1A18',
+      inkSoft: g('--ink-soft') || '#4D4B45',
+      muted: g('--muted') || '#7A776F',
+      border: g('--border') || '#1E1D1B',
+      hair: g('--hair') || '#D9D6CD',
+      hairSoft: g('--hair-soft') || '#E8E5DC',
+      vermilion: g('--vermilion') || '#E8502A',
+      sage: g('--sage') || '#2A8C62',
+      cobalt: g('--cobalt') || '#3562DC',
+      ochre: g('--ochre') || '#D49428',
+      iris: g('--iris') || '#7C64C8',
+      irisTint: g('--iris-tint') || 'rgba(124,100,200,0.15)',
     };
   }
   readPalette();
 
-  // ---- Audio, AnalyserNode & Engine State ----
+  // ---- Audio, Wet Oscilloscope AnalyserNode & Engine State ----
   let audioCtx = null;
   let worklet = null;
-  let inputAnalyser = null;
   let synthAnalyser = null;
-  const inputWaveBuf = new Float32Array(1024);
   const synthWaveBuf = new Float32Array(1024);
-  const smoothInputWave = new Float32Array(256);
   const smoothSynthWave = new Float32Array(256);
 
   let micStream = null;
@@ -2031,20 +1979,31 @@
   let demo = false;
   let dry = false;
   let studio = 0;
-  let bendMode = 2; // MPE default
+  let bendMode = 2; // MPE
   let octaveShift = 0;
-  let feelVal = 0.78; // 0..1 expressive feel
   let speakerSafe = false;
   let acousticProfile = false;
   let osEchoAssist = false;
   let patchMask = 1; // tape
 
   const synthMacros = {
-    space: 0.48,
-    shimmer: 0.20,
-    tone: 0.60,
-    drive: 0.62,
+    space: 0.44,
+    shimmer: 0.14,
+    tone: 0.64,
+    drive: 0.56,
     mix: 1.00,
+    warp: 0.58,
+    delay: 0.30,
+  };
+
+  // True free 2D XY pad positions (x, y in [0..1]; y=0 bottom, y=1 top)
+  const padXY = {
+    warp:    { x: 0.58, y: 0.52 },
+    tone:    { x: 0.64, y: 0.56 },
+    shimmer: { x: 0.50, y: 0.14 },
+    drive:   { x: 0.46, y: 0.56 },
+    delay:   { x: 0.55, y: 0.30 },
+    space:   { x: 0.50, y: 0.44 },
   };
 
   const harmState = {
@@ -2066,10 +2025,8 @@
   for (let k = 0; k < 6; ++k) { telem[10 + k] = -1; telem[16 + k] = -1; }
   for (let k = 0; k < 12; ++k) { telem[43 + k] = -1; }
 
-  // Meter peak-hold state
   let peakPct = 0;
   let peakHoldUntil = 0;
-  let liveInputDb = -80;
 
   // 60fps Pitch Ribbon history ring (220 frames ~ 3.6 seconds)
   const HIST_LEN = 220;
@@ -2083,15 +2040,12 @@
   let histHead = 0;
   let lastDrawTs = 0;
   let sampleAccumMs = 0;
-  let animPhase = 0;
 
-  // Retina DPR canvas sizes
-  let pitchW = 540, pitchH = 158;
-  let voiceW = 420, voiceH = 130;
+  let pitchW = 540, pitchH = 162;
+  let voiceW = 420, voiceH = 132;
   let pianoW = 820, pianoH = 48;
-  let fbW = 820, fbH = 106;
+  let fbW = 820, fbH = 104;
 
-  // Per-MIDI-note velocity pulse glow & voice owner (1=guitar, 2=harmony)
   const keyPulse = new Float32Array(128);
   const keyOwner = new Uint8Array(128);
 
@@ -2103,17 +2057,17 @@
   };
 
   function hexAlpha(hex, a) {
-    if (!hex || hex[0] !== '#' || hex.length < 7) return `rgba(24,23,21,${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+    if (!hex || hex[0] !== '#' || hex.length < 7) return `rgba(27,26,24,${Math.max(0, Math.min(1, a)).toFixed(3)})`;
     const r = parseInt(hex.slice(1, 3), 16);
     const g = parseInt(hex.slice(3, 5), 16);
     const b = parseInt(hex.slice(5, 7), 16);
     return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
   }
 
-  // ---- Circular Hairline Rotary Dials (SVG) ----
+  // ---- Machined TE Rotary Encoders (SVG) ----
   const DIAL_R = 25.5;
-  const DIAL_START = 135; // degrees (7:30 o'clock)
-  const DIAL_SWEEP = 270; // degrees (to 4:30 o'clock)
+  const DIAL_START = 135;
+  const DIAL_SWEEP = 270;
 
   function polarToXY(cx, cy, r, deg) {
     const rad = (deg * Math.PI) / 180;
@@ -2130,21 +2084,38 @@
     return `M ${sx.toFixed(2)} ${sy.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${ex.toFixed(2)} ${ey.toFixed(2)}`;
   }
 
+  // Build crisp 11-tick radial index ring once per hardware encoder
+  function initEncoderTicks(prefix) {
+    const g = $(prefix + 'Ticks');
+    if (!g) return;
+    let html = '';
+    for (let i = 0; i <= 10; ++i) {
+      const deg = DIAL_START + (i / 10) * DIAL_SWEEP;
+      const [x1, y1] = polarToXY(32, 32, 28.5, deg);
+      const [x2, y2] = polarToXY(32, 32, i % 5 === 0 ? 31.2 : 30.2, deg);
+      html += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" />`;
+    }
+    g.innerHTML = html;
+  }
+  initEncoderTicks('dialGain');
+  initEncoderTicks('dialMix');
+  initEncoderTicks('dialHarm');
+
   function renderDialSvg(prefix, norm01, bipolarZeroNorm = null) {
     const track = $(prefix + 'Track');
     const arc = $(prefix + 'Arc');
     const tick = $(prefix + 'Tick');
     const n = Math.max(0, Math.min(1, norm01));
     const endDeg = DIAL_START + n * DIAL_SWEEP;
-    track.setAttribute('d', describeArc(33, 33, DIAL_R, DIAL_START, DIAL_START + DIAL_SWEEP));
+    track.setAttribute('d', describeArc(32, 32, DIAL_R, DIAL_START, DIAL_START + DIAL_SWEEP));
     if (bipolarZeroNorm !== null) {
       const zeroDeg = DIAL_START + bipolarZeroNorm * DIAL_SWEEP;
-      arc.setAttribute('d', describeArc(33, 33, DIAL_R, zeroDeg, endDeg));
+      arc.setAttribute('d', describeArc(32, 32, DIAL_R, zeroDeg, endDeg));
     } else {
-      arc.setAttribute('d', describeArc(33, 33, DIAL_R, DIAL_START, endDeg));
+      arc.setAttribute('d', describeArc(32, 32, DIAL_R, DIAL_START, endDeg));
     }
-    const [tx1, ty1] = polarToXY(33, 33, 22.0, endDeg);
-    const [tx2, ty2] = polarToXY(33, 33, 29.0, endDeg);
+    const [tx1, ty1] = polarToXY(32, 32, 9.0, endDeg);
+    const [tx2, ty2] = polarToXY(32, 32, 18.2, endDeg);
     tick.setAttribute('x1', tx1.toFixed(2));
     tick.setAttribute('y1', ty1.toFixed(2));
     tick.setAttribute('x2', tx2.toFixed(2));
@@ -2172,9 +2143,7 @@
     });
     el.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const dy = startY - e.clientY;
-      const delta = (dy / 135) * (max - min);
-      commit(startVal + delta);
+      commit(startVal + ((startY - e.clientY) / 130) * (max - min));
     });
     const endDrag = () => { dragging = false; };
     el.addEventListener('pointerup', endDrag);
@@ -2182,8 +2151,7 @@
     el.addEventListener('dblclick', () => commit(defaultVal));
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const dir = e.deltaY < 0 ? 1 : -1;
-      commit(getVal() + dir * (step || (max - min) * 0.04));
+      commit(getVal() + (e.deltaY < 0 ? 1 : -1) * (step || (max - min) * 0.04));
     }, { passive: false });
     el.addEventListener('keydown', (e) => {
       const inc = step || (max - min) * 0.05;
@@ -2195,8 +2163,7 @@
   }
 
   function updateDialsUi() {
-    const gNorm = (gainDb + 12) / 30;
-    renderDialSvg('dialGain', gNorm, 12 / 30);
+    renderDialSvg('dialGain', (gainDb + 12) / 30, 12 / 30);
     dialGainVal.textContent = (gainDb > 0 ? '+' : '') + gainDb.toFixed(1) + ' dB';
 
     renderDialSvg('dialMix', synthMacros.mix, null);
@@ -2206,222 +2173,279 @@
     dialHarmVal.textContent = Math.round(harmState.mix * 100) + '%';
   }
 
-  // ---- Interactive Graphic-Art XY Control Squares ----
-  function bindArtPad(el, { mode, min, max, defaultVal, getVal, setVal }) {
-    let dragging = false;
-    let startY = 0;
-    let startVal = 0;
+  // ---- Draggable Noise Gate Directly on Vertical Sweet Spot Meter (-75..-20 dB) ----
+  function updateGateUi() {
+    const pct = Math.max(0, Math.min(100, ((gateDb + 75) / 75) * 100));
+    meterGateLine.style.bottom = pct.toFixed(1) + '%';
+    gateDbLbl.textContent = `G ${Math.round(gateDb)}`;
+    meterGateDrag.setAttribute('aria-valuenow', String(Math.round(gateDb)));
+  }
 
-    const commit = (raw) => {
-      const clamped = Math.max(min, Math.min(max, raw));
-      setVal(clamped);
-      el.setAttribute('aria-valuenow', String(Math.round(clamped * 100) / 100));
+  {
+    let draggingGate = false;
+    const setGateFromY = (clientY) => {
+      const r = meterGateDrag.getBoundingClientRect();
+      const ny = Math.max(0, Math.min(1, 1 - (clientY - r.top) / Math.max(1, r.height)));
+      const db = Math.max(-75, Math.min(-20, Math.round(-75 + ny * 75)));
+      gateDb = db;
+      updateGateUi();
+      worklet?.port.postMessage({ type: 'gateDb', value: gateDb });
+    };
+    meterGateDrag.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      draggingGate = true;
+      meterGateDrag.setPointerCapture(e.pointerId);
+      setGateFromY(e.clientY);
+    });
+    meterGateDrag.addEventListener('pointermove', (e) => {
+      if (!draggingGate) return;
+      setGateFromY(e.clientY);
+    });
+    const endG = () => { draggingGate = false; };
+    meterGateDrag.addEventListener('pointerup', endG);
+    meterGateDrag.addEventListener('pointercancel', endG);
+    meterGateDrag.addEventListener('dblclick', () => {
+      gateDb = -58;
+      updateGateUi();
+      worklet?.port.postMessage({ type: 'gateDb', value: gateDb });
+    });
+    meterGateDrag.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      gateDb = Math.max(-75, Math.min(-20, gateDb + (e.deltaY < 0 ? 1 : -1)));
+      updateGateUi();
+      worklet?.port.postMessage({ type: 'gateDb', value: gateDb });
+    }, { passive: false });
+    meterGateDrag.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); gateDb = Math.min(-20, gateDb + 1); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); gateDb = Math.max(-75, gateDb - 1); }
+      else return;
+      updateGateUi();
+      worklet?.port.postMessage({ type: 'gateDb', value: gateDb });
+    });
+  }
+
+  // ---- TRUE Free 2D XY Pad Binding (Zero Locked Rails, 100% Still When Untouched) ----
+  function bindXYPad(el, { key, primaryAxis, defaultX, defaultY, onXY }) {
+    let dragging = false;
+
+    const commit = (nx, ny) => {
+      const cx = Math.max(0, Math.min(1, nx));
+      const cy = Math.max(0, Math.min(1, ny));
+      padXY[key].x = cx;
+      padXY[key].y = cy;
+      onXY(cx, cy);
+      const pv = primaryAxis === 'x' ? cx : cy;
+      el.setAttribute('aria-valuenow', String(Math.round(pv * 100)));
       drawAllArtPads();
     };
 
-    const setFromPointerPos = (e) => {
+    const setFromEvent = (e) => {
       const rect = el.getBoundingClientRect();
-      if (mode === 'x') {
-        const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-        commit(min + nx * (max - min));
-      } else if (mode === 'y') {
-        const ny = Math.max(0, Math.min(1, 1 - (e.clientY - rect.top) / Math.max(1, rect.height)));
-        commit(min + ny * (max - min));
-      }
+      const pad = 7;
+      const nx = (e.clientX - rect.left - pad) / Math.max(1, rect.width - pad * 2);
+      const ny = 1 - (e.clientY - rect.top - pad) / Math.max(1, rect.height - pad * 2);
+      commit(nx, ny);
     };
 
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       dragging = true;
-      startY = e.clientY;
-      startVal = getVal();
       el.setPointerCapture(e.pointerId);
-      if (mode === 'x' || mode === 'y') setFromPointerPos(e);
+      setFromEvent(e);
     });
     el.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      if (mode === 'x' || mode === 'y') {
-        setFromPointerPos(e);
-      } else {
-        const dy = startY - e.clientY;
-        commit(startVal + (dy / 130) * (max - min));
-      }
+      setFromEvent(e);
     });
     const endDrag = () => { dragging = false; };
     el.addEventListener('pointerup', endDrag);
     el.addEventListener('pointercancel', endDrag);
-    el.addEventListener('dblclick', () => commit(defaultVal));
+    el.addEventListener('dblclick', () => commit(defaultX, defaultY));
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const dir = e.deltaY < 0 ? 1 : -1;
-      commit(getVal() + dir * (max - min) * 0.04);
+      const d = e.deltaY < 0 ? 0.04 : -0.04;
+      if (primaryAxis === 'x') commit(padXY[key].x + d, padXY[key].y);
+      else commit(padXY[key].x, padXY[key].y + d);
     }, { passive: false });
     el.addEventListener('keydown', (e) => {
-      const inc = (max - min) * 0.05;
-      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); commit(getVal() + inc); }
-      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); commit(getVal() - inc); }
+      const step = 0.05;
+      if (e.key === 'ArrowRight') { e.preventDefault(); commit(padXY[key].x + step, padXY[key].y); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); commit(padXY[key].x - step, padXY[key].y); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); commit(padXY[key].x, padXY[key].y + step); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); commit(padXY[key].x, padXY[key].y - step); }
     });
   }
 
-  // ---- Generative Graphic-Art Renderers (6 Gallery Squares) ----
-  function drawArtFeel() {
-    const { ctx, w, h } = artCanvases.feel;
-    ctx.clearRect(0, 0, w, h);
-    const v = feelVal; // 0..1
-
-    // Soft botanical wash
-    const bgWash = ctx.createLinearGradient(0, h, 0, 0);
-    bgWash.addColorStop(0, hexAlpha(palette.sage, palette.dark ? 0.05 : 0.04));
-    bgWash.addColorStop(1, hexAlpha(palette.sage, palette.dark ? 0.16 : 0.13));
-    ctx.fillStyle = bgWash;
-    ctx.fillRect(0, 0, w, h);
-
-    // Flowing cyan-sage topographic wave contour lines
-    const nLines = 9;
-    const amp = 2.5 + v * 11.5;
-    const freq = 1.6 + v * 2.2;
-    const phaseShift = animPhase * (0.45 + v * 0.85);
-
-    for (let i = 0; i < nLines; ++i) {
-      const t = (i + 0.8) / (nLines + 0.6);
-      const baseY = h * (0.14 + t * 0.72);
-      ctx.beginPath();
-      for (let x = 0; x <= w; x += 3) {
-        const xn = x / w;
-        const env = Math.sin(xn * Math.PI);
-        const y = baseY
-          + Math.sin(xn * Math.PI * freq + i * 0.55 + phaseShift) * amp * (0.35 + 0.65 * env)
-          + Math.cos(xn * Math.PI * (freq * 0.6) - i * 0.35) * (amp * 0.25);
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+  // ---- Precision TE Screen Backdrop + Circular Reticle Helper ----
+  function drawPadGrid(ctx, w, h) {
+    // Subtle dotted coordinate matrix
+    ctx.fillStyle = palette.hair;
+    for (let gx = 1; gx <= 3; ++gx) {
+      for (let gy = 1; gy <= 3; ++gy) {
+        ctx.fillRect(Math.round((w * gx) / 4), Math.round((h * gy) / 4), 1, 1);
       }
-      ctx.strokeStyle = i === Math.floor(nLines / 2)
-        ? palette.sage
-        : hexAlpha(palette.sage, 0.26 + 0.34 * (1 - Math.abs(t - 0.5) * 1.4));
-      ctx.lineWidth = i === Math.floor(nLines / 2) ? 1.45 : 0.9;
+    }
+    // Precision corner crosshair ticks (+)
+    ctx.strokeStyle = palette.hair;
+    ctx.lineWidth = 0.85;
+    const m = 6, t = 3;
+    const corners = [[m, m], [w - m, m], [m, h - m], [w - m, h - m]];
+    for (const [cx, cy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(cx - t, cy); ctx.lineTo(cx + t, cy);
+      ctx.moveTo(cx, cy - t); ctx.lineTo(cx, cy + t);
+      ctx.stroke();
+    }
+  }
+
+  function drawReticle(ctx, x, y, accentColor) {
+    ctx.save();
+    ctx.fillStyle = palette.screen;
+    ctx.strokeStyle = palette.ink;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(x, y, 5.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function xyToCanvas(x, y, w, h, pad = 11) {
+    return [pad + x * (w - pad * 2), h - pad - y * (h - pad * 2)];
+  }
+
+  // ---- 6 Physically Accurate, 100% STILL 2D XY FX Screens ----
+  // 01 WARP: 5 horizontal Field Sage lines — dead-straight at X=0%, curving around (x, y)
+  function drawArtWarp() {
+    const { ctx, w, h } = artCanvases.warp;
+    ctx.clearRect(0, 0, w, h);
+    drawPadGrid(ctx, w, h);
+
+    const { x, y } = padXY.warp;
+    const [rx, ry] = xyToCanvas(x, y, w, h);
+    const amp = x * (h * 0.125); // 0 when x=0 -> dead straight!
+    const spread = 0.44 + y * 0.34;
+
+    for (let i = 0; i < 5; ++i) {
+      const norm = (i - 2) / 2; // -1..+1
+      const baseY = h * 0.5 + norm * (h * spread * 0.48);
+      ctx.beginPath();
+      for (let px = 6; px <= w - 6; px += 2) {
+        const xn = (px - 6) / Math.max(1, w - 12);
+        const dist = (px - rx) / Math.max(16, w * 0.34);
+        const pull = Math.exp(-dist * dist) * (ry - h * 0.5) * 0.34 * x;
+        const env = Math.sin(xn * Math.PI);
+        const wave = Math.sin(xn * Math.PI * (2.0 + x * 1.4) + i * 0.55) * amp * (0.25 + 0.75 * env);
+        const py = baseY + wave + pull;
+        if (px === 6) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = i === 2 ? palette.sage : hexAlpha(palette.sage, 0.34 + (1 - Math.abs(norm)) * 0.35);
+      ctx.lineWidth = i === 2 ? 1.65 : 1.05;
       ctx.stroke();
     }
 
-    // Crisp draggable ink dot
-    const dx = w * (0.16 + v * 0.68);
-    const dy = h * (0.76 - v * 0.52);
-    ctx.fillStyle = palette.ink;
-    ctx.beginPath();
-    ctx.arc(dx, dy, 3.2, 0, Math.PI * 2);
-    ctx.fill();
+    drawReticle(ctx, rx, ry, palette.sage);
   }
 
+  // 02 FILTER: X = cutoff frequency, Y = resonance peak height right under reticle
   function drawArtTone() {
     const { ctx, w, h } = artCanvases.tone;
     ctx.clearRect(0, 0, w, h);
-    const v = synthMacros.tone; // 0..1
+    drawPadGrid(ctx, w, h);
 
-    // Subtle hairline architectural grid
-    ctx.strokeStyle = palette.gridSoft;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, h * 0.5); ctx.lineTo(w, h * 0.5);
-    ctx.moveTo(w * 0.5, 0); ctx.lineTo(w * 0.5, h);
-    ctx.stroke();
+    const { x, y } = padXY.tone;
+    const [rx, ry] = xyToCanvas(x, y, w, h);
+    const pad = 8;
+    const basePassY = h * 0.54;
+    const slopeEnd = Math.min(w - pad, rx + Math.max(14, (w - pad * 2) * (0.30 - y * 0.14)));
 
-    const cutX = w * (0.14 + v * 0.74);
-    const topY = h * 0.34;
-    const slopeEnd = Math.min(w, cutX + w * 0.24);
+    const tracePath = () => {
+      ctx.beginPath();
+      ctx.moveTo(pad, basePassY);
+      const preX = Math.max(pad, rx - 18);
+      ctx.lineTo(preX, basePassY);
+      ctx.quadraticCurveTo(rx - 4, basePassY, rx, ry);
+      ctx.quadraticCurveTo(rx + 6, ry + 6, slopeEnd, h - pad);
+      ctx.lineTo(w - pad, h - pad);
+    };
 
-    // Periwinkle shaded lowpass filter silhouette
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    ctx.lineTo(0, topY);
-    ctx.lineTo(Math.max(4, cutX - 10), topY);
-    ctx.quadraticCurveTo(cutX + 2, topY - 4, cutX + 6, topY + 12);
-    ctx.lineTo(slopeEnd, h);
+    // Shaded Cobalt filter passband
+    tracePath();
+    ctx.lineTo(w - pad, h - pad);
+    ctx.lineTo(pad, h - pad);
     ctx.closePath();
-    ctx.fillStyle = palette.periwinkleTint;
+    ctx.fillStyle = hexAlpha(palette.cobalt, palette.dark ? 0.24 : 0.16);
     ctx.fill();
 
-    // Crisp ink top contour
-    ctx.beginPath();
-    ctx.moveTo(0, topY);
-    ctx.lineTo(Math.max(4, cutX - 10), topY);
-    ctx.quadraticCurveTo(cutX + 2, topY - 4, cutX + 6, topY + 12);
-    ctx.lineTo(slopeEnd, h);
-    ctx.strokeStyle = palette.periwinkle;
-    ctx.lineWidth = 1.5;
+    // Crisp Cobalt contour stroke
+    tracePath();
+    ctx.strokeStyle = palette.cobalt;
+    ctx.lineWidth = 1.65;
     ctx.stroke();
 
-    // Fine vertical cutoff hairline
+    // Vertical cutoff hairline
     ctx.strokeStyle = hexAlpha(palette.ink, 0.22);
-    ctx.lineWidth = 0.8;
+    ctx.lineWidth = 0.85;
     ctx.setLineDash([2, 2]);
     ctx.beginPath();
-    ctx.moveTo(cutX, topY);
-    ctx.lineTo(cutX, h);
+    ctx.moveTo(rx, ry);
+    ctx.lineTo(rx, h - pad);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Draggable ink dot on cutoff corner
-    ctx.fillStyle = palette.ink;
-    ctx.beginPath();
-    ctx.arc(cutX, topY, 3.2, 0, Math.PI * 2);
-    ctx.fill();
+    drawReticle(ctx, rx, ry, palette.cobalt);
   }
 
+  // 03 SHIMMER: Sunlit Ochre radial watercolor bloom centered at (x, y), size & warmth = Y
   function drawArtShimmer() {
     const { ctx, w, h } = artCanvases.shimmer;
     ctx.clearRect(0, 0, w, h);
-    const v = synthMacros.shimmer; // 0..1
-    const cx = w * 0.52;
-    const cy = h * 0.48;
-    const maxR = Math.hypot(w, h) * 0.62;
-    const r = Math.max(18, (0.28 + v * 0.72) * maxR);
+    drawPadGrid(ctx, w, h);
 
-    // Warm sunlit ochre watercolor radial bloom
-    const g1 = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-    g1.addColorStop(0, hexAlpha(palette.ochre, 0.34 + v * 0.48));
-    g1.addColorStop(0.50, hexAlpha(palette.ochre, 0.16 + v * 0.28));
-    g1.addColorStop(1, hexAlpha(palette.ochre, 0));
-    ctx.fillStyle = g1;
-    ctx.fillRect(0, 0, w, h);
+    const { x, y } = padXY.shimmer;
+    const [rx, ry] = xyToCanvas(x, y, w, h);
+    const maxR = Math.hypot(w, h) * 0.54;
+    const r = Math.max(8, (0.08 + y * 0.92) * maxR);
 
-    // Secondary soft offset aureole for authentic watercolor warmth
-    const g2 = ctx.createRadialGradient(cx - w * 0.08, cy + h * 0.06, 0, cx, cy, r * 0.86);
-    g2.addColorStop(0, hexAlpha('#F5C869', 0.24 + v * 0.34));
-    g2.addColorStop(1, 'rgba(245,200,105,0)');
-    ctx.fillStyle = g2;
-    ctx.fillRect(0, 0, w, h);
+    if (y > 0.01) {
+      const g1 = ctx.createRadialGradient(rx, ry, 0, rx, ry, r);
+      g1.addColorStop(0, hexAlpha(palette.ochre, 0.14 + y * 0.62));
+      g1.addColorStop(0.55, hexAlpha(palette.ochre, 0.06 + y * 0.28));
+      g1.addColorStop(1, hexAlpha(palette.ochre, 0));
+      ctx.fillStyle = g1;
+      ctx.fillRect(0, 0, w, h);
 
-    // Subtle harmonic halo circle
-    ctx.strokeStyle = hexAlpha(palette.ochre, 0.32 + v * 0.36);
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    ctx.arc(cx, cy, Math.max(8, r * 0.42), 0, Math.PI * 2);
-    ctx.stroke();
+      ctx.strokeStyle = hexAlpha(palette.ochre, 0.28 + y * 0.46);
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.arc(rx, ry, Math.max(7, r * 0.45), 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
-    // Center ink point
-    ctx.fillStyle = palette.ink;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 2.5 + v * 1.1, 0, Math.PI * 2);
-    ctx.fill();
+    drawReticle(ctx, rx, ry, palette.ochre);
   }
 
-  function drawArtTape() {
-    const { ctx, w, h } = artCanvases.tape;
+  // 04 DRIVE: Exact 45° diagonal at Y=0%, curving smoothly into Vermilion S-curve passing through (x, y)
+  function drawArtDrive() {
+    const { ctx, w, h } = artCanvases.drive;
     ctx.clearRect(0, 0, w, h);
-    const v = synthMacros.drive; // 0..1
-    const pad = 10;
+    drawPadGrid(ctx, w, h);
+
+    const { x, y } = padXY.drive;
+    const pad = 11;
     const iw = w - pad * 2;
     const ih = h - pad * 2;
+    const [rx, ry] = xyToCanvas(x, y, w, h, pad);
 
-    // Crosshair axes
-    ctx.strokeStyle = palette.gridSoft;
+    // 45° unity reference dashed line
+    ctx.strokeStyle = palette.hair;
     ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(pad, h / 2); ctx.lineTo(w - pad, h / 2);
-    ctx.moveTo(w / 2, pad); ctx.lineTo(w / 2, h - pad);
-    ctx.stroke();
-
-    // Linear reference diagonal
-    ctx.strokeStyle = palette.grid;
     ctx.setLineDash([2, 3]);
     ctx.beginPath();
     ctx.moveTo(pad, h - pad);
@@ -2429,181 +2453,171 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const k = 0.25 + v * 4.2;
-    const normTanh = (x) => Math.tanh(x * k) / Math.tanh(k);
+    const k = y * 4.6;
+    const baseAt = (t) => {
+      if (y < 0.005) return t;
+      return 0.5 + 0.5 * (Math.tanh((t * 2 - 1) * k) / Math.tanh(k));
+    };
+    const xSafe = Math.max(0.08, Math.min(0.92, x));
+    const delta = y < 0.005 ? 0 : (y - baseAt(xSafe));
+    const sinX = Math.max(0.22, Math.sin(xSafe * Math.PI));
 
-    // Subtle terracotta wash under transfer curve
-    ctx.beginPath();
-    ctx.moveTo(pad, h - pad);
-    for (let i = 0; i <= 40; ++i) {
-      const t = i / 40;
-      const xn = t * 2 - 1;
-      const yn = normTanh(xn);
-      const px = pad + t * iw;
-      const py = pad + (1 - (yn * 0.5 + 0.5)) * ih;
-      ctx.lineTo(px, py);
-    }
-    ctx.lineTo(w - pad, h - pad);
-    ctx.closePath();
-    ctx.fillStyle = hexAlpha(palette.terracotta, 0.10 + v * 0.14);
-    ctx.fill();
+    const evalCurve = (t) => {
+      if (y < 0.005) return t;
+      const bump = Math.exp(-Math.pow((t - xSafe) / 0.28, 2)) * (Math.sin(t * Math.PI) / sinX);
+      return Math.max(0, Math.min(1, baseAt(t) + delta * Math.min(1.2, bump)));
+    };
 
-    // Crisp terracotta saturation curve
-    ctx.beginPath();
-    for (let i = 0; i <= 48; ++i) {
-      const t = i / 48;
-      const xn = t * 2 - 1;
-      const yn = normTanh(xn);
-      const px = pad + t * iw;
-      const py = pad + (1 - (yn * 0.5 + 0.5)) * ih;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.strokeStyle = palette.terracotta;
-    ctx.lineWidth = 1.65;
-    ctx.stroke();
-
-    // Draggable ink bead positioned along curve
-    const tDot = 0.16 + v * 0.68;
-    const xDot = pad + tDot * iw;
-    const yDot = pad + (1 - (normTanh(tDot * 2 - 1) * 0.5 + 0.5)) * ih;
-    ctx.fillStyle = palette.ink;
-    ctx.beginPath();
-    ctx.arc(xDot, yDot, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Deterministic archival dot coordinates for Gate constellation
-  const GATE_DOTS = Array.from({ length: 28 }, (_, i) => {
-    const a = (i * 2.399963) % (Math.PI * 2);
-    const x = 0.10 + ((i * 37) % 81) / 100;
-    const y = 0.10 + ((i * 53 + 17) % 81) / 100;
-    return { x, y, r: 1.5 + (i % 3) * 0.45, a };
-  });
-
-  function drawArtGate() {
-    const { ctx, w, h } = artCanvases.gate;
-    ctx.clearRect(0, 0, w, h);
-    // gateDb in [-75, -25] -> norm 0 (bottom, open) .. 1 (top, tight)
-    const norm = Math.max(0, Math.min(1, (gateDb + 75) / 50));
-    const threshY = h * (0.88 - norm * 0.76);
-
-    // Subtle shaded gated zone below threshold
-    ctx.fillStyle = hexAlpha(palette.ink, palette.dark ? 0.08 : 0.035);
-    ctx.fillRect(0, threshY, w, h - threshY);
-
-    // Live input RMS subtle horizon line (when audio running)
-    if (live || demo) {
-      const sigNorm = Math.max(0, Math.min(1, (liveInputDb + 75) / 50));
-      const sigY = h * (0.88 - sigNorm * 0.76);
-      ctx.strokeStyle = hexAlpha(palette.sage, 0.55);
-      ctx.lineWidth = 1.1;
+    // Subtle vermilion wash proportional to saturation
+    if (y > 0.01) {
       ctx.beginPath();
-      ctx.moveTo(0, sigY);
-      ctx.lineTo(w, sigY);
-      ctx.stroke();
-    }
-
-    // Minimal archival ink dot constellation
-    for (const d of GATE_DOTS) {
-      const px = d.x * w;
-      const py = d.y * h;
-      const above = py < threshY;
-      ctx.fillStyle = above ? palette.ink : palette.grid;
-      ctx.beginPath();
-      ctx.arc(px, py, above ? d.r : d.r * 0.85, 0, Math.PI * 2);
+      ctx.moveTo(pad, h - pad);
+      for (let i = 0; i <= 48; ++i) {
+        const t = i / 48;
+        ctx.lineTo(pad + t * iw, h - pad - evalCurve(t) * ih);
+      }
+      ctx.lineTo(w - pad, h - pad);
+      ctx.closePath();
+      ctx.fillStyle = hexAlpha(palette.vermilion, 0.06 + y * 0.14);
       ctx.fill();
     }
 
-    // Crisp horizontal gate threshold hairline + ink bead
-    ctx.strokeStyle = palette.ink;
-    ctx.lineWidth = 1.1;
+    // Crisp Vermilion transfer curve
     ctx.beginPath();
-    ctx.moveTo(6, threshY);
-    ctx.lineTo(w - 6, threshY);
+    for (let i = 0; i <= 56; ++i) {
+      const t = i / 56;
+      const px = pad + t * iw;
+      const py = h - pad - evalCurve(t) * ih;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = palette.vermilion;
+    ctx.lineWidth = 1.75;
     ctx.stroke();
 
-    ctx.fillStyle = palette.ink;
-    ctx.beginPath();
-    ctx.arc(w * 0.5, threshY, 3.0, 0, Math.PI * 2);
-    ctx.fill();
+    drawReticle(ctx, rx, ry, palette.vermilion);
   }
 
+  // 05 DELAY: Vertical impulse echo bars — X = repeat count (2..7), Y = wet echo height
+  function drawArtDelay() {
+    const { ctx, w, h } = artCanvases.delay;
+    ctx.clearRect(0, 0, w, h);
+    drawPadGrid(ctx, w, h);
+
+    const { x, y } = padXY.delay;
+    const pad = 11;
+    const floorY = h - pad;
+    const maxH = h - pad * 2;
+    const [rx, ry] = xyToCanvas(x, y, w, h, pad);
+
+    // Floor axis hairline
+    ctx.strokeStyle = palette.hair;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad, floorY);
+    ctx.lineTo(w - pad, floorY);
+    ctx.stroke();
+
+    // Dry impulse tick on left (always present)
+    const dryX = pad + 4;
+    const dryH = maxH * 0.82;
+    ctx.strokeStyle = palette.ink;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(dryX, floorY);
+    ctx.lineTo(dryX, floorY - dryH);
+    ctx.stroke();
+    ctx.fillStyle = palette.ink;
+    ctx.beginPath();
+    ctx.arc(dryX, floorY - dryH, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dotted-eighth echo impulse bars (2..7 repeats based on X, height & tail based on Y)
+    if (y > 0.01) {
+      const nEchoes = Math.round(2 + x * 5);
+      const spanW = (w - pad - 4) - dryX;
+      const decay = 0.56 + y * 0.30;
+      const firstEchoH = Math.max(4, (floorY - ry));
+      for (let i = 1; i <= nEchoes; ++i) {
+        const bx = dryX + (i / (nEchoes + 0.25)) * spanW;
+        const bh = firstEchoH * Math.pow(decay, i - 1);
+        const alpha = Math.max(0.24, 1 - ((i - 1) / Math.max(1, nEchoes)) * 0.65);
+
+        ctx.strokeStyle = hexAlpha(palette.ochre, alpha);
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(bx, floorY);
+        ctx.lineTo(bx, floorY - bh);
+        ctx.stroke();
+
+        ctx.fillStyle = hexAlpha(palette.ochre, alpha);
+        ctx.beginPath();
+        ctx.arc(bx, floorY - bh, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    drawReticle(ctx, rx, ry, palette.ochre);
+  }
+
+  // 06 REVERB: TRUE 3D Perspective Room Tunnel — vanishing point (vx, vy) tracks (x, y) live!
   function drawArtSpace() {
     const { ctx, w, h } = artCanvases.space;
     ctx.clearRect(0, 0, w, h);
-    const v = synthMacros.space; // 0..1
 
-    // Soft lavender tint backdrop scaling with space
-    ctx.fillStyle = hexAlpha(palette.iris, (palette.dark ? 0.04 : 0.03) + v * (palette.dark ? 0.14 : 0.11));
+    const { x, y } = padXY.space;
+    const pad = 11;
+    const [vx, vy] = xyToCanvas(x, y, w, h, pad);
+
+    // Subtle iris depth atmosphere proportional to room size Y
+    ctx.fillStyle = hexAlpha(palette.iris, (palette.dark ? 0.04 : 0.03) + y * (palette.dark ? 0.14 : 0.10));
     ctx.fillRect(0, 0, w, h);
 
-    // Hypnotic concentric perspective squares
-    const rings = Math.round(4 + v * 9);
-    const maxS = Math.min(w, h) * 0.86;
-    const minS = Math.max(8, maxS * (0.48 - v * 0.38));
-    const vx = w * (0.5 + (v - 0.5) * 0.12);
-    const vy = h * (0.5 + (v - 0.5) * 0.10);
+    const outerHalf = Math.min(w, h) * 0.44;
+    const ocx = w * 0.5;
+    const ocy = h * 0.5;
+    const backHalf = outerHalf * (0.64 - y * 0.50); // shrinks deeper as Y increases
+    const rings = Math.round(3 + y * 8);
 
-    for (let i = 0; i < rings; ++i) {
-      const t = rings <= 1 ? 0 : i / (rings - 1);
-      const size = maxS - t * (maxS - minS);
-      const cx = w * 0.5 + (vx - w * 0.5) * t;
-      const cy = h * 0.5 + (vy - h * 0.5) * t;
-      const rot = t * v * 0.34;
-
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(rot);
-      ctx.strokeStyle = hexAlpha(palette.iris, 0.25 + t * (0.45 + v * 0.28));
-      ctx.lineWidth = i === rings - 1 ? 1.25 : 0.9;
-      ctx.strokeRect(-size / 2, -size / 2, size, size);
-      ctx.restore();
+    // 4 architectural 3D perspective corner rails connecting front frame -> back wall!
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    ctx.strokeStyle = hexAlpha(palette.iris, 0.34 + y * 0.22);
+    ctx.lineWidth = 0.85;
+    for (const [sx, sy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(ocx + sx * outerHalf, ocy + sy * outerHalf);
+      ctx.lineTo(vx + sx * backHalf, vy + sy * backHalf);
+      ctx.stroke();
     }
 
-    // Center ink vanishing dot
-    ctx.fillStyle = palette.ink;
-    ctx.beginPath();
-    ctx.arc(vx, vy, 2.5, 0, Math.PI * 2);
-    ctx.fill();
+    // Concentric perspective iris depth frames (100% still until steered!)
+    for (let i = 0; i < rings; ++i) {
+      const t = rings <= 1 ? 0 : i / (rings - 1);
+      // Perspective foreshortening curve for realistic 3D depth spacing
+      const pt = Math.pow(t, 0.88);
+      const cx = ocx + (vx - ocx) * pt;
+      const cy = ocy + (vy - ocy) * pt;
+      const half = outerHalf + (backHalf - outerHalf) * pt;
+
+      ctx.strokeStyle = hexAlpha(palette.iris, 0.28 + t * (0.48 + y * 0.22));
+      ctx.lineWidth = i === rings - 1 ? 1.45 : 0.95;
+      ctx.strokeRect(cx - half, cy - half, half * 2, half * 2);
+    }
+
+    // Light back-wall tint for unmistakable 3D room depth
+    ctx.fillStyle = hexAlpha(palette.iris, 0.09 + y * 0.12);
+    ctx.fillRect(vx - backHalf, vy - backHalf, backHalf * 2, backHalf * 2);
+
+    drawReticle(ctx, vx, vy, palette.iris);
   }
 
   function drawAllArtPads() {
-    drawArtFeel();
+    drawArtWarp();
     drawArtTone();
     drawArtShimmer();
-    drawArtTape();
-    drawArtGate();
+    drawArtDrive();
+    drawArtDelay();
     drawArtSpace();
-  }
-
-  // ---- Feel Parameter Sync (Studio/Live + BendMode) ----
-  function applyFeelFromNorm(v, syncWorklet = true) {
-    feelVal = Math.max(0, Math.min(1, v));
-    let newStudio = 0;
-    let newBend = 2;
-    let lbl = 'live \u00B7 mpe';
-    if (feelVal < 0.33) {
-      newStudio = 1;
-      newBend = 0;
-      lbl = 'studio \u00B7 lock';
-    } else if (feelVal < 0.66) {
-      newStudio = 0;
-      newBend = 1;
-      lbl = 'live \u00B7 bend';
-    } else {
-      newStudio = 0;
-      newBend = 2;
-      lbl = 'live \u00B7 mpe';
-    }
-    valFeel.textContent = lbl;
-    studio = newStudio;
-    bendMode = newBend;
-    updateTrackingSegmentsUi();
-    if (syncWorklet) {
-      worklet?.port.postMessage({ type: 'studio', value: studio });
-      worklet?.port.postMessage({ type: 'bendMode', value: bendMode });
-    }
   }
 
   function updateTrackingSegmentsUi() {
@@ -2616,43 +2630,40 @@
     $('octSeg').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', (Number(b.dataset.oct) | 0) === octaveShift);
     });
-    const mLbl = studio ? 'studio' : 'live';
-    const bLbl = bendMode === 2 ? 'mpe' : bendMode === 1 ? 'bend' : 'lock';
-    valFeel.textContent = `${mLbl} \u00B7 ${bLbl}`;
   }
 
-  // ---- Extended Jazz / Neo-Soul Chord Recognition (30 Qualities + Slash Bass) ----
+  // ---- Extended Jazz / Neo-Soul Chord Recognition ----
   const CHORD_TEMPLATES = [
-    { name: '',       label: 'major',       req: [0, 4, 7],           opt: [] },
-    { name: 'm',      label: 'minor',       req: [0, 3, 7],           opt: [] },
-    { name: '5',      label: 'power',       req: [0, 7],              opt: [], exactOnly: true },
-    { name: 'sus2',   label: 'sus2',        req: [0, 2, 7],           opt: [] },
-    { name: 'sus4',   label: 'sus4',        req: [0, 5, 7],           opt: [] },
-    { name: 'dim',    label: 'diminished',  req: [0, 3, 6],           opt: [] },
-    { name: 'aug',    label: 'augmented',   req: [0, 4, 8],           opt: [] },
-    { name: '6',      label: 'major 6',     req: [0, 4, 9],           opt: [7] },
-    { name: 'm6',     label: 'minor 6',     req: [0, 3, 9],           opt: [7] },
-    { name: '6/9',    label: 'six-nine',    req: [0, 2, 4, 9],        opt: [7] },
-    { name: '7',      label: 'dom 7',       req: [0, 4, 10],          opt: [7] },
-    { name: 'maj7',   label: 'major 7',     req: [0, 4, 11],          opt: [7] },
-    { name: 'm7',     label: 'minor 7',     req: [0, 3, 10],          opt: [7] },
-    { name: 'mMaj7',  label: 'min-maj 7',   req: [0, 3, 11],          opt: [7] },
-    { name: 'm7b5',   label: 'half-dim',    req: [0, 3, 6, 10],       opt: [] },
-    { name: 'dim7',   label: 'dim 7',       req: [0, 3, 6, 9],        opt: [] },
-    { name: '7sus4',  label: '7 sus4',      req: [0, 5, 10],          opt: [7] },
-    { name: 'add9',   label: 'add 9',       req: [0, 2, 4],           opt: [7] },
-    { name: 'madd9',  label: 'min add 9',   req: [0, 2, 3],           opt: [7] },
-    { name: '9',      label: 'dom 9',       req: [0, 2, 4, 10],       opt: [7] },
-    { name: 'maj9',   label: 'major 9',     req: [0, 2, 4, 11],       opt: [7] },
-    { name: 'm9',     label: 'minor 9',     req: [0, 2, 3, 10],       opt: [7] },
-    { name: '9sus4',  label: '9 sus4',      req: [0, 2, 5, 10],       opt: [7] },
-    { name: '11',     label: 'dom 11',      req: [0, 4, 5, 10],       opt: [2, 7] },
-    { name: 'm11',    label: 'minor 11',    req: [0, 3, 5, 10],       opt: [2, 7] },
-    { name: '13',     label: 'dom 13',      req: [0, 4, 9, 10],       opt: [2, 7] },
-    { name: 'maj13',  label: 'major 13',    req: [0, 4, 9, 11],       opt: [2, 7] },
-    { name: '13(b9)', label: 'dom 13 b9',   req: [0, 1, 4, 9, 10],    opt: [7] },
-    { name: '7#9',    label: 'dom 7 #9',    req: [0, 3, 4, 10],       opt: [7] },
-    { name: '7b9',    label: 'dom 7 b9',    req: [0, 1, 4, 10],       opt: [7] },
+    { name: '',       label: 'maj',       req: [0, 4, 7],           opt: [] },
+    { name: 'm',      label: 'min',       req: [0, 3, 7],           opt: [] },
+    { name: '5',      label: '5th',       req: [0, 7],              opt: [], exactOnly: true },
+    { name: 'sus2',   label: 'sus2',      req: [0, 2, 7],           opt: [] },
+    { name: 'sus4',   label: 'sus4',      req: [0, 5, 7],           opt: [] },
+    { name: 'dim',    label: 'dim',       req: [0, 3, 6],           opt: [] },
+    { name: 'aug',    label: 'aug',       req: [0, 4, 8],           opt: [] },
+    { name: '6',      label: 'maj6',      req: [0, 4, 9],           opt: [7] },
+    { name: 'm6',     label: 'min6',      req: [0, 3, 9],           opt: [7] },
+    { name: '6/9',    label: '6/9',       req: [0, 2, 4, 9],        opt: [7] },
+    { name: '7',      label: 'dom7',      req: [0, 4, 10],          opt: [7] },
+    { name: 'maj7',   label: 'maj7',      req: [0, 4, 11],          opt: [7] },
+    { name: 'm7',     label: 'min7',      req: [0, 3, 10],          opt: [7] },
+    { name: 'mMaj7',  label: 'mMaj7',     req: [0, 3, 11],          opt: [7] },
+    { name: 'm7b5',   label: 'half-dim',  req: [0, 3, 6, 10],       opt: [] },
+    { name: 'dim7',   label: 'dim7',      req: [0, 3, 6, 9],        opt: [] },
+    { name: '7sus4',  label: '7sus4',     req: [0, 5, 10],          opt: [7] },
+    { name: 'add9',   label: 'add9',      req: [0, 2, 4],           opt: [7] },
+    { name: 'madd9',  label: 'madd9',     req: [0, 2, 3],           opt: [7] },
+    { name: '9',      label: 'dom9',      req: [0, 2, 4, 10],       opt: [7] },
+    { name: 'maj9',   label: 'maj9',      req: [0, 2, 4, 11],       opt: [7] },
+    { name: 'm9',     label: 'min9',      req: [0, 2, 3, 10],       opt: [7] },
+    { name: '9sus4',  label: '9sus4',     req: [0, 2, 5, 10],       opt: [7] },
+    { name: '11',     label: 'dom11',     req: [0, 4, 5, 10],       opt: [2, 7] },
+    { name: 'm11',    label: 'min11',     req: [0, 3, 5, 10],       opt: [2, 7] },
+    { name: '13',     label: 'dom13',     req: [0, 4, 9, 10],       opt: [2, 7] },
+    { name: 'maj13',  label: 'maj13',     req: [0, 4, 9, 11],       opt: [2, 7] },
+    { name: '13(b9)', label: '13b9',      req: [0, 1, 4, 9, 10],    opt: [7] },
+    { name: '7#9',    label: '7#9',       req: [0, 3, 4, 10],       opt: [7] },
+    { name: '7b9',    label: '7b9',       req: [0, 1, 4, 10],       opt: [7] },
   ];
 
   function detectChord(midiNotes) {
@@ -2678,8 +2689,7 @@
         for (let i = 0; i < tpl.opt.length; ++i) {
           if (pcSet.has((root + tpl.opt[i]) % 12)) optHit++;
         }
-        const explained = tpl.req.length + optHit;
-        const extra = pcSet.size - explained;
+        const extra = pcSet.size - (tpl.req.length + optHit);
         if (extra > 1 || (pcSet.size <= 3 && extra > 0)) continue;
 
         let score = tpl.req.length * 4.4 + optHit * 2.2 - extra * 5.2;
@@ -2698,15 +2708,9 @@
             score -= 1.6;
           }
         }
-
         if (score > bestScore) {
           bestScore = score;
-          best = {
-            symbol: NOTE_NAMES[root] + tpl.name + slash,
-            label: slash ? `${tpl.label} inv` : tpl.label,
-            root,
-            bassPc,
-          };
+          best = { symbol: NOTE_NAMES[root] + tpl.name + slash, label: slash ? `${tpl.label} inv` : tpl.label };
         }
       }
     }
@@ -2715,7 +2719,6 @@
 
   let heldChord = null;
   let heldChordUntil = 0;
-
   function renderChordHero(chordObj, nowMs) {
     if (chordObj) {
       heldChord = chordObj;
@@ -2733,7 +2736,7 @@
     }
   }
 
-  // ---- Decaying Krumhansl-Schmuckler 12-Bin Auto-Key Tracker + 1-Click Harmonizer Sync ----
+  // ---- Krumhansl-Schmuckler Auto-Key Tracker + 1-Click Harmonizer Sync ----
   const KS_MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
   const KS_MIN = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
   const ksHist = new Float32Array(12);
@@ -2743,18 +2746,13 @@
 
   function ksPearson(hist, profile, root) {
     let sumX = 0, sumY = 0;
-    for (let i = 0; i < 12; ++i) {
-      sumX += hist[(root + i) % 12];
-      sumY += profile[i];
-    }
+    for (let i = 0; i < 12; ++i) { sumX += hist[(root + i) % 12]; sumY += profile[i]; }
     const meanX = sumX / 12, meanY = sumY / 12;
     let num = 0, denX = 0, denY = 0;
     for (let i = 0; i < 12; ++i) {
       const dx = hist[(root + i) % 12] - meanX;
       const dy = profile[i] - meanY;
-      num += dx * dy;
-      denX += dx * dx;
-      denY += dy * dy;
+      num += dx * dy; denX += dx * dx; denY += dy * dy;
     }
     const den = Math.sqrt(denX * denY);
     return den > 1e-6 ? num / den : 0;
@@ -2793,11 +2791,8 @@
 
     if (detectedKey) {
       const curScore = ksPearson(ksHist, detectedKey.scale === 0 ? KS_MAJ : KS_MIN, detectedKey.root);
-      if (bestRoot === detectedKey.root && bestScale === detectedKey.scale) {
-        detectedKey.score = bestScore;
-      } else if (bestScore > curScore + 0.045) {
-        detectedKey = { root: bestRoot, scale: bestScale, score: bestScore };
-      }
+      if (bestRoot === detectedKey.root && bestScale === detectedKey.scale) detectedKey.score = bestScore;
+      else if (bestScore > curScore + 0.045) detectedKey = { root: bestRoot, scale: bestScale, score: bestScore };
     } else {
       detectedKey = { root: bestRoot, scale: bestScale, score: bestScore };
     }
@@ -2822,7 +2817,7 @@
     }
   }
 
-  // ---- Pure Client-Side Standard MIDI File (SMF Type-0, 480 PPQ @ 120 BPM) Recorder ----
+  // ---- Pure Client-Side Standard MIDI File Recorder ----
   let recActive = false;
   let recStartMs = 0;
   let recEvents = [];
@@ -2840,11 +2835,8 @@
   }
 
   function startMidiRec() {
-    recEvents = [];
-    recNoteCount = 0;
-    recOpenNotes.clear();
-    recStartMs = performance.now();
-    recActive = true;
+    recEvents = []; recNoteCount = 0; recOpenNotes.clear();
+    recStartMs = performance.now(); recActive = true;
     updateRecUi();
   }
 
@@ -2855,8 +2847,7 @@
       const [chStr, noteStr] = key.split(':');
       recEvents.push({ tMs: endMs, type: 1, ch: Number(chStr), a: Number(noteStr), b: 0 });
     }
-    recOpenNotes.clear();
-    recActive = false;
+    recOpenNotes.clear(); recActive = false;
     updateRecUi();
   }
 
@@ -2872,8 +2863,7 @@
       if (type === 0 && b > 0) {
         recEvents.push({ tMs, type: 0, ch, a: a & 0x7f, b: b & 0x7f });
         recOpenNotes.add(`${ch}:${a & 0x7f}`);
-        recNoteCount++;
-        addedNotes = true;
+        recNoteCount++; addedNotes = true;
       } else if (type === 1 || (type === 0 && b === 0)) {
         recEvents.push({ tMs, type: 1, ch, a: a & 0x7f, b: 0 });
         recOpenNotes.delete(`${ch}:${a & 0x7f}`);
@@ -2894,22 +2884,19 @@
   function buildSmfType0(events) {
     const PPQ = 480;
     const track = [];
-    const nameBytes = [70, 114, 101, 116, 77, 73, 68, 73, 32, 118, 49, 53];
+    const nameBytes = [70, 101, 108, 116, 32, 118, 49, 53]; // "Felt v15"
     track.push(0x00, 0xFF, 0x03, nameBytes.length, ...nameBytes);
     track.push(0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20);
 
     const t0 = events.length > 0 ? events[0].tMs : 0;
     const sorted = events.map((ev, idx) => ({
-      tick: Math.max(0, Math.round((ev.tMs - t0) * 0.96)),
-      idx,
-      ev,
+      tick: Math.max(0, Math.round((ev.tMs - t0) * 0.96)), idx, ev,
     })).sort((x, y) => (x.tick - y.tick) || (x.idx - y.idx));
 
     let prevTick = 0;
     for (const item of sorted) {
-      const delta = Math.max(0, item.tick - prevTick);
+      writeVlq(track, Math.max(0, item.tick - prevTick));
       prevTick = item.tick;
-      writeVlq(track, delta);
       const { type, ch, a, b } = item.ev;
       if (type === 0) track.push(0x90 | (ch & 0x0f), a & 0x7f, Math.max(1, b & 0x7f));
       else if (type === 1) track.push(0x80 | (ch & 0x0f), a & 0x7f, 0x00);
@@ -2930,38 +2917,32 @@
   function exportMidiFile() {
     if (recActive) stopMidiRec();
     if (recEvents.length === 0) return;
-    const bytes = buildSmfType0(recEvents);
-    const blob = new Blob([bytes], { type: 'audio/midi' });
+    const blob = new Blob([buildSmfType0(recEvents)], { type: 'audio/midi' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'fretmidi-take.mid';
+    a.download = 'felt-take.mid';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
-  // ---- Screen Wake Lock API ----
+  // ---- Screen Wake Lock ----
   async function requestWakeLock() {
     if (!('wakeLock' in navigator) || wakeLock) return;
     try {
       wakeLock = await navigator.wakeLock.request('screen');
       wakePill.classList.add('on');
-      wakeLock.addEventListener('release', () => {
-        wakeLock = null;
-        wakePill.classList.remove('on');
-      });
+      wakeLock.addEventListener('release', () => { wakeLock = null; wakePill.classList.remove('on'); });
     } catch (_) {}
   }
-
   async function releaseWakeLock() {
     if (!wakeLock) return;
     try { await wakeLock.release(); } catch (_) {}
     wakeLock = null;
     wakePill.classList.remove('on');
   }
-
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && (live || demo)) {
@@ -2971,12 +2952,11 @@
     }
   });
 
-  // ---- Audio Input Enumeration (Synced across top 1-tap picker & settings drawer) ----
+  // ---- Audio Input Enumeration (Synced 1-tap & Setup) ----
   function syncInputSelectValue(val) {
     inputSelect.value = val;
     inputSelectFull.value = val;
   }
-
   async function refreshInputs() {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     try {
@@ -2987,26 +2967,20 @@
       devs.forEach((d, i) => {
         const label = d.label || `Audio Input ${i + 1}`;
         const o1 = document.createElement('option');
-        o1.value = d.deviceId;
-        o1.textContent = label;
+        o1.value = d.deviceId; o1.textContent = label;
         inputSelect.appendChild(o1);
-
         const o2 = document.createElement('option');
-        o2.value = d.deviceId;
-        o2.textContent = label;
+        o2.value = d.deviceId; o2.textContent = label;
         inputSelectFull.appendChild(o2);
       });
-      if (prev && Array.from(inputSelect.options).some((o) => o.value === prev)) {
-        syncInputSelectValue(prev);
-      }
+      if (prev && Array.from(inputSelect.options).some((o) => o.value === prev)) syncInputSelectValue(prev);
     } catch (_) {}
   }
-
   if (navigator.mediaDevices?.addEventListener) {
     navigator.mediaDevices.addEventListener('devicechange', refreshInputs);
   }
 
-  // ---- Web MIDI API Output ----
+  // ---- Web MIDI Output ----
   async function initMidi() {
     if (!navigator.requestMIDIAccess) {
       midiSelect.innerHTML = '<option value="">Browser Synth Only</option>';
@@ -3019,8 +2993,7 @@
         midiSelect.innerHTML = '<option value="">Browser Synth Only</option>';
         for (const out of midiAccess.outputs.values()) {
           const o = document.createElement('option');
-          o.value = out.id;
-          o.textContent = out.name || 'MIDI Out';
+          o.value = out.id; o.textContent = out.name || 'MIDI Out';
           midiSelect.appendChild(o);
         }
         if (prev) midiSelect.value = prev;
@@ -3046,7 +3019,7 @@
     }
   }
 
-  // ---- Worklet Parameter Sync ----
+  // ---- Worklet Parameter Sync (Includes warp & delay!) ----
   function syncAllParams() {
     if (!worklet) return;
     worklet.port.postMessage({ type: 'patchMask', value: patchMask });
@@ -3062,7 +3035,6 @@
     worklet.port.postMessage({ type: 'gateDb', value: gateDb });
   }
 
-  // iOS Safari synchronous AudioContext unlock inside tap gesture
   function unlockAudioContextSync() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) throw new Error('Web Audio API is not supported in this browser.');
@@ -3091,10 +3063,7 @@
       if (!w.ok || !m.ok) throw new Error('Engine files failed to load.');
       [wasmBuf, weightsBuf] = await Promise.all([w.arrayBuffer(), m.arrayBuffer()]);
     }
-
-    if (!audioCtx.audioWorklet) {
-      throw new Error('AudioWorklet requires HTTPS (or localhost).');
-    }
+    if (!audioCtx.audioWorklet) throw new Error('AudioWorklet requires HTTPS (or localhost).');
 
     await audioCtx.audioWorklet.addModule('wasm/fretmidi-worklet.js');
     worklet = new AudioWorkletNode(audioCtx, 'fretmidi-processor', {
@@ -3103,14 +3072,10 @@
       outputChannelCount: [2],
     });
 
-    // Attach lightweight parallel AnalyserNodes for real-time input & wet synth waveforms (zero dry leak!)
-    inputAnalyser = audioCtx.createAnalyser();
-    inputAnalyser.fftSize = 1024;
-    inputAnalyser.smoothingTimeConstant = 0.8;
-
+    // Attach honest parallel AnalyserNode for wet synth oscilloscope (zero dry leak!)
     synthAnalyser = audioCtx.createAnalyser();
     synthAnalyser.fftSize = 1024;
-    synthAnalyser.smoothingTimeConstant = 0.82;
+    synthAnalyser.smoothingTimeConstant = 0.8;
 
     worklet.connect(audioCtx.destination);
     worklet.connect(synthAnalyser);
@@ -3134,7 +3099,6 @@
     btnPanic.disabled = false;
   }
 
-  // ---- Incoming 56-float Telemetry + MIDI from AudioWorklet ----
   function onWorkletMsg(e) {
     const d = e.data;
     if (!d) return;
@@ -3160,8 +3124,7 @@
   function updateLiveHud() {
     const rms = telem[0] || 0;
     const db = rms > 1e-6 ? 20 * Math.log10(rms) : -80;
-    liveInputDb = db;
-    const pct = Math.max(0, Math.min(100, ((db + 65) / 65) * 100));
+    const pct = Math.max(0, Math.min(100, ((db + 75) / 75) * 100));
     meterFill.style.height = pct.toFixed(1) + '%';
 
     const now = performance.now();
@@ -3176,7 +3139,7 @@
 
     vmeter.classList.toggle('in-sweet', db >= -28 && db <= -10);
     vmeter.classList.toggle('hot', db > -5);
-    meterDb.textContent = db <= -65 ? '-\u221E' : Math.round(db) + 'dB';
+    meterDb.textContent = db <= -74 ? '-\u221E' : Math.round(db) + 'dB';
 
     const autoGain = telem[1] || 1.0;
     autoGainPill.textContent = `auto-level ${autoGain.toFixed(1)}x \u00B7 add to home screen on ios/android`;
@@ -3206,8 +3169,7 @@
     const erleDb = Math.max(0, telem[40] || 0);
     const delayLocked = (telem[41] || 0) > 0.5;
     if (speakerSafe) {
-      const erlePct = Math.min(100, (erleDb / 30) * 100);
-      erleFill.style.width = erlePct.toFixed(1) + '%';
+      erleFill.style.width = Math.min(100, (erleDb / 30) * 100).toFixed(1) + '%';
       if (delayLocked) {
         erleVal.textContent = `ERLE -${erleDb.toFixed(1)} dB`;
         safeHeroLbl.textContent = `safe -${Math.round(erleDb)}dB`;
@@ -3221,17 +3183,14 @@
       safeHeroLbl.textContent = 'speaker-safe';
     }
 
-    const synthVoices = Math.round(telem[55] || 0);
-    ovVoices.textContent = `${synthVoices}/24`;
+    ovVoices.textContent = `${Math.round(telem[55] || 0)}/24`;
   }
 
   // ---- Start / Stop Live Mic & Sample Guitar ----
   function stopMic() {
     try { micSrc?.disconnect(); } catch (_) {}
     micStream?.getTracks().forEach((t) => t.stop());
-    micSrc = null;
-    micStream = null;
-    live = false;
+    micSrc = null; micStream = null; live = false;
     btnStart.classList.remove('live');
     startLbl.textContent = 'Start';
     if (!demo) releaseWakeLock();
@@ -3239,10 +3198,9 @@
 
   function stopDemo() {
     try { demoSrc?.stop(); demoSrc?.disconnect(); } catch (_) {}
-    demoSrc = null;
-    demo = false;
+    demoSrc = null; demo = false;
     btnDemo.classList.remove('active');
-    btnDemo.textContent = 'sample';
+    btnDemo.textContent = 'Sample';
     if (!live) releaseWakeLock();
   }
 
@@ -3255,9 +3213,7 @@
     };
     if (deviceId) {
       try {
-        return await navigator.mediaDevices.getUserMedia({
-          audio: { ...baseConstraints, deviceId: { exact: deviceId } },
-        });
+        return await navigator.mediaDevices.getUserMedia({ audio: { ...baseConstraints, deviceId: { exact: deviceId } } });
       } catch (err) {
         if (err.name === 'OverconstrainedError' || err.name === 'NotFoundError') {
           syncInputSelectValue('');
@@ -3280,9 +3236,7 @@
       unlockAudioContextSync();
       stopDemo();
       await ensureEngine();
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Microphone capture requires HTTPS on mobile.');
-      }
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone capture requires HTTPS on mobile.');
       setStatus('loading', 'opening audio input...');
       micStream = await openMicStream(inputSelect.value);
       await refreshInputs();
@@ -3296,7 +3250,6 @@
 
       micSrc = audioCtx.createMediaStreamSource(micStream);
       micSrc.connect(worklet);
-      if (inputAnalyser) micSrc.connect(inputAnalyser);
       live = true;
       btnStart.classList.add('live');
       startLbl.textContent = 'Stop';
@@ -3323,17 +3276,15 @@
       setStatus('loading', 'loading sample guitar...');
       const res = await fetch('demos/chord6_guitar.m4a');
       if (!res.ok) throw new Error('Sample guitar clip failed to load.');
-      const arr = await res.arrayBuffer();
-      const buf = await audioCtx.decodeAudioData(arr);
+      const buf = await audioCtx.decodeAudioData(await res.arrayBuffer());
       demoSrc = audioCtx.createBufferSource();
       demoSrc.buffer = buf;
       demoSrc.loop = true;
       demoSrc.connect(worklet);
-      if (inputAnalyser) demoSrc.connect(inputAnalyser);
       demoSrc.start();
       demo = true;
       btnDemo.classList.add('active');
-      btnDemo.textContent = 'stop sample';
+      btnDemo.textContent = 'Stop';
       setStatus('on', 'sample guitar live');
       requestWakeLock();
     } catch (err) {
@@ -3350,7 +3301,8 @@
       b.type = 'button';
       b.className = 'preset-item' + (!presetEdited && idx === currentPresetIdx ? ' active' : '');
       b.setAttribute('role', 'option');
-      b.innerHTML = `<span class="preset-item-name">${sc.label}</span><span class="preset-item-sub">${sc.sub}</span>`;
+      const num = String(idx + 1).padStart(2, '0');
+      b.innerHTML = `<span class="preset-item-left"><span class="preset-item-num">${num}</span><span>${sc.label}</span></span><span class="preset-item-sub">${sc.sub}</span>`;
       b.onclick = () => {
         presetMenu.classList.remove('open');
         btnPresetName.setAttribute('aria-expanded', 'false');
@@ -3362,7 +3314,8 @@
 
   function updatePresetHeaderUi() {
     const sc = SOUNDSCAPES[currentPresetIdx] || SOUNDSCAPES[0];
-    btnPresetName.textContent = presetEdited ? `${sc.label} *` : sc.label;
+    presetIdxEl.textContent = String(currentPresetIdx + 1).padStart(2, '0');
+    presetTitleEl.textContent = sc.label;
     btnPresetName.classList.toggle('edited', presetEdited);
     renderPresetMenu();
   }
@@ -3377,12 +3330,11 @@
   function updateSynthUi() {
     let count = 0;
     $('patchSeg').querySelectorAll('button[data-bit]').forEach((b) => {
-      const bit = Number(b.dataset.bit) | 0;
-      const on = (patchMask & bit) !== 0;
+      const on = (patchMask & (Number(b.dataset.bit) | 0)) !== 0;
       b.classList.toggle('active', on);
       if (on) count++;
     });
-    layerPill.textContent = count === 0 ? 'muted' : count === 1 ? '1 voice \u00B7 wet waveform' : `${count} voices \u00B7 wet waveform`;
+    layerPill.textContent = count === 0 ? 'muted' : count === 1 ? '1 voice \u00B7 oscilloscope' : `${count} voices \u00B7 oscilloscope`;
   }
 
   function sendSynthMacros() {
@@ -3390,11 +3342,12 @@
   }
 
   function updateMacroLabels() {
-    valSpace.textContent = Math.round(synthMacros.space * 100) + '%';
-    valShimmer.textContent = Math.round(synthMacros.shimmer * 100) + '%';
+    valWarp.textContent = Math.round(synthMacros.warp * 100) + '%';
     valTone.textContent = Math.round(synthMacros.tone * 100) + '%';
+    valShimmer.textContent = Math.round(synthMacros.shimmer * 100) + '%';
     valDrive.textContent = Math.round(synthMacros.drive * 100) + '%';
-    valGate.textContent = Math.round(gateDb) + ' dB';
+    valDelay.textContent = Math.round(synthMacros.delay * 100) + '%';
+    valSpace.textContent = Math.round(synthMacros.space * 100) + '%';
     updateDialsUi();
     drawAllArtPads();
   }
@@ -3402,8 +3355,7 @@
   function updateHarmonizerUi() {
     const activeMask = harmState.mode === 8 ? harmState.customMask : (PRESET_MASKS[harmState.mode] || 0);
     $('intervalRow').querySelectorAll('button[data-bit]').forEach((b) => {
-      const bit = Number(b.dataset.bit) | 0;
-      b.classList.toggle('active', (activeMask & bit) !== 0);
+      b.classList.toggle('active', (activeMask & (Number(b.dataset.bit) | 0)) !== 0);
     });
     harmPresetSelect.value = String(harmState.mode);
     keySelect.value = String(harmState.key);
@@ -3412,14 +3364,9 @@
     btnSnap.textContent = harmState.snapToScale ? 'in-key' : 'chromatic';
 
     const isOn = harmState.mode !== 0 && (harmState.mode !== 8 || harmState.customMask !== 0);
-    if (isOn) {
-      const keyLbl = NOTE_NAMES[harmState.key];
-      const scLbl = SCALE_SHORT[harmState.scale] || 'maj';
-      const modeLbl = PRESET_NAMES[harmState.mode] || 'on';
-      harmPill.textContent = `${modeLbl} \u00B7 ${keyLbl} ${scLbl}`;
-    } else {
-      harmPill.textContent = 'off';
-    }
+    harmPill.textContent = isOn
+      ? `${PRESET_NAMES[harmState.mode] || 'on'} \u00B7 ${NOTE_NAMES[harmState.key]} ${SCALE_SHORT[harmState.scale] || 'maj'}`
+      : 'off';
     worklet?.port.postMessage({ type: 'harmonizer', ...harmState });
   }
 
@@ -3435,24 +3382,24 @@
       btnDry.className = 's-btn locked-safe';
       btnDry.textContent = 'Dry Muted (Safe)';
       btnAcoustic.classList.add('active');
-      btnAcoustic.textContent = 'Acoustic Profile: On (Safe)';
+      btnAcoustic.textContent = 'Acoustic: On (Safe)';
     } else {
       btnDry.disabled = false;
       btnDry.className = 's-btn' + (dry ? ' active' : '');
       btnDry.textContent = dry ? 'Hear Guitar: On' : 'Hear Guitar: Off';
       btnAcoustic.classList.toggle('active', acousticProfile);
-      btnAcoustic.textContent = acousticProfile ? 'Acoustic Profile: On' : 'Acoustic Profile: Off';
+      btnAcoustic.textContent = acousticProfile ? 'Acoustic: On' : 'Acoustic: Off';
     }
-
     worklet?.port.postMessage({ type: 'speakerSafe', value: speakerSafe });
     worklet?.port.postMessage({ type: 'dryThru', value: speakerSafe ? false : dry });
     updateLiveHud();
   }
 
   function applySoundscape(idx) {
-    const sc = SOUNDSCAPES[(idx + SOUNDSCAPES.length) % SOUNDSCAPES.length];
+    const i = (idx + SOUNDSCAPES.length) % SOUNDSCAPES.length;
+    const sc = SOUNDSCAPES[i];
     if (!sc) return;
-    currentPresetIdx = (idx + SOUNDSCAPES.length) % SOUNDSCAPES.length;
+    currentPresetIdx = i;
     presetEdited = false;
     updatePresetHeaderUi();
 
@@ -3465,6 +3412,15 @@
     synthMacros.tone = sc.macros.tone;
     synthMacros.drive = sc.macros.drive;
     synthMacros.mix = sc.macros.mix;
+    synthMacros.warp = sc.macros.warp;
+    synthMacros.delay = sc.macros.delay;
+
+    padXY.warp    = { x: sc.macros.warp, y: 0.52 };
+    padXY.tone    = { x: sc.macros.tone, y: 0.56 };
+    padXY.shimmer = { x: 0.50, y: sc.macros.shimmer };
+    padXY.drive   = { x: 0.48, y: sc.macros.drive };
+    padXY.delay   = { x: 0.55, y: sc.macros.delay };
+    padXY.space   = { x: 0.50, y: sc.macros.space };
     sendSynthMacros();
 
     harmState.mode = sc.harm.mode;
@@ -3506,7 +3462,6 @@
     if (k) { pianoW = k.w; pianoH = k.h; }
     const f = resizeCanvasObj(fbCanvas, fbCtx);
     if (f) { fbW = f.w; fbH = f.h; }
-
     for (const key of Object.keys(artCanvases)) {
       const obj = artCanvases[key];
       const sz = resizeCanvasObj(obj.el, obj.ctx);
@@ -3525,44 +3480,14 @@
   }
   window.addEventListener('resize', resizeAllCanvases);
 
-  // ---- Zero-Crossing Trigger Stabilizer for Silky Oscilloscope Waveforms ----
-  function extractStabilizedWave(analyser, rawBuf, outBuf) {
-    if (!analyser || (!live && !demo)) return 0;
-    analyser.getFloatTimeDomainData(rawBuf);
-    const n = rawBuf.length;
-    const outLen = outBuf.length;
-
-    let energy = 0;
-    for (let i = 0; i < n; ++i) energy += rawBuf[i] * rawBuf[i];
-    const rms = Math.sqrt(energy / n);
-
-    // Find clean rising zero crossing in first half so held tones lock smoothly
-    let start = 0;
-    const searchLimit = n - outLen - 2;
-    for (let i = 1; i < searchLimit; ++i) {
-      if (rawBuf[i - 1] <= 0 && rawBuf[i] > 0 && rawBuf[i + 1] > rawBuf[i]) {
-        start = i;
-        break;
-      }
-    }
-
-    const alpha = 0.42;
-    for (let i = 0; i < outLen; ++i) {
-      const target = rawBuf[start + i] || 0;
-      outBuf[i] = outBuf[i] * (1 - alpha) + target * alpha;
-    }
-    return rms;
-  }
-
-  // ---- 60FPS Hero Canvas: Real-Time Guitar Oscilloscope + Botanical Pitch & Iris Harmony Ribbon ----
+  // ---- 01 / PITCH: PURE, CALM Real-Time Pitch & Chord Screen (ZERO Fake Waves, ZERO Right-Edge Clutter!) ----
   const MIDI_MIN = 40; // E2
   const MIDI_MAX = 88; // E6
   const GRID_NOTES = [
     { m: 40, label: 'E2', strong: true },
-    { m: 50, label: 'D3', strong: false },
+    { m: 52, label: 'E3', strong: false },
     { m: 64, label: 'E4', strong: true },
-    { m: 76, label: 'E5', strong: true },
-    { m: 88, label: 'E6', strong: false },
+    { m: 76, label: 'E5', strong: false },
   ];
 
   function pushPitchHistorySample() {
@@ -3587,9 +3512,9 @@
     }
   }
 
-  function drawHeroWaveformAndPitch() {
+  function drawHeroPitch() {
     const W = pitchW, H = pitchH;
-    const padL = 28, padR = 46, padT = 12, padB = 12;
+    const padL = 28, padR = 14, padT = 24, padB = 14;
     const plotW = Math.max(40, W - padL - padR);
     const plotH = Math.max(40, H - padT - padB);
     const playheadX = padL + plotW;
@@ -3601,13 +3526,13 @@
 
     pitchCtx.clearRect(0, 0, W, H);
 
-    // Whisper-light gallery horizontal staff guides
-    pitchCtx.font = '500 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+    // Calm left-axis pitch grid (E2, E3, E4, E5)
+    pitchCtx.font = '500 8.5px "JetBrains Mono", ui-monospace, monospace';
     pitchCtx.textAlign = 'right';
     pitchCtx.textBaseline = 'middle';
     for (const g of GRID_NOTES) {
       const y = Math.round(pitchToY(g.m)) + 0.5;
-      pitchCtx.strokeStyle = g.strong ? palette.grid : palette.gridSoft;
+      pitchCtx.strokeStyle = g.strong ? palette.hair : palette.hairSoft;
       pitchCtx.lineWidth = 0.85;
       pitchCtx.beginPath();
       pitchCtx.moveTo(padL, y);
@@ -3615,78 +3540,11 @@
       pitchCtx.stroke();
 
       pitchCtx.fillStyle = palette.muted;
-      pitchCtx.fillText(g.label, padL - 5, y);
+      pitchCtx.fillText(g.label, padL - 6, y);
     }
 
-    // Center baseline for oscilloscope waveform
-    const midY = padT + plotH * 0.5;
-    pitchCtx.strokeStyle = hexAlpha(palette.ink, 0.08);
-    pitchCtx.lineWidth = 0.75;
-    pitchCtx.beginPath();
-    pitchCtx.moveTo(padL, midY);
-    pitchCtx.lineTo(playheadX, midY);
-    pitchCtx.stroke();
-
-    // 1. Live Real-Time Fine-Ink Guitar Input Oscilloscope Waveform
-    const inRms = extractStabilizedWave(inputAnalyser, inputWaveBuf, smoothInputWave);
-    pitchCtx.save();
-    pitchCtx.beginPath();
-    const nPts = smoothInputWave.length;
-    if ((live || demo) && inRms > 0.0012) {
-      const scale = Math.min(plotH * 0.42, (plotH * 0.36) / Math.max(0.06, Math.min(0.6, inRms * 2.4)));
-      for (let i = 0; i < nPts; ++i) {
-        const x = padL + (i / (nPts - 1)) * plotW;
-        const env = Math.sin((i / (nPts - 1)) * Math.PI);
-        const y = midY - smoothInputWave[i] * scale * (0.25 + 0.75 * env);
-        if (i === 0) pitchCtx.moveTo(x, y);
-        else pitchCtx.lineTo(x, y);
-      }
-      pitchCtx.strokeStyle = hexAlpha(palette.ink, palette.dark ? 0.52 : 0.42);
-      pitchCtx.lineWidth = 1.2;
-      pitchCtx.stroke();
-
-      // Delicate whisper-thin fill between waveform and center line
-      pitchCtx.lineTo(playheadX, midY);
-      pitchCtx.lineTo(padL, midY);
-      pitchCtx.closePath();
-      pitchCtx.fillStyle = hexAlpha(palette.sage, palette.dark ? 0.09 : 0.06);
-      pitchCtx.fill();
-    } else {
-      // Quiet living ink oscilloscope breath when idle (subtle dual harmonic trace)
-      for (let i = 0; i <= 120; ++i) {
-        const t = i / 120;
-        const x = padL + t * plotW;
-        const env = Math.sin(t * Math.PI);
-        const y = midY
-          + Math.sin(t * Math.PI * 4 + animPhase * 0.85) * 9.5 * env
-          + Math.sin(t * Math.PI * 9 - animPhase * 0.55) * 3.4 * env;
-        if (i === 0) pitchCtx.moveTo(x, y);
-        else pitchCtx.lineTo(x, y);
-      }
-      pitchCtx.strokeStyle = hexAlpha(palette.ink, palette.dark ? 0.30 : 0.24);
-      pitchCtx.lineWidth = 1.15;
-      pitchCtx.stroke();
-
-      // Whisper-thin botanical-sage overtone shadow behind idle trace
-      pitchCtx.beginPath();
-      for (let i = 0; i <= 120; ++i) {
-        const t = i / 120;
-        const x = padL + t * plotW;
-        const env = Math.sin(t * Math.PI);
-        const y = midY
-          + Math.sin(t * Math.PI * 4 + animPhase * 0.85 + 0.55) * 6.5 * env
-          + Math.cos(t * Math.PI * 7 + animPhase * 0.4) * 2.2 * env;
-        if (i === 0) pitchCtx.moveTo(x, y);
-        else pitchCtx.lineTo(x, y);
-      }
-      pitchCtx.strokeStyle = hexAlpha(palette.sage, palette.dark ? 0.28 : 0.24);
-      pitchCtx.lineWidth = 1.0;
-      pitchCtx.stroke();
-    }
-    pitchCtx.restore();
-
-    // Subtle playhead hairline
-    pitchCtx.strokeStyle = hexAlpha(palette.border, 0.28);
+    // Crisp right playhead hairline
+    pitchCtx.strokeStyle = hexAlpha(palette.border, 0.24);
     pitchCtx.lineWidth = 1;
     pitchCtx.beginPath();
     pitchCtx.moveTo(playheadX, padT);
@@ -3695,7 +3553,7 @@
 
     const stepX = plotW / (HIST_LEN - 1);
 
-    // 2. Soft Iris Harmonizer Voice Trails (zero neon blur!)
+    // 1. Soft Iris Harmonizer Pitch Trails
     const activeHarmSpans = new Map();
     for (let age = HIST_LEN - 1; age >= 0; --age) {
       const idx = (histHead - age + HIST_LEN) % HIST_LEN;
@@ -3703,10 +3561,7 @@
       const hList = pitchHist[idx].harm;
       const curSet = new Set(hList);
       for (const [m, pts] of activeHarmSpans.entries()) {
-        if (!curSet.has(m)) {
-          drawHarmonyTrail(pts, playheadX, plotW);
-          activeHarmSpans.delete(m);
-        }
+        if (!curSet.has(m)) { drawHarmonyTrail(pts, playheadX, plotW); activeHarmSpans.delete(m); }
       }
       for (const m of hList) {
         let pts = activeHarmSpans.get(m);
@@ -3716,18 +3571,16 @@
     }
     for (const pts of activeHarmSpans.values()) drawHarmonyTrail(pts, playheadX, plotW);
 
-    // 3. Calligraphic Botanical-Sage Guitar Pitch Ribbons (zero neon glow!)
+    // 2. Live Botanical Field-Sage Guitar Pitch Ribbons
     for (let k = 0; k < 6; ++k) {
       let seg = [];
       let segVel = 0.7;
 
       const flushSeg = () => {
         if (seg.length < 2) { seg = []; return; }
-        const tailX = seg[0].x;
-        const headX = seg[seg.length - 1].x;
-        const tailA = Math.max(0.08, 1 - (playheadX - tailX) / plotW);
-        const headA = Math.max(0.32, 1 - (playheadX - headX) / plotW);
-        const grad = pitchCtx.createLinearGradient(tailX, 0, headX, 0);
+        const tailA = Math.max(0.08, 1 - (playheadX - seg[0].x) / plotW);
+        const headA = Math.max(0.32, 1 - (playheadX - seg[seg.length - 1].x) / plotW);
+        const grad = pitchCtx.createLinearGradient(seg[0].x, 0, seg[seg.length - 1].x, 0);
         grad.addColorStop(0, hexAlpha(palette.sage, tailA * 0.22));
         grad.addColorStop(1, hexAlpha(palette.sage, headA * 0.96));
 
@@ -3735,7 +3588,7 @@
         pitchCtx.lineCap = 'round';
         pitchCtx.lineJoin = 'round';
         pitchCtx.strokeStyle = grad;
-        pitchCtx.lineWidth = 1.8 + segVel * 1.9;
+        pitchCtx.lineWidth = 1.9 + segVel * 1.9;
         pitchCtx.beginPath();
         pitchCtx.moveTo(seg[0].x, seg[0].y);
         for (let i = 1; i < seg.length; ++i) pitchCtx.lineTo(seg[i].x, seg[i].y);
@@ -3757,17 +3610,14 @@
       flushSeg();
     }
 
-    // 4. Playhead Ink/Sage Dots & Clean Editorial Labels
+    // 3. Clean Playhead Dots ONLY (Zero redundant right-edge stacked note labels!)
     const curFrame = pitchHist[histHead];
-    const labels = [];
-
     for (const hm of curFrame.harm) {
       const y = pitchToY(hm);
       pitchCtx.fillStyle = palette.iris;
       pitchCtx.beginPath();
-      pitchCtx.arc(playheadX, y, 3.0, 0, Math.PI * 2);
+      pitchCtx.arc(playheadX, y, 2.8, 0, Math.PI * 2);
       pitchCtx.fill();
-      labels.push({ y, text: noteName(Math.round(hm)), isHarm: true });
     }
     for (let k = 0; k < 6; ++k) {
       const v = curFrame.voices[k];
@@ -3775,31 +3625,12 @@
       const y = pitchToY(v.pitch);
       pitchCtx.fillStyle = palette.sage;
       pitchCtx.beginPath();
-      pitchCtx.arc(playheadX, y, 3.6 + v.vel * 1.2, 0, Math.PI * 2);
+      pitchCtx.arc(playheadX, y, 3.6 + v.vel * 1.1, 0, Math.PI * 2);
       pitchCtx.fill();
-      pitchCtx.fillStyle = palette.surface;
+      pitchCtx.fillStyle = palette.screen;
       pitchCtx.beginPath();
       pitchCtx.arc(playheadX, y, 1.3, 0, Math.PI * 2);
       pitchCtx.fill();
-      labels.push({ y, text: noteName(Math.round(v.pitch)), isHarm: false });
-    }
-
-    labels.sort((a, b) => a.y - b.y);
-    const minGap = 13;
-    for (let i = 1; i < labels.length; ++i) {
-      if (labels[i].y - labels[i - 1].y < minGap) labels[i].y = labels[i - 1].y + minGap;
-    }
-    for (let i = labels.length - 1; i >= 0; --i) {
-      if (labels[i].y > H - 10) labels[i].y = H - 10;
-      if (i > 0 && labels[i].y - labels[i - 1].y < minGap) labels[i - 1].y = labels[i].y - minGap;
-    }
-
-    pitchCtx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-    pitchCtx.textAlign = 'left';
-    pitchCtx.textBaseline = 'middle';
-    for (const lb of labels) {
-      pitchCtx.fillStyle = lb.isHarm ? palette.iris : palette.ink;
-      pitchCtx.fillText(lb.text, playheadX + 7, lb.y + 0.5);
     }
   }
 
@@ -3813,7 +3644,7 @@
     pitchCtx.save();
     pitchCtx.lineCap = 'round';
     pitchCtx.strokeStyle = grad;
-    pitchCtx.lineWidth = 3.2;
+    pitchCtx.lineWidth = 3.0;
     pitchCtx.beginPath();
     pitchCtx.moveTo(pts[0].x, pts[0].y);
     for (let i = 1; i < pts.length; ++i) pitchCtx.lineTo(pts[i].x, pts[i].y);
@@ -3821,116 +3652,95 @@
     pitchCtx.restore();
   }
 
-  // ---- Lower-Left Large Real-Time Botanical-Sage Wet Synth Waveform (Guitarcatcher Signature!) ----
-  function drawVoiceWaveform() {
+  // ---- 02 / VOICES: 100% HONEST Live Wet-Synth Oscilloscope (DEAD FLAT when silent!) ----
+  function drawVoiceOscilloscope() {
     const W = voiceW, H = voiceH;
     if (W < 20 || H < 20) return;
     voiceCtx.clearRect(0, 0, W, H);
 
-    const midY = H * 0.5;
+    const midY = Math.round(H * 0.5) + 0.5;
     const padX = 12;
     const plotW = W - padX * 2;
 
-    // Subtle hairline horizon axis
-    voiceCtx.strokeStyle = palette.gridSoft;
-    voiceCtx.lineWidth = 0.85;
+    // Subtle precision oscilloscope center & quarter hairlines
+    voiceCtx.strokeStyle = palette.hairSoft;
+    voiceCtx.lineWidth = 0.8;
     voiceCtx.beginPath();
-    voiceCtx.moveTo(0, Math.round(midY) + 0.5);
-    voiceCtx.lineTo(W, Math.round(midY) + 0.5);
+    voiceCtx.moveTo(0, Math.round(H * 0.25) + 0.5); voiceCtx.lineTo(W, Math.round(H * 0.25) + 0.5);
+    voiceCtx.moveTo(0, Math.round(H * 0.75) + 0.5); voiceCtx.lineTo(W, Math.round(H * 0.75) + 0.5);
     voiceCtx.stroke();
 
-    const wetRms = extractStabilizedWave(synthAnalyser, synthWaveBuf, smoothSynthWave);
-    const hasLiveWet = (live || demo) && wetRms > 0.0015;
-
-    // Compute harmonic synthesis preview curve shaped by stacked voices (tape/bowed/organ/brass/glass)
-    const hasTape = (patchMask & 1) !== 0;
-    const hasBowed = (patchMask & 2) !== 0;
-    const hasOrgan = (patchMask & 4) !== 0;
-    const hasBrass = (patchMask & 8) !== 0;
-    const hasGlass = (patchMask & 16) !== 0;
-    const activeCount = (hasTape ? 1 : 0) + (hasBowed ? 1 : 0) + (hasOrgan ? 1 : 0) + (hasBrass ? 1 : 0) + (hasGlass ? 1 : 0);
-
-    const evalHarmonic = (t, phaseOff) => {
-      if (activeCount === 0) return 0;
-      let y = 0;
-      const w = t * Math.PI * 2;
-      if (hasTape)  y += Math.tanh(1.5 * Math.sin(w * 2 + phaseOff)) * 0.42 + Math.sin(w * 4 + phaseOff * 1.2) * 0.12;
-      if (hasBowed) y += Math.sin(w * 2 + phaseOff * 0.8) * 0.34 + Math.sin(w * 6 - phaseOff * 1.1) * 0.16 + Math.sin(w * 9 + phaseOff) * 0.07;
-      if (hasOrgan) y += Math.sin(w * 1 + phaseOff * 0.5) * 0.48 + Math.sin(w * 2 + phaseOff) * 0.22;
-      if (hasBrass) y += Math.sin(w * 2 + phaseOff) * 0.32 + Math.sin(w * 3 + phaseOff * 1.1) * 0.22 + Math.sin(w * 5 + phaseOff * 1.3) * 0.14;
-      if (hasGlass) y += Math.sin(w * 4 - phaseOff * 1.3) * 0.24 + Math.sin(w * 8 + phaseOff * 1.8) * 0.15 + Math.sin(w * 12 - phaseOff) * 0.08;
-      // Shape by tone & drive macros so adjusting art squares visibly sculpts the waveform!
-      const driveK = 0.7 + synthMacros.drive * 2.1;
-      y = Math.tanh((y / Math.sqrt(activeCount)) * driveK) / Math.tanh(driveK);
-      return y * (0.45 + synthMacros.tone * 0.55);
-    };
-
-    // Soft ghost harmonic contour ribbons behind primary curve (like Guitarcatcher's delicate multi-line wavetable!)
-    const ghostCount = 4;
-    for (let g = 0; g < ghostCount; ++g) {
-      const shift = (g - 1.5) * 0.42;
-      const yOffset = (g - 1.5) * 5.5;
-      voiceCtx.beginPath();
-      for (let i = 0; i <= 120; ++i) {
-        const t = i / 120;
-        const x = padX + t * plotW;
-        const env = Math.sin(t * Math.PI);
-        const raw = evalHarmonic(t, animPhase * 0.7 + shift);
-        const y = midY + yOffset - raw * (H * 0.26) * (0.35 + 0.65 * env);
-        if (i === 0) voiceCtx.moveTo(x, y);
-        else voiceCtx.lineTo(x, y);
+    // Measure true peak amplitude from wet synth AnalyserNode
+    let peak = 0;
+    if (synthAnalyser && (live || demo)) {
+      synthAnalyser.getFloatTimeDomainData(synthWaveBuf);
+      for (let i = 0; i < synthWaveBuf.length; ++i) {
+        const a = Math.abs(synthWaveBuf[i]);
+        if (a > peak) peak = a;
       }
-      voiceCtx.strokeStyle = (harmState.mode !== 0 && g === 0)
-        ? hexAlpha(palette.iris, palette.dark ? 0.28 : 0.22)
-        : hexAlpha(palette.sage, palette.dark ? 0.16 : 0.13);
-      voiceCtx.lineWidth = 0.9;
-      voiceCtx.stroke();
     }
 
-    // Primary Silky Botanical-Sage Waveform (Live Wet AnalyserNode when active, Living Sculpted Curve when idle)
-    const nPts = hasLiveWet ? smoothSynthWave.length : 160;
-    const ampScale = hasLiveWet
-      ? Math.min(H * 0.43, (H * 0.36) / Math.max(0.05, Math.min(0.65, wetRms * 2.1)))
-      : H * 0.33;
+    // DEAD-FLAT crisp horizontal hairline when silent (ZERO fake breathing/idle animation!)
+    if (!(live || demo) || peak < 0.002) {
+      smoothSynthWave.fill(0);
+      voiceCtx.strokeStyle = hexAlpha(palette.sage, 0.75);
+      voiceCtx.lineWidth = 1.4;
+      voiceCtx.beginPath();
+      voiceCtx.moveTo(padX, midY);
+      voiceCtx.lineTo(padX + plotW, midY);
+      voiceCtx.stroke();
+      return;
+    }
 
-    // Gentle translucent botanical fill under the main waveform
+    // Rising zero-crossing trigger for steady silky real-time oscilloscope
+    const n = synthWaveBuf.length;
+    const outLen = smoothSynthWave.length;
+    let start = 0;
+    const searchLimit = n - outLen - 2;
+    for (let i = 1; i < searchLimit; ++i) {
+      if (synthWaveBuf[i - 1] <= 0 && synthWaveBuf[i] > 0 && synthWaveBuf[i + 1] > synthWaveBuf[i]) {
+        start = i;
+        break;
+      }
+    }
+    const alpha = 0.45;
+    for (let i = 0; i < outLen; ++i) {
+      smoothSynthWave[i] = smoothSynthWave[i] * (1 - alpha) + (synthWaveBuf[start + i] || 0) * alpha;
+    }
+
+    const scale = Math.min(H * 0.43, (H * 0.38) / Math.max(0.08, Math.min(0.95, peak)));
+
+    // Subtle botanical fill beneath live audio trace
     voiceCtx.beginPath();
     voiceCtx.moveTo(padX, midY);
-    for (let i = 0; i < nPts; ++i) {
-      const t = i / (nPts - 1);
-      const x = padX + t * plotW;
+    for (let i = 0; i < outLen; ++i) {
+      const t = i / (outLen - 1);
       const env = Math.sin(t * Math.PI);
-      const val = hasLiveWet
-        ? smoothSynthWave[i] * ampScale * (0.2 + 0.8 * env)
-        : evalHarmonic(t, animPhase * 0.95) * ampScale * (0.25 + 0.75 * env);
-      voiceCtx.lineTo(x, midY - val);
+      const y = midY - smoothSynthWave[i] * scale * (0.18 + 0.82 * env);
+      voiceCtx.lineTo(padX + t * plotW, y);
     }
     voiceCtx.lineTo(padX + plotW, midY);
     voiceCtx.closePath();
-    voiceCtx.fillStyle = hexAlpha(palette.sage, palette.dark ? 0.13 : 0.08);
+    voiceCtx.fillStyle = hexAlpha(palette.sage, palette.dark ? 0.14 : 0.09);
     voiceCtx.fill();
 
-    // Crisp primary botanical-sage ink stroke
+    // Silky live Field-Sage oscilloscope trace
     voiceCtx.beginPath();
-    for (let i = 0; i < nPts; ++i) {
-      const t = i / (nPts - 1);
-      const x = padX + t * plotW;
+    for (let i = 0; i < outLen; ++i) {
+      const t = i / (outLen - 1);
       const env = Math.sin(t * Math.PI);
-      const val = hasLiveWet
-        ? smoothSynthWave[i] * ampScale * (0.2 + 0.8 * env)
-        : evalHarmonic(t, animPhase * 0.95) * ampScale * (0.25 + 0.75 * env);
-      const y = midY - val;
-      if (i === 0) voiceCtx.moveTo(x, y);
-      else voiceCtx.lineTo(x, y);
+      const y = midY - smoothSynthWave[i] * scale * (0.18 + 0.82 * env);
+      if (i === 0) voiceCtx.moveTo(padX + t * plotW, y);
+      else voiceCtx.lineTo(padX + t * plotW, y);
     }
     voiceCtx.strokeStyle = palette.sage;
-    voiceCtx.lineWidth = hasLiveWet ? 1.85 : 1.55;
+    voiceCtx.lineWidth = 1.85;
     voiceCtx.lineJoin = 'round';
     voiceCtx.lineCap = 'round';
     voiceCtx.stroke();
   }
 
-  // ---- Optional 4-Octave Architectural Piano Keyboard (E2..E6, hidden by default) ----
+  // ---- Optional 4-Octave Architectural Piano Keyboard ----
   const BLACK_PCS = new Set([1, 3, 6, 8, 10]);
   const PIANO_WHITE_KEYS = [];
   const PIANO_BLACK_KEYS = [];
@@ -3988,7 +3798,7 @@
       const pulse = keyPulse[k.midi];
       const useHarm = (gVel === 0) && (isHarm || keyOwner[k.midi] === 2);
 
-      pianoCtx.fillStyle = palette.surface;
+      pianoCtx.fillStyle = palette.screen;
       pianoCtx.fillRect(x, 0, whiteW, H);
 
       if (pulse > 0.01) {
@@ -3999,7 +3809,7 @@
         pianoCtx.fillRect(x + 0.5, H - barH, Math.max(1, whiteW - 1), barH);
       }
 
-      pianoCtx.strokeStyle = palette.grid;
+      pianoCtx.strokeStyle = palette.hair;
       pianoCtx.lineWidth = 1;
       pianoCtx.beginPath();
       pianoCtx.moveTo(Math.round(x) + 0.5, 0);
@@ -4007,8 +3817,8 @@
       pianoCtx.stroke();
 
       if (k.isC && whiteW >= 12) {
-        pianoCtx.fillStyle = (gVel > 0 || isHarm) ? palette.surface : palette.muted;
-        pianoCtx.font = '600 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+        pianoCtx.fillStyle = (gVel > 0 || isHarm) ? palette.screen : palette.muted;
+        pianoCtx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
         pianoCtx.textAlign = 'center';
         pianoCtx.textBaseline = 'bottom';
         pianoCtx.fillText('C' + (Math.floor(k.midi / 12) - 1), x + whiteW * 0.5, H - 3);
@@ -4023,7 +3833,7 @@
       const pulse = keyPulse[k.midi];
       const useHarm = (gVel === 0) && (isHarm || keyOwner[k.midi] === 2);
 
-      pianoCtx.fillStyle = palette.dark ? '#0D0D0B' : palette.ink;
+      pianoCtx.fillStyle = palette.dark ? '#0A0A09' : palette.ink;
       pianoCtx.fillRect(x, 0, blackW, blackH);
 
       if (pulse > 0.01) {
@@ -4037,11 +3847,11 @@
     }
   }
 
-  // ---- Optional 6-String Architectural Fretboard (hidden by default) ----
+  // ---- Optional 6-String Architectural Fretboard (Zero redundant right labels!) ----
   function drawFretboard() {
     if (!fbSection.classList.contains('open')) return;
     const W = fbW, H = fbH;
-    const padL = 32, padR = 12, padT = 12, padB = 16;
+    const padL = 30, padR = 12, padT = 12, padB = 16;
     const innerW = Math.max(60, W - padL - padR);
     const innerH = Math.max(40, H - padT - padB);
     const nFrets = 19;
@@ -4051,7 +3861,7 @@
 
     for (let f = 0; f <= nFrets; ++f) {
       const x = Math.round(padL + (f / nFrets) * innerW) + 0.5;
-      fbCtx.strokeStyle = f === 0 ? palette.ink : palette.grid;
+      fbCtx.strokeStyle = f === 0 ? palette.ink : palette.hair;
       fbCtx.lineWidth = f === 0 ? 2.2 : 1;
       fbCtx.beginPath();
       fbCtx.moveTo(x, padT);
@@ -4060,15 +3870,15 @@
 
       if (marks.has(f)) {
         const cx = padL + ((f - 0.5) / nFrets) * innerW;
-        fbCtx.fillStyle = palette.grid;
+        fbCtx.fillStyle = palette.hair;
         if (f === 12) {
-          fbCtx.beginPath(); fbCtx.arc(cx, padT + innerH * 0.30, 2.6, 0, Math.PI * 2); fbCtx.fill();
-          fbCtx.beginPath(); fbCtx.arc(cx, padT + innerH * 0.70, 2.6, 0, Math.PI * 2); fbCtx.fill();
+          fbCtx.beginPath(); fbCtx.arc(cx, padT + innerH * 0.30, 2.5, 0, Math.PI * 2); fbCtx.fill();
+          fbCtx.beginPath(); fbCtx.arc(cx, padT + innerH * 0.70, 2.5, 0, Math.PI * 2); fbCtx.fill();
         } else {
-          fbCtx.beginPath(); fbCtx.arc(cx, padT + innerH * 0.50, 2.6, 0, Math.PI * 2); fbCtx.fill();
+          fbCtx.beginPath(); fbCtx.arc(cx, padT + innerH * 0.50, 2.5, 0, Math.PI * 2); fbCtx.fill();
         }
         fbCtx.fillStyle = palette.muted;
-        fbCtx.font = '500 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        fbCtx.font = '500 8.5px "JetBrains Mono", ui-monospace, monospace';
         fbCtx.textAlign = 'center';
         fbCtx.textBaseline = 'alphabetic';
         fbCtx.fillText(String(f), cx, H - 3);
@@ -4085,13 +3895,12 @@
       fbCtx.stroke();
 
       fbCtx.fillStyle = palette.muted;
-      fbCtx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+      fbCtx.font = '600 8.5px "JetBrains Mono", ui-monospace, monospace';
       fbCtx.textAlign = 'right';
       fbCtx.textBaseline = 'middle';
-      fbCtx.fillText(STRING_LABELS[s], padL - 7, y);
+      fbCtx.fillText(STRING_LABELS[s], padL - 6, y);
     }
 
-    // Iris harmony rings
     const harmCount = Math.max(0, Math.min(12, Math.round(telem[42] || 0)));
     for (let i = 0; i < harmCount; ++i) {
       const hm = Math.round(telem[43 + i]);
@@ -4108,12 +3917,11 @@
       fbCtx.strokeStyle = palette.iris;
       fbCtx.lineWidth = 1.4;
       fbCtx.beginPath();
-      fbCtx.arc(x, y, 7.2, 0, Math.PI * 2);
+      fbCtx.arc(x, y, 7.0, 0, Math.PI * 2);
       fbCtx.fill();
       fbCtx.stroke();
     }
 
-    // Botanical sage guitar circles
     for (let k = 0; k < 6; ++k) {
       if (telem[4 + k] <= 0.5) continue;
       const m = Math.round(telem[10 + k]);
@@ -4133,23 +3941,22 @@
 
       fbCtx.fillStyle = palette.sage;
       fbCtx.beginPath();
-      fbCtx.arc(x, y, 8.2, 0, Math.PI * 2);
+      fbCtx.arc(x, y, 8.0, 0, Math.PI * 2);
       fbCtx.fill();
 
       fbCtx.fillStyle = '#FFFFFF';
-      fbCtx.font = '700 8px ui-monospace, SFMono-Regular, Menlo, monospace';
+      fbCtx.font = '700 8px "JetBrains Mono", ui-monospace, monospace';
       fbCtx.textAlign = 'center';
       fbCtx.textBaseline = 'middle';
       fbCtx.fillText(noteName(m), x, y + 0.5);
     }
   }
 
-  // ---- Main 60fps Animation Loop ----
+  // ---- Main 60fps Loop (Zero Idle FX Animation!) ----
   function animate(ts) {
     if (!lastDrawTs) lastDrawTs = ts;
     const dt = Math.min(60, ts - lastDrawTs);
     lastDrawTs = ts;
-    animPhase += dt * 0.0016;
 
     sampleAccumMs += dt;
     while (sampleAccumMs >= 16.666) {
@@ -4161,81 +3968,54 @@
     if (heldChord && nowMs >= heldChordUntil) renderChordHero(null, nowMs);
     else if (heldChord && (heldChordUntil - nowMs) < 320) chordHero.classList.add('fading');
 
-    drawHeroWaveformAndPitch();
-    drawVoiceWaveform();
-    drawArtFeel();
-    if (live || demo) drawArtGate();
+    drawHeroPitch();
+    drawVoiceOscilloscope();
     drawPianoKeyboard(dt);
     drawFretboard();
     requestAnimationFrame(animate);
   }
 
-  // ---- Bind Interactive Dials & 6 Graphic-Art Squares ----
+  // ---- Bind 3 Hardware Encoders ----
   bindDial(dialGain, {
     min: -12, max: 18, step: 0.5, defaultVal: 0,
     getVal: () => gainDb,
-    setVal: (v) => {
-      gainDb = v;
-      updateDialsUi();
-      worklet?.port.postMessage({ type: 'gainDb', value: gainDb });
-    },
+    setVal: (v) => { gainDb = v; updateDialsUi(); worklet?.port.postMessage({ type: 'gainDb', value: gainDb }); },
   });
-
   bindDial(dialMix, {
     min: 0, max: 100, step: 1, defaultVal: 100,
     getVal: () => synthMacros.mix * 100,
-    setVal: (v) => {
-      markPresetEdited();
-      synthMacros.mix = v / 100;
-      updateDialsUi();
-      sendSynthMacros();
-    },
+    setVal: (v) => { markPresetEdited(); synthMacros.mix = v / 100; updateDialsUi(); sendSynthMacros(); },
   });
-
   bindDial(dialHarm, {
-    min: 0, max: 100, step: 1, defaultVal: 76,
+    min: 0, max: 100, step: 1, defaultVal: 72,
     getVal: () => harmState.mix * 100,
-    setVal: (v) => {
-      markPresetEdited();
-      harmState.mix = v / 100;
-      updateDialsUi();
-      updateHarmonizerUi();
-    },
+    setVal: (v) => { markPresetEdited(); harmState.mix = v / 100; updateDialsUi(); updateHarmonizerUi(); },
   });
 
-  bindArtPad(padFeel, {
-    mode: 'drag', min: 0, max: 1, defaultVal: 0.78,
-    getVal: () => feelVal,
-    setVal: (v) => applyFeelFromNorm(v, true),
+  // ---- Bind 6 True Free 2D XY FX Pads ----
+  bindXYPad(padWarp, {
+    key: 'warp', primaryAxis: 'x', defaultX: 0.45, defaultY: 0.50,
+    onXY: (x) => { markPresetEdited(); synthMacros.warp = x; updateMacroLabels(); sendSynthMacros(); },
   });
-  bindArtPad(padTone, {
-    mode: 'x', min: 0, max: 1, defaultVal: 0.60,
-    getVal: () => synthMacros.tone,
-    setVal: (v) => { markPresetEdited(); synthMacros.tone = v; updateMacroLabels(); sendSynthMacros(); },
+  bindXYPad(padTone, {
+    key: 'tone', primaryAxis: 'x', defaultX: 0.72, defaultY: 0.54,
+    onXY: (x) => { markPresetEdited(); synthMacros.tone = x; updateMacroLabels(); sendSynthMacros(); },
   });
-  bindArtPad(padShimmer, {
-    mode: 'drag', min: 0, max: 1, defaultVal: 0.20,
-    getVal: () => synthMacros.shimmer,
-    setVal: (v) => { markPresetEdited(); synthMacros.shimmer = v; updateMacroLabels(); sendSynthMacros(); },
+  bindXYPad(padShimmer, {
+    key: 'shimmer', primaryAxis: 'y', defaultX: 0.50, defaultY: 0.35,
+    onXY: (_, y) => { markPresetEdited(); synthMacros.shimmer = y; updateMacroLabels(); sendSynthMacros(); },
   });
-  bindArtPad(padTape, {
-    mode: 'x', min: 0, max: 1, defaultVal: 0.62,
-    getVal: () => synthMacros.drive,
-    setVal: (v) => { markPresetEdited(); synthMacros.drive = v; updateMacroLabels(); sendSynthMacros(); },
+  bindXYPad(padDrive, {
+    key: 'drive', primaryAxis: 'y', defaultX: 0.50, defaultY: 0.30,
+    onXY: (_, y) => { markPresetEdited(); synthMacros.drive = y; updateMacroLabels(); sendSynthMacros(); },
   });
-  bindArtPad(padGate, {
-    mode: 'y', min: -75, max: -25, defaultVal: -58,
-    getVal: () => gateDb,
-    setVal: (v) => {
-      gateDb = Math.round(v);
-      updateMacroLabels();
-      worklet?.port.postMessage({ type: 'gateDb', value: gateDb });
-    },
+  bindXYPad(padDelay, {
+    key: 'delay', primaryAxis: 'y', defaultX: 0.55, defaultY: 0.32,
+    onXY: (_, y) => { markPresetEdited(); synthMacros.delay = y; updateMacroLabels(); sendSynthMacros(); },
   });
-  bindArtPad(padSpace, {
-    mode: 'drag', min: 0, max: 1, defaultVal: 0.48,
-    getVal: () => synthMacros.space,
-    setVal: (v) => { markPresetEdited(); synthMacros.space = v; updateMacroLabels(); sendSynthMacros(); },
+  bindXYPad(padSpace, {
+    key: 'space', primaryAxis: 'y', defaultX: 0.50, defaultY: 0.52,
+    onXY: (_, y) => { markPresetEdited(); synthMacros.space = y; updateMacroLabels(); sendSynthMacros(); },
   });
 
   // ---- Event Bindings ----
@@ -4247,7 +4027,7 @@
     btnPresetName.setAttribute('aria-expanded', String(isOpen));
   };
   document.addEventListener('click', (e) => {
-    if (!presetMenu.contains(e.target) && e.target !== btnPresetName) {
+    if (!presetMenu.contains(e.target) && !btnPresetName.contains(e.target)) {
       presetMenu.classList.remove('open');
       btnPresetName.setAttribute('aria-expanded', 'false');
     }
@@ -4257,15 +4037,14 @@
   btnDemo.onclick = toggleDemo;
   btnPanic.onclick = () => worklet?.port.postMessage({ type: 'panic' });
 
-  // Dual Theme Toggle (Paper Light <-> Ink Dark persisted in localStorage)
   btnTheme.onclick = () => {
     const isInk = document.documentElement.getAttribute('data-theme') === 'ink';
     const next = isInk ? 'paper' : 'ink';
     if (next === 'ink') document.documentElement.setAttribute('data-theme', 'ink');
     else document.documentElement.removeAttribute('data-theme');
-    try { localStorage.setItem('fretmidi-theme', next); } catch (_) {}
+    try { localStorage.setItem('felt-theme', next); } catch (_) {}
     const m = document.getElementById('metaThemeColor');
-    if (m) m.setAttribute('content', next === 'ink' ? '#121210' : '#FAF9F5');
+    if (m) m.setAttribute('content', next === 'ink' ? '#0D0D0C' : '#ECEBE5');
     readPalette();
     drawAllArtPads();
   };
@@ -4276,17 +4055,17 @@
     btnSettings.classList.toggle('active', isOpen);
   };
 
-  btnKeysToggle.onclick = () => {
-    const isOpen = pianoDrawer.classList.toggle('open');
-    btnKeysToggle.setAttribute('aria-expanded', String(isOpen));
-    btnKeysToggle.classList.toggle('active', isOpen);
-    if (isOpen) requestAnimationFrame(resizeAllCanvases);
-  };
-
   fbToggle.onclick = () => {
     const isOpen = fbSection.classList.toggle('open');
     fbToggle.setAttribute('aria-expanded', String(isOpen));
     fbToggle.classList.toggle('active', isOpen);
+    if (isOpen) requestAnimationFrame(resizeAllCanvases);
+  };
+
+  btnKeysToggle.onclick = () => {
+    const isOpen = pianoDrawer.classList.toggle('open');
+    btnKeysToggle.setAttribute('aria-expanded', String(isOpen));
+    btnKeysToggle.classList.toggle('active', isOpen);
     if (isOpen) requestAnimationFrame(resizeAllCanvases);
   };
 
@@ -4301,17 +4080,10 @@
     setTimeout(() => updateKeySyncUi(), 1450);
   };
 
-  btnRecMidi.onclick = () => {
-    if (recActive) stopMidiRec();
-    else startMidiRec();
-  };
+  btnRecMidi.onclick = () => { if (recActive) stopMidiRec(); else startMidiRec(); };
   btnExportMidi.onclick = exportMidiFile;
 
-  const toggleSpeakerSafe = () => {
-    markPresetEdited();
-    speakerSafe = !speakerSafe;
-    updateSpeakerSafeUi();
-  };
+  const toggleSpeakerSafe = () => { markPresetEdited(); speakerSafe = !speakerSafe; updateSpeakerSafeUi(); };
   btnSafeHero.onclick = toggleSpeakerSafe;
   btnSpeakerSafe.onclick = toggleSpeakerSafe;
 
@@ -4320,7 +4092,7 @@
     markPresetEdited();
     acousticProfile = !acousticProfile;
     btnAcoustic.classList.toggle('active', acousticProfile);
-    btnAcoustic.textContent = acousticProfile ? 'Acoustic Profile: On' : 'Acoustic Profile: Off';
+    btnAcoustic.textContent = acousticProfile ? 'Acoustic: On' : 'Acoustic: Off';
     worklet?.port.postMessage({ type: 'acousticProfile', value: acousticProfile });
   };
 
@@ -4334,7 +4106,6 @@
 
   btnRefreshDevs.onclick = () => refreshInputs();
 
-  // 5 Stackable Voices
   $('patchSeg').onclick = (e) => {
     const b = e.target.closest('button[data-bit]');
     if (!b) return;
@@ -4344,7 +4115,6 @@
     worklet?.port.postMessage({ type: 'patchMask', value: patchMask });
   };
 
-  // Harmonizer Controls
   $('intervalRow').onclick = (e) => {
     const b = e.target.closest('button[data-bit]');
     if (!b) return;
@@ -4366,31 +4136,15 @@
     updateHarmonizerUi();
   };
 
-  keySelect.onchange = () => {
-    markPresetEdited();
-    harmState.key = Number(keySelect.value) | 0;
-    updateHarmonizerUi();
-  };
+  keySelect.onchange = () => { markPresetEdited(); harmState.key = Number(keySelect.value) | 0; updateHarmonizerUi(); };
+  scaleSelect.onchange = () => { markPresetEdited(); harmState.scale = Number(scaleSelect.value) | 0; updateHarmonizerUi(); };
+  btnSnap.onclick = () => { harmState.snapToScale = !harmState.snapToScale; updateHarmonizerUi(); };
 
-  scaleSelect.onchange = () => {
-    markPresetEdited();
-    harmState.scale = Number(scaleSelect.value) | 0;
-    updateHarmonizerUi();
-  };
-
-  btnSnap.onclick = () => {
-    harmState.snapToScale = !harmState.snapToScale;
-    updateHarmonizerUi();
-  };
-
-  // Settings Segments
   $('modeSeg').onclick = (e) => {
     const b = e.target.closest('button[data-studio]');
     if (!b) return;
     studio = Number(b.dataset.studio) ? 1 : 0;
-    feelVal = studio ? 0.18 : (bendMode === 2 ? 0.82 : 0.50);
     updateTrackingSegmentsUi();
-    drawArtFeel();
     worklet?.port.postMessage({ type: 'studio', value: studio });
   };
 
@@ -4398,9 +4152,7 @@
     const b = e.target.closest('button[data-bend]');
     if (!b) return;
     bendMode = Number(b.dataset.bend) | 0;
-    feelVal = bendMode === 2 ? 0.84 : bendMode === 1 ? 0.50 : 0.16;
     updateTrackingSegmentsUi();
-    drawArtFeel();
     worklet?.port.postMessage({ type: 'bendMode', value: bendMode });
   };
 
@@ -4427,13 +4179,11 @@
   };
   inputSelect.onchange = () => onInputSelectionChange(inputSelect.value);
   inputSelectFull.onchange = () => onInputSelectionChange(inputSelectFull.value);
+  midiSelect.onchange = () => { midiOut = midiAccess?.outputs.get(midiSelect.value) || null; };
 
-  midiSelect.onchange = () => {
-    midiOut = midiAccess?.outputs.get(midiSelect.value) || null;
-  };
-
-  // Boot UI cleanly on 'still water'
+  // Boot cleanly on Preset 01: 'tape deck tone'
   applySoundscape(0);
+  updateGateUi();
   updateTrackingSegmentsUi();
   resizeAllCanvases();
   refreshInputs();

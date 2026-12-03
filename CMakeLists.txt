@@ -34,6 +34,8 @@ juce_add_plugin(FretMIDI
     PLUGIN_CODE Frm1
     FORMATS VST3 Standalone
     PRODUCT_NAME "FretMIDI"
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Felt needs microphone or audio interface input to track your guitar in real time."
 )
 
 target_sources(FretMIDI PRIVATE

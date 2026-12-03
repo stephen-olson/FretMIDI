@@ -106,15 +106,15 @@ int main(int argc, char** argv) {
 
     std::unique_ptr<FretMIDIEditor> editor(static_cast<FretMIDIEditor*>(proc.createEditor()));
 
-    // 1. IDLE Paper Light (clean default uncluttered face, preset "still water")
+    // 1. IDLE Field Bone Light (clean default uncluttered face, preset "01 tape deck tone", dead-flat scope!)
     proc.applyPreset(0);
     editor->setSnapshotView(false, false, false, false);
     editor->syncForSnapshot(false);
     saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v15_idle_paper.png"));
 
-    // 2. HERO LIVE 6-Note Chord + Harmonies in Paper Light ("velvet ninth" = tape + glass + +5/+9 harmony!)
+    // 2. HERO LIVE 6-Note Chord + Harmonies in Field Bone Light ("04 velvet ninth" = tape + glass + +7/+14!)
     proc.prepareToPlay(static_cast<double>(wavSr), 128);
-    proc.applyPreset(2);  // "velvet ninth"
+    proc.applyPreset(3);  // "velvet ninth"
     setParam("hexStringMpe", 1.0f);
     setParam("emitTimbre", 1.0f);
     feedAudio(proc, chordWav, static_cast<size_t>(wavSr * 0.62));

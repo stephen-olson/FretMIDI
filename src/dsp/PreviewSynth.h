@@ -108,7 +108,7 @@ public:
         // Precompute sample-rate-dependent envelope constants once in prepare()!
         mkAtt      = 1.0f / (0.0028f * srF);
         mkDec      = std::exp(-invSr / 1.85f);
-        mkRel      = std::exp(-invSr / 0.19f);
+        mkRel      = std::exp(-invSr / 0.32f);
         tineDec    = std::exp(-invSr / 0.120f);
         pluckDec   = std::exp(-invSr / 0.036f);
         mkHpCoeff  = std::clamp(1.0f - std::exp(-kTwoPi * 235.0f * invSr), 0.004f, 0.14f);
@@ -116,21 +116,21 @@ public:
 
         bowAttBase = 1.0f / (0.095f * srF);
         bowHarmAtt = 1.0f / (0.260f * srF);
-        bowRel     = std::exp(-invSr / 0.34f);
+        bowRel     = std::exp(-invSr / 0.48f);
         bowBrDec   = std::exp(-invSr / 0.17f);
 
         subAtt     = 1.0f / (0.0050f * srF);
         subDec     = std::exp(-invSr / 2.25f);
-        subRel     = std::exp(-invSr / 0.10f);
+        subRel     = std::exp(-invSr / 0.22f);
         filtDec    = std::exp(-invSr / 0.16f);
 
         vangAtt    = 1.0f / (0.015f * srF);
-        vangRel    = std::exp(-invSr / 0.32f);
+        vangRel    = std::exp(-invSr / 0.44f);
         vangBrAtt  = 1.0f / (0.055f * srF);
 
         glAtt      = 1.0f / (0.010f * srF);
         glDec      = std::exp(-invSr / 2.40f);
-        glRel      = std::exp(-invSr / 0.34f);
+        glRel      = std::exp(-invSr / 0.48f);
         glHitDec   = std::exp(-invSr / 0.210f);
 
         fastRelMul    = std::exp(-invSr / 0.016f);
@@ -274,13 +274,25 @@ public:
     }
     float getToneCutoff() const { return toneCutoff; }
 
-    /** Macro 4: Warm Mk.gee tape/tube saturation, echo warmth & subtle wow/drift macro (0..1, default 0.30). */
+    /** Macro 4: Warm analog tape/tube saturation (0..1, default 0.30). */
     void setDriveAmount(float amt) {
         driveAmount = std::clamp(amt, 0.0f, 1.0f);
     }
     float getDriveAmount() const { return driveAmount; }
 
-    /** Macro 5: Synth wet output level (0..1, default 1.0). */
+    /** Macro 5: Stereo chorus width & analog tape pitch drift/warp (0..1, default 0.45). */
+    void setWarpAmount(float amt) {
+        warpAmount = std::clamp(amt, 0.0f, 1.0f);
+    }
+    float getWarpAmount() const { return warpAmount; }
+
+    /** Macro 6: Independent stereo dotted-eighth tape echo mix & feedback (0..1, default 0.32). */
+    void setDelayAmount(float amt) {
+        delayAmount = std::clamp(amt, 0.0f, 1.0f);
+    }
+    float getDelayAmount() const { return delayAmount; }
+
+    /** Synth wet output level (0..1, default 1.0). */
     void setMasterMix(float mix) {
         masterMix = std::clamp(mix, 0.0f, 1.0f);
     }
@@ -427,19 +439,19 @@ public:
         const float targetFb = anyActive
             ? (0.45f + 0.40f * spaceAmount)
             : (0.24f + 0.24f * spaceAmount);
-        const float targetEchoFb = anyActive
-            ? (0.22f + 0.26f * spaceAmount)
-            : (0.14f + 0.14f * spaceAmount);
+        const float targetEchoFb = delayAmount * (anyActive ? 0.58f : 0.34f);
 
-        const float wetMixScale = 0.25f + 0.42f * spaceAmount;
+        const float wetMixScale = 0.72f * spaceAmount;
         const float shimCascadeFb = (anyActive ? 0.52f : 0.16f) * shimmerAmount;
         const float shimFbWeight  = 0.54f * shimmerAmount;
         const float shimOct2Blend = 0.50f * shimmerAmount; // ethereal +24 upper-octave liquid-glass halo!
-        const float shimDirectGain = (0.44f + 0.56f * spaceAmount)
+        const float shimDirectGain = (0.50f + 0.50f * spaceAmount)
                                    * (1.08f * shimmerAmount + 0.96f * shimmerAmount * shimmerAmount);
-        const float echoWet = (0.07f + 0.16f * spaceAmount) * (0.82f + 0.32f * driveAmount);
+        const float echoWet = (0.44f * delayAmount) * (0.86f + 0.28f * driveAmount);
 
-        const float driftScale = 0.55f + 1.45f * driveAmount;
+        const float driftScale = 0.06f + 2.35f * warpAmount;
+        const float effChorusDepth = chorusDepth * (0.20f + 1.25f * warpAmount);
+        const float chWetScale = 1.45f * warpAmount;
         const float masterDrive = 1.0f + 1.40f * driveAmount;
         const float masterDriveComp = 1.0f / (1.0f + 0.46f * driveAmount);
         const float baseOutLevel = layerNorm * masterGain * masterMix;
@@ -1155,15 +1167,15 @@ public:
                 chorusBufL[static_cast<size_t>(chorusWrite)] = bChL[i];
                 chorusBufR[static_cast<size_t>(chorusWrite)] = bChR[i];
 
-                const float dL  = chorusBase1 + chorusDepth * fastSinUnit(chorusLfo1);
-                const float dR  = chorusBase2 + chorusDepth * fastSinUnit(chorusLfo2);
-                const float dL2 = chorusBase2 - 0.65f * chorusDepth * fastCosUnit(chorusLfo1);
-                const float dR2 = chorusBase1 + 0.65f * chorusDepth * fastCosUnit(chorusLfo2);
+                const float dL  = chorusBase1 + effChorusDepth * fastSinUnit(chorusLfo1);
+                const float dR  = chorusBase2 + effChorusDepth * fastSinUnit(chorusLfo2);
+                const float dL2 = chorusBase2 - 0.65f * effChorusDepth * fastCosUnit(chorusLfo1);
+                const float dR2 = chorusBase1 + 0.65f * effChorusDepth * fastCosUnit(chorusLfo2);
 
-                const float chOutL = 0.44f * readRing<kChorusBufSize>(chorusBufL, chorusWrite, dL)
-                                   + 0.22f * readRing<kChorusBufSize>(chorusBufR, chorusWrite, dL2);
-                const float chOutR = 0.44f * readRing<kChorusBufSize>(chorusBufR, chorusWrite, dR)
-                                   + 0.22f * readRing<kChorusBufSize>(chorusBufL, chorusWrite, dR2);
+                const float chOutL = chWetScale * (0.44f * readRing<kChorusBufSize>(chorusBufL, chorusWrite, dL)
+                                                 + 0.22f * readRing<kChorusBufSize>(chorusBufR, chorusWrite, dL2));
+                const float chOutR = chWetScale * (0.44f * readRing<kChorusBufSize>(chorusBufR, chorusWrite, dR)
+                                                 + 0.22f * readRing<kChorusBufSize>(chorusBufL, chorusWrite, dR2));
                 chorusWrite = (chorusWrite + 1) & kChorusBufMask;
 
                 // ---- Warm 240/360 ms Stereo Dotted-Eighth Tape Ping-Pong Echo (SR/2) ----
@@ -1526,6 +1538,8 @@ private:
     float shimmerAmount{0.45f};
     float toneCutoff{0.72f};
     float driveAmount{0.30f};
+    float warpAmount{0.45f};
+    float delayAmount{0.32f};
     float masterMix{1.0f};
     float masterGain{1.0f};
 

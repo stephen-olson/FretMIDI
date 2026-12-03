@@ -6,7 +6,7 @@
  *   Mic/Guitar -> SynthBleedCanceller (Speaker-Safe NLMS, optional)
  *              -> GuitarMidiEngine (CausalAutoLeveler + CausalFrontend + StreamingNet + MidiStateMachine)
  *              -> MidiHarmonizer (Zero-Latency Polyphonic In-Key MPE Harmonizer)
- *              -> PreviewSynth (5 Stackable Studio Synths: Mk.gee Tape, Sigur Bow, Sub Organ, Vangelis, Glass Choir)
+ *              -> PreviewSynth (5 Stackable Studio Voices: Tape, Bowed, Organ, Brass, Glass)
  *              -> C2 Soft Master Limiter (+/-0.98 ceiling) -> Stereo Out (+ Speaker Reference Loop)
  */
 
@@ -98,9 +98,11 @@ void applyWebV15ModeConfig(fretmidi::MidiStateMachine::Config& cfg, bool studio,
     cfg.studioMode = studio;
     cfg.onsetThresh = studio ? 0.30f : 0.23f;
     cfg.frameOnThresh = 0.71f;
-    cfg.frameOffThresh = acousticProfile ? 0.42f : 0.44f;
-    cfg.offHoldFrames = studio ? 1 : 2;
-    cfg.reopenCooldownFrames = 4;
+    // Smooth live sustain & legato transitions (eliminates choppy inter-note gaps!)
+    cfg.frameOffThresh = acousticProfile ? 0.34f : 0.36f;
+    cfg.offsetThresh = 0.62f;
+    cfg.offHoldFrames = 3;
+    cfg.reopenCooldownFrames = 3;
     cfg.chordStrumFrameDrop = studio ? 0.04f : 0.06f;
     cfg.chordChangeReattackDrop = 0.0f;
     cfg.reattackThresh = 0.48f;
@@ -110,7 +112,10 @@ void applyWebV15ModeConfig(fretmidi::MidiStateMachine::Config& cfg, bool studio,
     cfg.hexForceStealMinAge = 8;
     cfg.ageScale = 0.95f;
     cfg.studioConfirmVetoFp = studio ? 0.36f : 0.34f;
-    cfg.legatoFrameThresh = acousticProfile ? 0.87f : 0.92f;
+    cfg.legatoFrameThresh = acousticProfile ? 0.76f : 0.80f;
+    cfg.legatoConfirmFrames = 2;
+    cfg.legatoHopoFrameThresh = 0.72f;
+    cfg.releaseGateRms = cfg.noiseGateRms * 0.35f;
 }
 
 void applyDefaultLiveConfig(fretmidi::GuitarMidiEngine& eng, bool studio, bool acousticProfile) {
@@ -254,6 +259,12 @@ FM_EXPORT void fm_set_synth_macros(float space, float shimmer, float tone, float
     s.synth.setMasterMix(mix);
 }
 
+FM_EXPORT void fm_set_synth_fx(float warp, float delay) {
+    auto& s = getState();
+    s.synth.setWarpAmount(warp);
+    s.synth.setDelayAmount(delay);
+}
+
 FM_EXPORT void fm_set_harmonizer(int mode, int key, int scale, int customMask, int snapToScale, float mix) {
     auto& s = getState();
     const int m = std::clamp(mode, 0, 8);
@@ -301,7 +312,7 @@ FM_EXPORT void fm_set_gate_db(float gateDb) {
     auto cfg = s.engine.getConfig();
     const float clamped = std::clamp(gateDb, -75.0f, -20.0f);
     cfg.noiseGateRms = std::pow(10.0f, clamped / 20.0f);
-    cfg.releaseGateRms = cfg.noiseGateRms * 0.5f;
+    cfg.releaseGateRms = cfg.noiseGateRms * 0.35f;
     s.engine.setConfig(cfg);
 }
 

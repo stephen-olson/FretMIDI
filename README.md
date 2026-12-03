@@ -1,6 +1,6 @@
-# FretMIDI v15 — 3-Brain Neural Guitar-to-MIDI, Studio Synth, Harmonizer & Live Transcription (Mac VST3 + Phone/Web PWA)
+# Felt (FretMIDI v15) — 3-Brain Neural Guitar Synth, Harmonizer & Live Transcription (Mac VST3 + Phone/Web PWA)
 
-**FretMIDI v15** is a free, open-source, zero-hardware, zero-calibration **Guitar-to-MIDI engine, ethereal studio synth, polyphonic harmonizer, and real-time transcription suite** that turns any standard electric or acoustic guitar — via a regular 1/4" cable OR a wireless clip-on **DJI Mic** on your phone — into a studio-grade polyphonic & MPE instrument.
+**Felt** (powered by the **FretMIDI v15** engine) is a free, open-source, zero-hardware, zero-calibration **Guitar-to-MIDI engine, studio synth, polyphonic harmonizer, and real-time transcription instrument** that turns any standard electric or acoustic guitar — via a regular 1/4" cable OR a wireless clip-on **DJI Mic** on your phone — into a studio-grade polyphonic & MPE instrument.
 
 > **Try It Live on Your Phone or Computer (Zero Install):** Open **[https://stephen-olson.github.io/FretMIDI/](https://stephen-olson.github.io/FretMIDI/)** (installable iOS/Android PWA with DJI Mic / USB-C input picker, **Speaker-Safe NLMS Anti-Feedback** mode for playing acoustic + live synth together, 60fps pitch & piano visualizer, live `.mid` export, and WebAssembly SIMD128 tracking).
 >
@@ -29,8 +29,8 @@ Plug straight into any standard 1/4" mono interface or clip a wireless mic onto 
   - **Zero-False-Trigger Acoustic/Noise Immunity:** **`0`** false notes across `-46 dBFS` 60/120/180 Hz single-coil hum, `-42 dBFS` HVAC room noise, `-12 dB` acoustic guitar body knocks, and `-20 dB` clip-on DJI Mic handling clicks.
 - **Layered Studio Synth Engine (Zero-Alloc 24-Voice MPE):**
   - Stack any combination of **`Tape`** (warm woody FM tine + tape wow/saturation + stereo chorus), **`Bowed`** (cello-bowed guitar harmonics + rosin breath), **`Organ`** (mono-locked `-12` analog sub foundation), **`Brass`** (wide detuned analog poly-brass), and **`Glass`** (crystalline glass bells + 3-formant airy choir).
-  - Mastered stereo space featuring **exact-Hann dual-head cascading `+12/+24` liquid-glass shimmer**, **240/360 ms dotted-eighth stereo tape ping-pong echo**, 4.5 ms de-click voice stealing, PolyBLEP anti-aliased oscillators, and **`SPACE / SHIMMER / TONE / TAPE / MIX`** studio shapers (`2.41%` CPU for all 5 layers × 6 voices @ 48 kHz).
-  - **5 Curated Soundscape Presets:** `Still Water`, `Glass Cathedral`, `Velvet Ninth`, `Distant Horizon`, and `Open Air`.
+  - Mastered stereo space featuring **exact-Hann dual-head cascading `+12/+24` liquid-glass shimmer**, independent **`WARP`** (stereo chorus + tape drift) and **`DELAY`** (240/360 ms dotted-eighth stereo tape ping-pong echo), 4.5 ms de-click voice stealing, PolyBLEP anti-aliased oscillators, and **`WARP / FILTER / SHIMMER / DRIVE / DELAY / REVERB`** 2D XY tactile sound shapers (`2.41%` CPU for all 5 layers × 6 voices @ 48 kHz).
+  - **5 Curated Soundscape Presets:** `Tape Deck Tone` (default), `Still Water`, `Glass Cathedral`, `Velvet Ninth`, and `Open Air`.
 - **Zero-Latency Polyphonic In-Key MPE Harmonizer (`MidiHarmonizer`):**
   - 9 curated presets (`Off`, `3rd`, `5th`, `Oct Halo`, `Power 5th`, `Triad`, `Open Fifths`, `Velvet 9th`, `Custom`) + 8 clickable stacking interval chips (**`-12`, `-7`, `-5`, `+3`, `+5`, `+7`, `+12`, `+14`**) across 12 keys × 7 scales (`Major`, `Minor`, `Lydian`, `Dorian`, `Mixolydian`, `Pent Maj`, `Pent Min`) with full MPE bend mirroring and refcounted **0 stuck notes**.
 - **Design-Forward Editorial UI & Live Transcription Suite (macOS + Phone PWA):**
@@ -52,7 +52,7 @@ Plug straight into any standard 1/4" mono interface or clip a wireless mic onto 
 
 ### 1. Mac Standalone & Ableton Live 12 VST3
 - Install **`FretMIDI-v15-AppleSilicon.pkg`** from the **[Latest GitHub Release](https://github.com/stephen-olson/FretMIDI/releases/latest)** (unsigned free app: if macOS Gatekeeper prompts, open *System Settings → Privacy & Security → Open Anyway*).
-- **Standalone (`FretMIDI.app`):** Open from `/Applications`, pick your guitar interface/mic, choose any of the 5 Soundscape presets (`Still Water`, `Glass Cathedral`, `Velvet Ninth`, `Distant Horizon`, `Open Air`), and play! Click **`● Rec`** / **`Save .mid`** anytime to export a `.mid` take straight to your Desktop.
+- **Standalone (`FretMIDI.app`):** Open from `/Applications`, pick your guitar interface/mic, choose any of the 5 Soundscape presets (`Tape Deck Tone`, `Still Water`, `Glass Cathedral`, `Velvet Ninth`, `Open Air`), and play! Click **`● Rec`** / **`Save .mid`** anytime to export a `.mid` take straight to your Desktop.
 - **Ableton Live 12 VST3 (`FretMIDI.vst3`):** Insert on your Guitar Audio track (`Monitor: In`). For full per-string MPE in *Wavetable / Drift / Meld / Serum*, enable **Track + MPE** on virtual CoreMIDI port **`FretMIDI MPE Out`** in Live's MIDI Settings and route your synth track from `FretMIDI MPE Out`.
 
 ### 2. Phone / iPad / Browser PWA (DJI Mic & Acoustic Guitar)

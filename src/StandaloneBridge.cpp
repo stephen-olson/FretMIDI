@@ -13,6 +13,13 @@ std::atomic<bool> gLowLatencyConfigured{false};
 bool configureStandaloneLowLatency(int preferredBufferSize) {
     auto* holder = juce::StandalonePluginHolder::getInstance();
     if (holder == nullptr) return false;
+
+    // Felt mutes dry mic thru by default and includes Speaker-Safe anti-feedback,
+    // so automatically unmute JUCE Standalone's default input mute so mics & interfaces work immediately!
+    if (static_cast<bool>(holder->getMuteInputValue().getValue())) {
+        holder->getMuteInputValue().setValue(false);
+    }
+
     auto* device = holder->deviceManager.getCurrentAudioDevice();
     if (device == nullptr) return false;
 

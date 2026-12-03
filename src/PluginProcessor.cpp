@@ -107,10 +107,10 @@ SharedVirtualMpePort& getSharedMpePort() {
 #endif
 
 static const char* kPresetNames[5] = {
+    "tape deck tone",
     "still water",
     "glass cathedral",
     "velvet ninth",
-    "distant horizon",
     "open air",
 };
 }  // namespace
@@ -147,6 +147,8 @@ FretMIDIProcessor::FretMIDIProcessor()
     params.synthShimmer  = apvts.getRawParameterValue("synthShimmer");
     params.synthTone     = apvts.getRawParameterValue("synthTone");
     params.synthDrive    = apvts.getRawParameterValue("synthDrive");
+    params.synthWarp     = apvts.getRawParameterValue("synthWarp");
+    params.synthDelay    = apvts.getRawParameterValue("synthDelay");
     params.synthMix      = apvts.getRawParameterValue("synthMix");
     params.harmMode      = apvts.getRawParameterValue("harmMode");
     params.harmKey       = apvts.getRawParameterValue("harmKey");
@@ -181,9 +183,7 @@ FretMIDIProcessor::FretMIDIProcessor()
     loadGuitarProfileFromDisk();
 
     if (wrapperType == wrapperType_Standalone || wrapperType == wrapperType_Undefined) {
-        if (auto* pMk = apvts.getParameter("synthMkgee")) {
-            pMk->setValueNotifyingHost(1.0f);
-        }
+        applyPreset(0);  // Boot directly into "tape deck tone"
     }
 
 #if JUCE_MAC
@@ -414,7 +414,7 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
     };
 
     auto setSoundscape = [&](bool mkgee, bool sigur, bool subOrg, bool vang, bool glass,
-                             float space, float shimmer, float tone, float drive, float mix,
+                             float space, float shimmer, float tone, float drive, float warp, float delay, float mix,
                              int hMode, int hKey, int hScale, int hIntervals, bool hSnap, float hMix,
                              bool spkSafe, int inProf,
                              int velMode, int pressMode, float gateDb, float sens) {
@@ -428,6 +428,8 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
         setParam("synthShimmer",    shimmer);
         setParam("synthTone",       tone);
         setParam("synthDrive",      drive);
+        setParam("synthWarp",       warp);
+        setParam("synthDelay",      delay);
         setParam("synthMix",        mix);
 
         // Polyphonic in-key MPE Harmonizer
@@ -456,37 +458,37 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
     };
 
     switch (currentPresetIndex) {
-        case 0:  // still water - warm woody cassette baritone tape synth
+        case 0:  // tape deck tone - warm woody cassette-deck baritone tape synth (DEFAULT!)
             setSoundscape(true, false, false, false, false,
-                          0.48f, 0.20f, 0.60f, 0.62f, 1.00f,
+                          0.44f, 0.14f, 0.64f, 0.56f, 0.58f, 0.30f, 1.00f,
                           0, 4, 0, 0, true, 0.72f,
                           false, 0,
                           0, 1, -58.5f, 0.50f);
             break;
-        case 1:  // glass cathedral - bowed cello-guitar + crystalline glass + open -12/+7/+12 shimmer
+        case 1:  // still water - soft bowed cello-guitar strings + wide calm space
+            setSoundscape(false, true, false, false, false,
+                          0.72f, 0.36f, 0.72f, 0.18f, 0.44f, 0.38f, 1.00f,
+                          0, 4, 0, 0, true, 0.72f,
+                          false, 0,
+                          0, 2, -58.5f, 0.50f);
+            break;
+        case 2:  // glass cathedral - bowed + crystalline glass + open -12/+7/+12 shimmer
             setSoundscape(false, true, false, false, true,
-                          0.86f, 0.78f, 0.76f, 0.18f, 1.00f,
+                          0.86f, 0.78f, 0.76f, 0.18f, 0.42f, 0.46f, 1.00f,
                           6, 4, 0, 97, true, 0.78f,
                           false, 0,
                           0, 2, -58.5f, 0.50f);
             break;
-        case 2:  // velvet ninth - warm tape + crystalline glass + diatonic +5th/+9th extensions
+        case 3:  // velvet ninth - warm tape + crystalline glass + diatonic +5th/+9th extensions
             setSoundscape(true, false, false, false, true,
-                          0.72f, 0.62f, 0.70f, 0.42f, 1.00f,
+                          0.72f, 0.62f, 0.70f, 0.42f, 0.52f, 0.42f, 1.00f,
                           7, 4, 0, 160, true, 0.74f,
                           false, 0,
                           1, 1, -58.5f, 0.50f);
             break;
-        case 3:  // distant horizon - deep sub organ + wide analog brass swell + E minor diatonic 5th
-            setSoundscape(false, false, true, true, false,
-                          0.78f, 0.25f, 0.68f, 0.36f, 1.00f,
-                          2, 4, 1, 32, true, 0.68f,
-                          false, 0,
-                          2, 2, -57.0f, 0.50f);
-            break;
         case 4:  // open air - speaker-safe anti-feedback + acoustic profile + tape/bowed octave halo
             setSoundscape(true, true, false, false, false,
-                          0.56f, 0.42f, 0.66f, 0.24f, 0.85f,
+                          0.56f, 0.42f, 0.66f, 0.24f, 0.30f, 0.24f, 0.85f,
                           3, 4, 0, 64, true, 0.58f,
                           true, 2,
                           1, 1, -54.0f, 0.50f);
@@ -503,7 +505,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretMIDIProcessor::createPar
 
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"noiseGateDb", 1}, "Noise Gate (dB)",
-        juce::NormalisableRange<float>(-60.0f, -18.0f, 0.5f), -58.5f));
+        juce::NormalisableRange<float>(-75.0f, -18.0f, 0.5f), -58.5f));
 
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"sensitivity", 1}, "Sensitivity",
@@ -570,8 +572,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretMIDIProcessor::createPar
         juce::ParameterID{"synthTone", 1}, "Synth Tone",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.72f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{"synthDrive", 1}, "Synth Tape Drive",
+        juce::ParameterID{"synthDrive", 1}, "Synth Drive",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.30f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthWarp", 1}, "Synth: Warp",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.45f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthDelay", 1}, "Synth: Delay",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.32f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"synthMix", 1}, "Synth Mix",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 1.00f));
@@ -731,17 +739,19 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
 
     float gateDb = params.noiseGateDb->load(std::memory_order_relaxed);
     cfg.noiseGateRms = std::pow(10.0f, gateDb / 20.0f);
-    cfg.releaseGateRms = cfg.noiseGateRms * 0.50f;
+    cfg.releaseGateRms = cfg.noiseGateRms * 0.35f;
 
     const bool studio = isStudioMode();
     float sens = params.sensitivity->load(std::memory_order_relaxed);
     float delta = (0.50f - sens) * 0.28f;
     cfg.onsetThresh = std::clamp((studio ? 0.32f : 0.24f) + delta, 0.14f, 0.78f);
     cfg.frameOnThresh = std::clamp((cfg.monoMode ? 0.60f : 0.71f) + delta, 0.30f, 0.90f);
-    cfg.frameOffThresh = std::clamp(0.44f + delta * 0.5f, 0.22f, 0.68f);
-    cfg.offsetThresh = std::clamp(0.54f + delta * 0.4f, 0.42f, 0.90f);
+    cfg.frameOffThresh = std::clamp(0.36f + delta * 0.5f, 0.20f, 0.60f);
+    cfg.offsetThresh = std::clamp(0.62f + delta * 0.4f, 0.48f, 0.90f);
     cfg.fastOnsetThresh = std::clamp(0.52f + delta * 0.7f, 0.30f, 0.86f);
-    cfg.legatoFrameThresh = std::clamp(0.90f + delta * 0.6f, 0.60f, 0.98f);
+    cfg.legatoFrameThresh = std::clamp(0.78f + delta * 0.6f, 0.55f, 0.94f);
+    cfg.legatoConfirmFrames = 2;
+    cfg.legatoHopoFrameThresh = 0.72f;
     cfg.reattackThresh = std::clamp(0.48f + delta * 0.8f, 0.28f, 0.86f);
     cfg.reattackProbThresh = std::clamp(0.38f + delta * 0.8f, 0.20f, 0.82f);
     cfg.reattackProbCrossBoost = 0.12f;
@@ -751,11 +761,11 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.reattackArmThresh = 0.16f;
     cfg.reattackArmRatio = 0.0f;
     cfg.reattackMinAgeFrames = 7;
-    cfg.reopenCooldownFrames = 5;
+    cfg.reopenCooldownFrames = 3;
     cfg.chordStrumFrameDrop = 0.04f;
     cfg.crossStrReattackBoost = 0.04f;
     cfg.chordChangeReattackDrop = 0.0f;
-    cfg.offHoldFrames = 1;
+    cfg.offHoldFrames = 3;
     cfg.lowOnsetHoldFrames = 7;
     cfg.highOnsetHoldFrames = 5;
     cfg.lowPitchCutoffMidi = 55;
@@ -881,6 +891,8 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     if (params.synthShimmer != nullptr) previewSynth.setShimmerAmount(params.synthShimmer->load(std::memory_order_relaxed));
     if (params.synthTone != nullptr)    previewSynth.setToneCutoff(params.synthTone->load(std::memory_order_relaxed));
     if (params.synthDrive != nullptr)   previewSynth.setDriveAmount(params.synthDrive->load(std::memory_order_relaxed));
+    if (params.synthWarp != nullptr)    previewSynth.setWarpAmount(params.synthWarp->load(std::memory_order_relaxed));
+    if (params.synthDelay != nullptr)   previewSynth.setDelayAmount(params.synthDelay->load(std::memory_order_relaxed));
     if (params.synthMix != nullptr)     previewSynth.setMasterMix(params.synthMix->load(std::memory_order_relaxed));
 
     // FretMIDI v15 Polyphonic In-Key MPE Harmonizer
