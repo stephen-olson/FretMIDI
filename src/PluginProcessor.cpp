@@ -742,8 +742,10 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.maxVoices = cfg.monoMode ? 1 : 6;
 
     float gateDb = params.noiseGateDb->load(std::memory_order_relaxed);
-    cfg.noiseGateRms = std::pow(10.0f, gateDb / 20.0f);
-    cfg.releaseGateRms = cfg.noiseGateRms * 0.30f;
+    const float baseNoiseGate = std::pow(10.0f, gateDb / 20.0f);
+    const float spkFloor = bleedCanceller.getBleedGateFloorRms();
+    cfg.noiseGateRms = std::max(baseNoiseGate, spkFloor);
+    cfg.releaseGateRms = std::max(baseNoiseGate * 0.30f, spkFloor * 0.90f);
 
     const bool studio = isStudioMode();
     float sens = params.sensitivity->load(std::memory_order_relaxed);
@@ -758,6 +760,7 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.legatoHopoFrameThresh = 0.56f;
     cfg.stepSettledBend = true;
     cfg.stepBendHoldFrames = 2;
+    cfg.vocalMelodicAssist = true;
     cfg.reattackThresh = std::clamp(0.48f + delta * 0.8f, 0.28f, 0.86f);
     cfg.reattackProbThresh = std::clamp(0.38f + delta * 0.8f, 0.20f, 0.82f);
     cfg.reattackProbCrossBoost = 0.12f;

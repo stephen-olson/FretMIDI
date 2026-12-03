@@ -88,11 +88,13 @@ public:
                        std::function<juce::String(double)> formatter);
 
     void paint(juce::Graphics& g) override;
+    void setShowTicks(bool show) { showTicks = show; repaint(); }
 
 private:
     const EditorialTheme& theme;
     juce::Colour EditorialTheme::* accentField;
     std::function<juce::String(double)> valueFmt;
+    bool showTicks{true};
 };
 
 // Interactive 2D XY square generative graphic-art FX pad bound directly to APVTS (100% still at rest)

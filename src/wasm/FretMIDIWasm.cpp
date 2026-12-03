@@ -83,6 +83,7 @@ struct WasmState {
     bool dryThru{false};
     float dryGain{0.35f};
     float inputGain{1.0f};
+    float baseGateRms{0.000630957f}; // -64 dBFS default
     bool studioMode{false};
     bool acousticProfile{false};
     bool speakerSafe{false};
@@ -119,6 +120,7 @@ void applyWebV15ModeConfig(fretmidi::MidiStateMachine::Config& cfg, bool studio,
     cfg.legatoHopoFrameThresh = 0.56f;
     cfg.stepSettledBend = true;
     cfg.stepBendHoldFrames = 2;
+    cfg.vocalMelodicAssist = true;
     cfg.releaseGateRms = cfg.noiseGateRms * 0.30f;
 }
 
@@ -319,8 +321,10 @@ FM_EXPORT void fm_set_gate_db(float gateDb) {
     auto& s = getState();
     auto cfg = s.engine.getConfig();
     const float clamped = std::clamp(gateDb, -75.0f, -20.0f);
-    cfg.noiseGateRms = std::pow(10.0f, clamped / 20.0f);
-    cfg.releaseGateRms = cfg.noiseGateRms * 0.35f;
+    s.baseGateRms = std::pow(10.0f, clamped / 20.0f);
+    const float fl = s.bleedCanceller.getBleedGateFloorRms();
+    cfg.noiseGateRms = std::max(s.baseGateRms, fl);
+    cfg.releaseGateRms = std::max(s.baseGateRms * 0.30f, fl * 0.90f);
     s.engine.setConfig(cfg);
 }
 
@@ -403,9 +407,14 @@ FM_EXPORT int fm_process(const float* inMono, float* outL, float* outR, int numS
             std::memcpy(localBuf, inChunk, static_cast<size_t>(chunkN) * sizeof(float));
         }
 
-        // 2. Speaker-Safe NLMS synth-bleed cancellation (Pattern B Step 1)
+        // 2. Speaker-Safe Stereo NLMS + Room-Reverb Bleed Cancellation (Pattern B Step 1)
         if (bleedEn) {
             s.bleedCanceller.processMicBlock(localBuf, chunkN);
+            auto cfg = s.engine.getConfig();
+            const float fl = s.bleedCanceller.getBleedGateFloorRms();
+            cfg.noiseGateRms = std::max(s.baseGateRms, fl);
+            cfg.releaseGateRms = std::max(s.baseGateRms * 0.30f, fl * 0.90f);
+            s.engine.setConfig(cfg);
         }
 
         // 3. Neural guitar-to-MIDI engine

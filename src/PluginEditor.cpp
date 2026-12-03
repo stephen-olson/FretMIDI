@@ -216,7 +216,7 @@ static std::vector<PlacedFretNote> solveSixStringFingering(
 }
 
 constexpr int kEditorWidth = 840;
-constexpr int kBaseHeight  = 580;
+constexpr int kBaseHeight  = 494;
 
 }  // namespace
 
@@ -582,14 +582,16 @@ void HairlineRotaryDial::paint(juce::Graphics& g) {
     g.setColour(theme.bay);
     g.fillEllipse(cx - (r + 2.2f), cy - (r + 2.2f), (r + 2.2f) * 2.0f, (r + 2.2f) * 2.0f);
 
-    // 17 precision TE perimeter scale ticks
-    g.setColour(theme.inkMuted.withAlpha(0.38f));
-    for (int i = 0; i <= 16; ++i) {
-        const float a = kStartA + (static_cast<float>(i) / 16.0f) * (kEndA - kStartA);
-        const float rIn  = r + 1.5f;
-        const float rOut = r + ((i % 4 == 0) ? 4.2f : 2.8f);
-        g.drawLine(cx + rIn * std::sin(a), cy - rIn * std::cos(a),
-                   cx + rOut * std::sin(a), cy - rOut * std::cos(a), (i % 4 == 0) ? 0.95f : 0.7f);
+    // 17 precision TE perimeter scale ticks (shown only when enabled — hidden on MIX & HARM for sleek simplicity)
+    if (showTicks) {
+        g.setColour(theme.inkMuted.withAlpha(0.38f));
+        for (int i = 0; i <= 16; ++i) {
+            const float a = kStartA + (static_cast<float>(i) / 16.0f) * (kEndA - kStartA);
+            const float rIn  = r + 1.5f;
+            const float rOut = r + ((i % 4 == 0) ? 4.2f : 2.8f);
+            g.drawLine(cx + rIn * std::sin(a), cy - rIn * std::cos(a),
+                       cx + rOut * std::sin(a), cy - rOut * std::cos(a), (i % 4 == 0) ? 0.95f : 0.7f);
+        }
     }
 
     // Tactile anodized matte encoder cap
@@ -644,9 +646,8 @@ GraphicArtPad::GraphicArtPad(const EditorialTheme& themeRef,
 juce::Rectangle<float> GraphicArtPad::getArtRect() const {
     const float w = static_cast<float>(getWidth());
     const float h = static_cast<float>(getHeight());
-    const float topPad = 18.0f;
-    const float side = std::min(w, std::max(10.0f, h - topPad));
-    return juce::Rectangle<float>((w - side) * 0.5f, topPad, side, side);
+    const float topPad = 16.0f;
+    return juce::Rectangle<float>(0.0f, topPad, w, std::max(10.0f, h - topPad));
 }
 
 void GraphicArtPad::syncXYFromParamIfExternal(float norm) {
@@ -914,9 +915,9 @@ void GraphicArtPad::paint(juce::Graphics& g) {
 
         } else if (artKind == ArtKind::Shimmer) {
             // LITERAL OCTAVE SHIMMER LADDER: DRY note radiating upward into +1 OCT and +2 OCT crystal harmonics!
-            const float yDry = art.getBottom() - 18.0f;
-            const float yOct1 = art.getCentreY() + 1.0f;
-            const float yOct2 = art.getY() + 20.0f;
+            const float yDry = art.getBottom() - 13.0f;
+            const float yOct1 = art.getCentreY();
+            const float yOct2 = art.getY() + 14.0f;
             const float lineL = x0 + 26.0f;
             const float lineR = art.getRight() - 6.0f;
             const float midX  = 0.5f * (lineL + lineR);
@@ -1442,10 +1443,12 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     addAndMakeVisible(inputDial);
 
     mixDial.setDoubleClickReturnValue(true, 1.0);
+    mixDial.setShowTicks(false);
     mixDial.setTooltip("Synth mix: master output level of stacked voices. Double-click resets to 100%.");
     addAndMakeVisible(mixDial);
 
     harmDial.setDoubleClickReturnValue(true, 0.72);
+    harmDial.setShowTicks(false);
     harmDial.setTooltip("Harmonizer mix: relative velocity and level of harmony voices.");
     addAndMakeVisible(harmDial);
 
@@ -2008,9 +2011,10 @@ void FretMIDIEditor::applyTheme() {
 }
 
 void FretMIDIEditor::updateWindowGeometry() {
-    const int pianoExtra = showPiano ? 40 : 0;
-    const int fretExtra  = showFretboard ? 132 : 0;
-    const int totalH     = kBaseHeight + pianoExtra + fretExtra;
+    const int pianoExtra    = showPiano ? 40 : 0;
+    const int fretExtra     = showFretboard ? 132 : 0;
+    const int settingsExtra = showSettings ? 86 : 0;
+    const int totalH        = kBaseHeight + pianoExtra + fretExtra + settingsExtra;
 
     const bool instVisible = !showSettings;
     for (auto& vb : voiceToggles) vb.setVisible(instVisible);
@@ -2859,37 +2863,49 @@ void FretMIDIEditor::drawHeroWaveformAndPitch(juce::Graphics& g, juce::Rectangle
 
     const float axisRight = frame.getX() + 26.0f;
     const float nowX      = frame.getRight() - 14.0f;
-    const float plotTop   = frame.getY() + 12.0f;
-    const float plotBot   = frame.getBottom() - 12.0f;
+    const float plotTop   = frame.getY() + 18.0f;
+    const float plotBot   = frame.getBottom() - 14.0f;
     const float plotH     = plotBot - plotTop;
     const float plotW     = nowX - axisRight;
 
-    constexpr float kMinMidi = 36.0f;
-    constexpr float kMaxMidi = 82.0f;
+    // All 6 open guitar strings evenly spaced across the full display height (zero uneven gaps!)
+    const int tuningIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 3);
+    const auto& openStr = kTuningOpenMidi[tuningIdx];
+    const float e4TopY  = plotTop + plotH * 0.14f;  // clean headroom above high E4 for high frets & +12 harmonies
+    const float e2BotY  = plotBot;
+    const float strSpan = (e2BotY - e4TopY) / 5.0f; // exact equal spacing between all 6 guitar strings!
+
     auto midiToY = [&](float m) -> float {
-        const float n = std::clamp((m - kMinMidi) / (kMaxMidi - kMinMidi), 0.0f, 1.0f);
-        return plotBot - n * plotH;
+        const float lo = static_cast<float>(openStr[0]);
+        const float hi = static_cast<float>(openStr[5]);
+        if (m <= lo) {
+            return std::min(plotBot + 6.0f, e2BotY + (lo - m) * (strSpan / 5.0f));
+        }
+        if (m >= hi) {
+            const float nHi = std::clamp((m - hi) / 24.0f, 0.0f, 1.0f);
+            return e4TopY - nHi * (e4TopY - (frame.getY() + 8.0f));
+        }
+        for (int s = 0; s < 5; ++s) {
+            const float a = static_cast<float>(openStr[s]);
+            const float b = static_cast<float>(openStr[s + 1]);
+            if (m <= b) {
+                const float frac = (b > a) ? ((m - a) / (b - a)) : 0.0f;
+                const float yA = e2BotY - static_cast<float>(s) * strSpan;
+                const float yB = e2BotY - static_cast<float>(s + 1) * strSpan;
+                return yA + frac * (yB - yA);
+            }
+        }
+        return e4TopY;
     };
 
-    // All 6 open guitar string reference lines on left (synced to current tuning: E2 A2 D3 G3 B3 E4) + subtle E5 octave
-    const int tuningIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 3);
     for (int s = 0; s < 6; ++s) {
-        const float gy = midiToY(static_cast<float>(kTuningOpenMidi[tuningIdx][s]));
+        const float gy = e2BotY - static_cast<float>(s) * strSpan;
         g.setColour(theme.gridLight);
         g.drawHorizontalLine(static_cast<int>(std::lround(gy)), axisRight, frame.getRight() - 4.0f);
 
-        g.setColour(theme.inkMuted.withAlpha(0.82f));
-        g.setFont(teMono(7.5f, false));
-        g.drawText(kTuningStringNames[tuningIdx][s], static_cast<int>(frame.getX() + 3.0f), static_cast<int>(gy) - 5,
-                   20, 10, juce::Justification::centredRight);
-    }
-    {
-        const float gyTop = midiToY(76.0f);
-        g.setColour(theme.gridLight.withAlpha(0.65f));
-        g.drawHorizontalLine(static_cast<int>(std::lround(gyTop)), axisRight, frame.getRight() - 4.0f);
-        g.setColour(theme.inkMuted.withAlpha(0.55f));
-        g.setFont(teMono(7.2f, false));
-        g.drawText("E5", static_cast<int>(frame.getX() + 3.0f), static_cast<int>(gyTop) - 5,
+        g.setColour(theme.inkMuted.withAlpha(0.84f));
+        g.setFont(teMono(7.6f, false));
+        g.drawText(kTuningStringNames[tuningIdx][s], static_cast<int>(frame.getX() + 3.0f), static_cast<int>(std::lround(gy)) - 5,
                    20, 10, juce::Justification::centredRight);
     }
 
@@ -3672,27 +3688,28 @@ void FretMIDIEditor::resized() {
     }
 
     lowerDividerY = cursorY;
-    lowerTopY     = lowerDividerY + 14;
+    lowerTopY     = lowerDividerY + 11;
 
     if (!showSettings) {
         const int vWidths[5] = {46, 52, 50, 48, 46};
         int vx = 414;
         for (int i = 4; i >= 0; --i) {
             vx -= vWidths[i];
-            voiceToggles[static_cast<size_t>(i)].setBounds(vx, lowerTopY - 2, vWidths[i], 22);
+            voiceToggles[static_cast<size_t>(i)].setBounds(vx, lowerTopY - 2, vWidths[i], 20);
             vx -= 6;
         }
 
-        voicesCanvasRect = juce::Rectangle<int>(24, lowerTopY + 24, 390, 166);
+        // Compact sleek lower section (~86px tighter!)
+        voicesCanvasRect = juce::Rectangle<int>(24, lowerTopY + 21, 390, 108);
 
-        const int harmTop = voicesCanvasRect.getBottom() + 12;
-        harmModeBox.setBounds(102, harmTop, 114, 22);
-        harmKeyBox.setBounds(222, harmTop, 50, 22);
-        harmScaleBox.setBounds(278, harmTop, 84, 22);
-        harmSnapButton.setBounds(368, harmTop, 46, 22);
+        const int harmTop = voicesCanvasRect.getBottom() + 10;
+        harmModeBox.setBounds(102, harmTop, 114, 21);
+        harmKeyBox.setBounds(222, harmTop, 50, 21);
+        harmScaleBox.setBounds(278, harmTop, 84, 21);
+        harmSnapButton.setBounds(368, harmTop, 46, 21);
 
-        const int cellY = harmTop + 30;
-        const int cellH = 38;
+        const int cellY = harmTop + 26;
+        const int cellH = 30;
         const int totalW = 390;
         for (int i = 0; i < 8; ++i) {
             const int x0 = 24 + (i * totalW) / 8;
@@ -3700,11 +3717,11 @@ void FretMIDIEditor::resized() {
             harmIntervalCells[static_cast<size_t>(i)].setBounds(x0, cellY, (x1 - x0) + (i < 7 ? 1 : 0), cellH);
         }
 
-        // 2x3 Square TE Micro-Instrument FX Screens (114x114 perfect squares)
+        // 2x3 Compact TE Landscape Micro-Instrument FX Screens (114x78 sleek OLED proportion!)
         const int padX[3] = {446, 574, 702};
-        const int padY[2] = {lowerTopY, lowerTopY + 150};
+        const int padY[2] = {lowerTopY, lowerTopY + 102};
         const int padW = 114;
-        const int padH = 132;
+        const int padH = 94;
 
         warpPad.setBounds(padX[0], padY[0], padW, padH);
         filterPad.setBounds(padX[1], padY[0], padW, padH);

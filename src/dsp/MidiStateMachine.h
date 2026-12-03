@@ -156,9 +156,10 @@ public:
         float reattackProbCrossBoost{0.12f}; // v15 forensics-tuned cross-string bleed margin when 1..2 other strings fire
         float ageScale{0.95f};               // v14 sub-hop onset age pullback scale (Native Live 0.95 / Studio 0.80)
         float studioConfirmVetoFp{0.34f};    // v14 Studio 2-hop blip veto threshold (Native Studio 0.24 / Web Studio 0.40)
-        // Live melodic/vocal/slide pitch-step transition (default false = bit-exact benchmark parity; true in live UI!)
+        // Live melodic/vocal/slide pitch-step transition & YIN hybrid assist (default false = bit-exact benchmark parity)
         bool stepSettledBend{false};
         int stepBendHoldFrames{2};
+        bool vocalMelodicAssist{false};
         std::array<StringMode, 6> stringMode{
             StringMode::Normal, StringMode::Normal, StringMode::Normal,
             StringMode::Normal, StringMode::Normal, StringMode::Normal
