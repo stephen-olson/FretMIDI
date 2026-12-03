@@ -214,7 +214,11 @@ def main() -> None:
         ("s4", "fingerstyle",         0.95, 0.60, 1.35, 2.7e-4, 2026154),
         ("s5", "chords",              0.80, 0.55, 1.55, 2.3e-4, 2026155),
     ]
+    allow_titan = set(os.environ.get("V15_TITAN_SEEDS", "s1,s2,s3,s4,s5").split(","))
     for idx, (name, mix, aug_s, kdw, kdt, lr, seed) in enumerate(titan_runs, 1):
+        if name not in allow_titan:
+            log(f"[SKIP] Titan seed {name} excluded by V15_TITAN_SEEDS")
+            continue
         if _already_finished_seed("titan", name, min_comb=0.80):
             continue
         write_status(status_path, f"stage_b_titan_{name}", f"Titan v15 seed {idx}/5 ({mix}, {titan_steps} steps)", {"teacher_comb": t_comb})
@@ -252,7 +256,11 @@ def main() -> None:
         ("s4", "fingerstyle",         0.95, 0.65, 1.35, 3.7e-4, 2026254),
         ("s5", "chords",              0.80, 0.58, 1.55, 3.3e-4, 2026255),
     ]
+    allow_web = set(os.environ.get("V15_WEB_SEEDS", "s1,s2,s3,s4,s5").split(","))
     for idx, (name, mix, aug_s, kdw, kdt, lr, seed) in enumerate(web_runs, 1):
+        if name not in allow_web:
+            log(f"[SKIP] Web seed {name} excluded by V15_WEB_SEEDS")
+            continue
         if _already_finished_seed("web", name, min_comb=0.72):
             continue
         write_status(status_path, f"stage_c_web_{name}", f"Web v15 seed {idx}/5 ({mix}, {web_steps} steps)", {"teacher_comb": t_comb})
