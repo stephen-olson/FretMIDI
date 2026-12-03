@@ -254,7 +254,7 @@ private:
     VectorIconButton recButton;
     VectorIconButton saveMidiButton;
     VectorIconButton themeButton;
-    juce::TextButton settingsButton{"settings"};
+    juce::TextButton settingsButton{"setup"};
 
     // Hero Left & Right: Circular Hairline Rotary Dials + Whisper Text Toggles
     HairlineRotaryDial inputDial;
@@ -263,11 +263,13 @@ private:
 
     juce::TextButton fretToggleButton{"fret"};
     juce::TextButton keysToggleButton{"keys"};
-    juce::TextButton learnLinkButton{"learn guitar"};
+    juce::TextButton learnLinkButton{"calibrate"};
     juce::TextButton tunerButton{"tuner"};
     juce::TextButton monitorSynthButton{"synth"};
     juce::TextButton monitorBlendButton{"blend"};
     juce::TextButton holdButton{"hold"};
+    juce::TextButton frontSpeakerSafeButton{"speaker-safe"};
+    juce::TextButton frontSilenceButton{"silence"};
     juce::TextButton detectedKeyButton{""};
 
     // Learn Guitar wizard inline controls (visible only while Learn active)
@@ -297,9 +299,10 @@ private:
     juce::TextButton liveModeButton{"live"};
     juce::TextButton studioModeButton{"studio"};
     juce::TextButton autoLevelsButton{"auto levels"};
-    juce::TextButton settingsLearnButton{"learn guitar"};
-    juce::TextButton panicButton{"all off"};
-    juce::TextButton audioSetupButton{"64 smp"};
+    juce::TextButton settingsLearnButton{"calibrate"};
+    juce::TextButton panicButton{"silence"};
+    juce::TextButton audioSetupButton{"audio"};
+    juce::TextButton setupAudioDeviceButton{"audio / mic device"};
 
     std::array<juce::TextButton, 5> octaveCells;
     std::array<juce::TextButton, 4> velocityCells;
@@ -354,8 +357,7 @@ private:
     int lowerTopY{276};
     juce::Rectangle<int> fretLearnClickRect;
 
-    // Lock-free real-time waveform oscilloscope buffers (copied at 60 Hz)
-    std::array<float, FretMIDIProcessor::kScopeSize> inputScopeBuf{};
+    // Lock-free real-time wet-synth oscilloscope buffer (copied at 60 Hz)
     std::array<float, FretMIDIProcessor::kScopeSize> synthScopeBuf{};
 
     // 60fps Scrolling Pitch & Harmony Ribbon Ring Buffer
@@ -392,7 +394,9 @@ private:
     int calToastTicksRemaining{0};
     float cachedRms{0.0f};
     float cachedPeak{0.0f};
-    float smoothedPeakHold{0.0f};
+    float smoothMeterDb{-75.0f};
+    float shownMeterDb{-75.0f};
+    int meterTextTick{0};
     float cachedCpu{0.0f};
     float cachedBrightness{0.5f};
     bool cachedSustainActive{false};
@@ -409,10 +413,6 @@ private:
     int cachedScaleType{0};
     int cachedScaleRoot{0};
     std::array<int, 6> cachedStrModes{};
-    float pulsePhase{0.0f};
-    float strobePhase{0.0f};
-    std::array<float, 6> stringPluckEnv{};
-    std::array<int, 6> prevStringMidi{-1, -1, -1, -1, -1, -1};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FretMIDIEditor)
 };

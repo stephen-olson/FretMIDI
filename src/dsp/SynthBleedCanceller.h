@@ -126,6 +126,7 @@ public:
         lastErleDb = 0.0f;
         lastBleedRatio = 0.0f;
         likelyBleedOnly = false;
+        lastCoarsePeakCorr = 0.0f;
     }
 
     void setEnabled(bool en) {
@@ -314,6 +315,7 @@ private:
             }
         }
 
+        lastCoarsePeakCorr = bestCoarseScore;
         if (bestCoarseScore < 0.24f) return;
 
         // Fine refinement around best coarse lag (+/- 3 decimated bins at full decimated resolution)
@@ -502,18 +504,30 @@ private:
         subWetGain += ((targetSubGain < subWetGain) ? resAttAlpha : resRelAlpha) * (targetSubGain - subWetGain);
         float outS = micHp - subWetGain * yEcho;
 
-        // Stage 5: Bleed ratio telemetry & gentle bleed-only Residual Echo Suppressor (transparent on guitar!)
+        // Stage 5: Bleed ratio telemetry & Speaker-Safe Residual Echo Suppressor (transparent on guitar!)
+        // When acoustic speaker-to-mic coupling is locked and no guitar double-talk is active, suppress
+        // residual linear/reverb bleed up to -28 dB so nearby laptop/phone speakers NEVER self-trigger!
         lastBleedRatio = std::clamp(echoSlowRms / (micSlowRms + 1e-6f), 0.0f, 2.0f);
-        likelyBleedOnly = refActive && !dtdActive &&
-            (lastBleedRatio > 0.55f || (delayLocked && errSlowRms < 0.45f * micSlowRms));
+        const bool verifiedBleed = delayLocked && refActive && !dtdActive &&
+            (lastBleedRatio > 0.35f || errSlowRms < 0.55f * micSlowRms ||
+             (couplingLearned && micSlowRms < 1.35f * (estCoupling * refWinRms + 4.0e-4f)));
+        likelyBleedOnly = verifiedBleed;
 
         float targetResGain = 1.0f;
         if (aggressiveness > 0.001f && likelyBleedOnly) {
-            const float minGain = 1.0f - 0.72f * aggressiveness; // at 0.45 -> minGain ~ 0.68 (-3.4 dB gentle polish)
-            const float excess = std::clamp((lastBleedRatio - 0.55f) / 0.45f, 0.0f, 1.0f);
-            targetResGain = 1.0f - excess * (1.0f - minGain);
+            // At default aggressiveness=0.88 -> minGain=0.04 (-28 dB extra residual/reverb suppression!)
+            const float minGain = std::max(0.03f, 1.0f - 1.09f * aggressiveness);
+            const float bleedScore = std::max(
+                std::clamp((lastBleedRatio - 0.30f) / 0.45f, 0.0f, 1.0f),
+                std::clamp(1.0f - (errSlowRms / (micSlowRms + 1e-6f)), 0.0f, 1.0f));
+            targetResGain = 1.0f - bleedScore * (1.0f - minGain);
+        } else if (aggressiveness > 0.001f && !delayLocked && refActive && !dtdActive &&
+                   lastCoarsePeakCorr > 0.25f) {
+            // Pre-lock acoustic-bleed guard: only engages when real speaker->mic correlation is detected,
+            // preventing a runaway feedback burst during the first ~150ms before full NLMS convergence.
+            targetResGain = 0.14f;
         }
-        // Instant attack (1.2 ms) when opening back to 1.0 on guitar pluck; gentle release on bleed
+        // Instant attack (1.2 ms) when opening back to 1.0 on guitar pluck; smooth close on pure bleed
         resGain += ((targetResGain > resGain) ? resAttAlpha : resRelAlpha) * (targetResGain - resGain);
         outS *= resGain;
 
@@ -532,7 +546,8 @@ private:
     double sr{48000.0};
     float invSr{1.0f / 48000.0f};
     bool enabled{false};
-    float aggressiveness{0.45f};
+    float aggressiveness{0.88f};
+    float lastCoarsePeakCorr{0.0f};
 
     // Matched 70 Hz 2nd-order Butterworth HPF
     float hpfB0{1.0f}, hpfB1{0.0f}, hpfB2{0.0f}, hpfA1{0.0f}, hpfA2{0.0f};

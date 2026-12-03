@@ -96,26 +96,28 @@ WasmState& getState() {
 
 void applyWebV15ModeConfig(fretmidi::MidiStateMachine::Config& cfg, bool studio, bool acousticProfile) {
     cfg.studioMode = studio;
-    cfg.onsetThresh = studio ? 0.30f : 0.23f;
-    cfg.frameOnThresh = 0.71f;
-    // Smooth live sustain & legato transitions (eliminates choppy inter-note gaps!)
-    cfg.frameOffThresh = acousticProfile ? 0.34f : 0.36f;
+    cfg.onsetThresh = studio ? 0.25f : 0.18f;
+    cfg.frameOnThresh = 0.58f;
+    cfg.fastOnsetThresh = 0.44f;
+    cfg.softRiseFrameThresh = 0.58f;
+    // Smooth live sustain & legato transitions + quiet-pluck responsiveness
+    cfg.frameOffThresh = acousticProfile ? 0.30f : 0.32f;
     cfg.offsetThresh = 0.62f;
     cfg.offHoldFrames = 3;
     cfg.reopenCooldownFrames = 3;
     cfg.chordStrumFrameDrop = studio ? 0.04f : 0.06f;
     cfg.chordChangeReattackDrop = 0.0f;
-    cfg.reattackThresh = 0.48f;
+    cfg.reattackThresh = 0.44f;
     cfg.reattackMinAgeFrames = 7;
-    cfg.reattackProbThresh = 0.44f;
+    cfg.reattackProbThresh = 0.40f;
     cfg.reattackProbCrossBoost = acousticProfile ? 0.20f : 0.12f;
     cfg.hexForceStealMinAge = 8;
     cfg.ageScale = 0.95f;
     cfg.studioConfirmVetoFp = studio ? 0.36f : 0.34f;
-    cfg.legatoFrameThresh = acousticProfile ? 0.76f : 0.80f;
+    cfg.legatoFrameThresh = acousticProfile ? 0.70f : 0.74f;
     cfg.legatoConfirmFrames = 2;
-    cfg.legatoHopoFrameThresh = 0.72f;
-    cfg.releaseGateRms = cfg.noiseGateRms * 0.35f;
+    cfg.legatoHopoFrameThresh = 0.70f;
+    cfg.releaseGateRms = cfg.noiseGateRms * 0.30f;
 }
 
 void applyDefaultLiveConfig(fretmidi::GuitarMidiEngine& eng, bool studio, bool acousticProfile) {
@@ -322,7 +324,7 @@ FM_EXPORT void fm_set_dry_thru(int enable) {
 }
 
 FM_EXPORT void fm_set_input_gain_db(float gainDb) {
-    const float g = std::clamp(gainDb, -12.0f, 18.0f);
+    const float g = std::clamp(gainDb, -12.0f, 24.0f);
     getState().inputGain = std::pow(10.0f, g / 20.0f);
 }
 

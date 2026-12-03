@@ -660,19 +660,19 @@ void GraphicArtPad::syncXYFromParamIfExternal(float norm) {
                 break;
             case ArtKind::Filter:
                 xNorm = norm;
-                yNorm = 0.54f;
+                yNorm = 0.50f;
                 break;
             case ArtKind::Shimmer:
-                xNorm = 0.50f;
+                xNorm = 0.54f;
                 yNorm = norm;
                 break;
             case ArtKind::Drive:
-                xNorm = 0.25f + 0.50f * norm;
+                xNorm = 0.50f;
                 yNorm = norm;
                 break;
             case ArtKind::Delay:
-                xNorm = 0.30f + 0.55f * norm;
-                yNorm = norm;
+                xNorm = norm;
+                yNorm = 0.50f;
                 break;
             case ArtKind::Reverb:
                 xNorm = 0.50f;
@@ -693,16 +693,16 @@ void GraphicArtPad::applyPointerToValue(const juce::MouseEvent& e) {
     yNorm = uy;
     hasUserXY = true;
 
-    // Consistent intuitive control: right OR up increases value naturally across pads
+    // Consistent 1-to-1 literal drag gesture matching each FX graphic
     float primaryNorm = ux;
     switch (artKind) {
         case ArtKind::Warp:
         case ArtKind::Filter:
+        case ArtKind::Delay:
             primaryNorm = ux;
             break;
         case ArtKind::Shimmer:
         case ArtKind::Drive:
-        case ArtKind::Delay:
         case ArtKind::Reverb:
             primaryNorm = uy;
             break;
@@ -797,58 +797,87 @@ void GraphicArtPad::paint(juce::Graphics& g) {
         };
         drawCross(art.getX() + 6.0f, art.getY() + 6.0f);
         drawCross(art.getRight() - 6.0f, art.getY() + 6.0f);
-        drawCross(art.getX() + 6.0f, art.getBottom() - 6.0f);
-        drawCross(art.getRight() - 6.0f, art.getBottom() - 6.0f);
 
         if (artKind == ArtKind::Warp) {
-            // 5 crisp horizontal Field Sage lines: dead straight at 0%, bending smoothly toward (dotX, dotY)!
-            g.setColour(theme.sageWash.withAlpha(theme.dark ? 0.42f : 0.65f));
-            g.fillRect(art.getX() + 1.0f, art.getY() + 1.0f, dotX - art.getX(), art.getHeight() - 2.0f);
+            // LITERAL STEREO CHORUS / TAPE DETUNE: twin L/R sine waves!
+            // At 0%: 100% locked as ONE single wave. As warp climbs: twin wave splits in phase, pitch & gentle warble!
+            g.setColour(theme.gridLight);
+            g.drawLine(art.getX() + 4.0f, cy, art.getRight() - 4.0f, cy, 0.75f);
 
-            const int lines = 5;
-            const float freq = 1.6f + 1.8f * yNorm;
-            for (int l = 0; l < lines; ++l) {
-                const float ly = y0 + 10.0f + (static_cast<float>(l) / static_cast<float>(lines - 1)) * (h - 20.0f);
-                juce::Path p;
-                const int segs = 40;
-                for (int s = 0; s <= segs; ++s) {
-                    const float u = static_cast<float>(s) / static_cast<float>(segs);
-                    const float px = art.getX() + 2.0f + u * (art.getWidth() - 4.0f);
-                    const float dx = (px - dotX) / std::max(14.0f, w * 0.45f);
-                    const float env = std::exp(-dx * dx);
-                    const float bend = (15.0f * norm) * env * std::sin((u - xNorm) * juce::MathConstants<float>::twoPi * freq);
-                    const float pull = (dotY - ly) * (0.24f * norm) * env;
-                    const float py = ly + bend + pull;
-                    if (s == 0) p.startNewSubPath(px, py);
-                    else p.lineTo(px, py);
+            const float amp = h * 0.27f;
+            const float phaseSplit = norm * 1.45f;           // 0 at 0% -> clear stereo phase spread at 100%
+            const float detuneMul  = 1.0f + norm * 0.14f;    // subtle pitch detune
+            const float vertSpread = (yNorm - 0.5f) * 14.0f * (0.35f + 0.65f * norm);
+
+            juce::Path waveL, waveR;
+            const int segs = 64;
+            for (int s = 0; s <= segs; ++s) {
+                const float u  = static_cast<float>(s) / static_cast<float>(segs);
+                const float px = x0 + u * w;
+                const float t  = u * juce::MathConstants<float>::twoPi * 2.0f;
+                const float wobbleL = norm * 0.28f * std::sin(u * juce::MathConstants<float>::pi);
+                const float yL = cy - amp * std::sin(t + wobbleL);
+                const float yR = cy + vertSpread - amp * std::sin(t * detuneMul + phaseSplit);
+                if (s == 0) {
+                    waveL.startNewSubPath(px, yL);
+                    waveR.startNewSubPath(px, yR);
+                } else {
+                    waveL.lineTo(px, yL);
+                    waveR.lineTo(px, yR);
                 }
-                const bool mid = (l == 2);
-                g.setColour(theme.sage.withAlpha(mid ? 0.95f : 0.62f));
-                g.strokePath(p, juce::PathStrokeType(mid ? 1.5f : 1.05f));
             }
-            drawReticle(dotX, dotY, theme.sage);
+
+            // Right stereo ghost wave (translucent sage) behind primary wave
+            if (norm > 0.01f) {
+                g.setColour(theme.sage.withAlpha(theme.dark ? 0.55f : 0.45f));
+                g.strokePath(waveR, juce::PathStrokeType(1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            // Primary Left wave
+            g.setColour(theme.sage);
+            g.strokePath(waveL, juce::PathStrokeType(1.75f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            // Crisp micro-axis labels: MONO vs WIDE / L+R
+            g.setColour(theme.inkMuted.withAlpha(0.70f));
+            g.setFont(teMono(6.8f, false));
+            g.drawText("L", static_cast<int>(x0), static_cast<int>(art.getBottom() - 13.0f), 14, 9, juce::Justification::centredLeft);
+            g.drawText(norm < 0.05f ? "MONO" : "WIDE", static_cast<int>(art.getRight() - 36.0f),
+                       static_cast<int>(art.getBottom() - 13.0f), 30, 9, juce::Justification::centredRight);
+
+            // Reticle rides directly on the stereo ghost wave at X = dotX
+            const float rt = xNorm * juce::MathConstants<float>::twoPi * 2.0f;
+            const float retY = cy + vertSpread - amp * std::sin(rt * detuneMul + phaseSplit);
+            drawReticle(dotX, std::clamp(retY, y0 + 4.0f, y0 + h - 14.0f), theme.sage);
 
         } else if (artKind == ArtKind::Filter) {
-            // Signal Cobalt lowpass filter curve: X = cutoff frequency, Y = resonance shoulder height!
-            const float cutX  = x0 + (0.10f + 0.80f * xNorm) * w;
-            const float passY = art.getY() + art.getHeight() * 0.50f;
-            const float resLift = (yNorm - 0.35f) * 28.0f;
-            const float baseY = art.getBottom() - 2.0f;
+            // LITERAL LOWPASS FREQUENCY CURTAIN with crisp LO / HI axis ticks!
+            const float cutX    = x0 + (0.10f + 0.80f * xNorm) * w;
+            const float passY   = art.getY() + art.getHeight() * 0.46f;
+            const float resLift = (yNorm - 0.35f) * 24.0f;
+            const float baseY   = art.getBottom() - 14.0f;
+
+            // Faint vertical frequency grid ticks
+            g.setColour(theme.gridLight);
+            for (int q = 1; q <= 3; ++q) {
+                const float gx = x0 + (static_cast<float>(q) * 0.25f) * w;
+                g.drawLine(gx, art.getY() + 8.0f, gx, baseY, 0.7f);
+            }
+            g.setColour(theme.grid);
+            g.drawLine(art.getX() + 4.0f, baseY, art.getRight() - 4.0f, baseY, 0.85f);
 
             juce::Path curve;
             const int segs = 44;
             float kneeY = passY;
             for (int s = 0; s <= segs; ++s) {
-                const float u = static_cast<float>(s) / static_cast<float>(segs);
+                const float u  = static_cast<float>(s) / static_cast<float>(segs);
                 const float px = art.getX() + 1.0f + u * (art.getWidth() - 2.0f);
                 const float dx = (px - cutX) / std::max(10.0f, w * 0.22f);
                 float py = passY;
                 if (dx < 0.0f) {
-                    const float res = std::exp(-dx * dx * 1.5f) * std::max(0.0f, resLift + 5.0f);
-                    py = std::clamp(passY - res, art.getY() + 8.0f, baseY - 6.0f);
+                    const float res = std::exp(-dx * dx * 1.5f) * std::max(0.0f, resLift + 4.0f);
+                    py = std::clamp(passY - res, art.getY() + 9.0f, baseY - 6.0f);
                 } else {
-                    const float peakY = std::clamp(passY - std::max(0.0f, resLift + 5.0f), art.getY() + 8.0f, baseY - 6.0f);
-                    const float drop = 1.0f - 1.0f / (1.0f + dx * dx * 1.65f);
+                    const float peakY = std::clamp(passY - std::max(0.0f, resLift + 4.0f), art.getY() + 9.0f, baseY - 6.0f);
+                    const float drop  = 1.0f - 1.0f / (1.0f + dx * dx * 1.65f);
                     py = peakY + drop * (baseY - peakY);
                 }
                 if (std::abs(px - cutX) < (art.getWidth() / static_cast<float>(segs))) kneeY = py;
@@ -865,124 +894,202 @@ void GraphicArtPad::paint(juce::Graphics& g) {
             g.fillPath(fillPath);
 
             g.setColour(theme.cobalt);
-            g.strokePath(curve, juce::PathStrokeType(1.55f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath(curve, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
             g.setColour(theme.cobalt.withAlpha(0.32f));
             g.drawLine(cutX, kneeY, cutX, baseY, 0.8f);
+
+            // Clean LO / HI frequency labels along bottom axis
+            g.setColour(theme.inkMuted.withAlpha(0.75f));
+            g.setFont(teMono(6.8f, false));
+            g.drawText("LO", static_cast<int>(x0), static_cast<int>(baseY + 2.0f), 18, 10, juce::Justification::centredLeft);
+            g.drawText("HI", static_cast<int>(art.getRight() - 24.0f), static_cast<int>(baseY + 2.0f), 18, 10, juce::Justification::centredRight);
+
             drawReticle(cutX, kneeY, theme.cobalt);
 
         } else if (artKind == ArtKind::Shimmer) {
-            // Warm sunlit golden-ochre radial watercolor bloom centered cleanly on (dotX, dotY), ZERO spinning!
-            const float maxR = art.getWidth() * 0.62f;
-            const float rad  = maxR * (0.14f + 0.86f * norm) * (0.88f + 0.24f * xNorm);
-
-            juce::ColourGradient bloom(
-                theme.ochre.withAlpha(theme.dark ? (0.38f + 0.42f * norm) : (0.45f + 0.44f * norm)), dotX, dotY,
-                theme.panel.withAlpha(0.0f), dotX + rad, dotY, true);
-            bloom.addColour(0.45, theme.ochreWash.withAlpha(theme.dark ? 0.48f : 0.90f));
-            g.setGradientFill(bloom);
-            g.fillEllipse(dotX - rad, dotY - rad, rad * 2.0f, rad * 2.0f);
-
-            // Clean still concentric halo ring strictly proportional to shimmer %
-            if (norm > 0.04f) {
-                g.setColour(theme.ochre.withAlpha(0.35f + 0.35f * norm));
-                g.drawEllipse(dotX - rad * 0.56f, dotY - rad * 0.56f, rad * 1.12f, rad * 1.12f, 0.85f);
-            }
-            if (norm > 0.42f) {
-                g.setColour(theme.ochre.withAlpha(0.22f + 0.22f * norm));
-                g.drawEllipse(dotX - rad * 0.84f, dotY - rad * 0.84f, rad * 1.68f, rad * 1.68f, 0.75f);
-            }
-            drawReticle(dotX, dotY, theme.ochre);
-
-        } else if (artKind == ArtKind::Drive) {
-            // Classic input->output waveshaper: straight 45-deg line at 0%, Vermilion soft-clip S-curve at 100%!
-            g.setColour(theme.grid);
-            g.drawLine(art.getX() + 4.0f, cy, art.getRight() - 4.0f, cy, 0.75f);
-            g.drawLine(cx, art.getY() + 4.0f, cx, art.getBottom() - 4.0f, 0.75f);
-
-            // Faint linear 1:1 diagonal reference
-            g.setColour(theme.gridLight);
-            g.drawLine(x0, y0 + h, x0 + w, y0, 0.8f);
-
-            const float kDrive = 0.05f + 4.4f * norm;
-            const float normScale = (kDrive < 0.08f) ? (1.0f / kDrive) : (1.0f / std::tanh(kDrive));
-            const float asym = (xNorm - 0.5f) * 0.35f * norm;
-
-            juce::Path sCurve;
-            juce::Path shade;
-            const int segs = 40;
-            for (int s = 0; s <= segs; ++s) {
-                const float u  = static_cast<float>(s) / static_cast<float>(segs);
-                const float vx = (u * 2.0f - 1.0f);
-                const float vy = (norm < 0.01f)
-                    ? vx
-                    : std::clamp(std::tanh((vx + asym) * kDrive) * normScale, -1.0f, 1.0f);
-                const float px = x0 + u * w;
-                const float py = cy - vy * (h * 0.47f);
-                if (s == 0) {
-                    sCurve.startNewSubPath(px, py);
-                    shade.startNewSubPath(px, py);
-                } else {
-                    sCurve.lineTo(px, py);
-                    shade.lineTo(px, py);
-                }
-            }
-            shade.lineTo(x0, y0 + h);
-            shade.closeSubPath();
-
-            if (norm > 0.02f) {
-                g.setColour(theme.vermilionWash.withAlpha(theme.dark ? 0.38f : 0.62f));
-                g.fillPath(shade);
-            }
-            g.setColour(theme.vermilion);
-            g.strokePath(sCurve, juce::PathStrokeType(1.65f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-            // Reticle rides directly on the waveshaper curve at X = xNorm
-            const float dvx = xNorm * 2.0f - 1.0f;
-            const float dvy = (norm < 0.01f)
-                ? dvx
-                : std::clamp(std::tanh((dvx + asym) * kDrive) * normScale, -1.0f, 1.0f);
-            const float ry = cy - dvy * (h * 0.47f);
-            drawReticle(dotX, ry, theme.vermilion);
-
-        } else if (artKind == ArtKind::Delay) {
-            // Crisp Ochre/ink vertical dotted-eighth impulse echo bars stepping left-to-right!
-            const float baseY = art.getBottom() - 9.0f;
+            // LITERAL HARMONIC OCTAVE BARS: 1x (ink root), +1 (warm ochre), +2 (sunlit ochre) + vertical light beams!
+            const float baseY = art.getBottom() - 15.0f;
             const float topY  = art.getY() + 10.0f;
-            const float maxBarH = baseY - topY;
+            const float maxH  = baseY - topY;
 
-            // Baseline axis
             g.setColour(theme.grid);
             g.drawLine(x0, baseY, x0 + w, baseY, 0.9f);
 
-            // Tap 0: dry reference impulse on far left
+            const float barW = 16.0f;
+            const float colX[3] = {
+                cx - 31.0f,  // 1x root
+                cx,          // +1 oct
+                cx + 31.0f   // +2 oct
+            };
+            const float barH[3] = {
+                maxH * 0.56f,
+                maxH * (0.94f * norm),
+                maxH * (0.76f * std::pow(norm, 1.15f) * (0.65f + 0.50f * xNorm))
+            };
+            static constexpr const char* kOctTags[3] = {"1x", "+1", "+2"};
+
+            for (int i = 0; i < 3; ++i) {
+                const float bh = std::clamp(barH[i], 0.0f, maxH);
+                const float bx = colX[i] - barW * 0.5f;
+
+                // Upward sunlit halo light beam rising above +1 and +2 octave bars
+                if (i > 0 && norm > 0.03f && bh > 2.0f) {
+                    juce::ColourGradient ray(
+                        theme.ochre.withAlpha(theme.dark ? 0.34f * norm : 0.42f * norm), colX[i], baseY - bh,
+                        theme.panel.withAlpha(0.0f), colX[i], art.getY() + 2.0f, false);
+                    g.setGradientFill(ray);
+                    g.fillRect(bx - 3.0f, art.getY() + 2.0f, barW + 6.0f, (baseY - bh) - (art.getY() + 2.0f));
+                }
+
+                // Crisp harmonic bar
+                if (bh > 1.0f) {
+                    const juce::Colour col = (i == 0) ? theme.ink
+                                                      : ((i == 1) ? theme.ochre : theme.ochre.brighter(0.18f));
+                    g.setColour(col.withAlpha(i == 0 ? 0.88f : (0.75f + 0.25f * norm)));
+                    g.fillRect(bx, baseY - bh, barW, bh);
+                }
+
+                // Micro-label underneath baseline (1x, +1, +2)
+                g.setColour(i == 0 ? theme.ink : (norm > 0.04f ? theme.ochre : theme.inkMuted.withAlpha(0.65f)));
+                g.setFont(teMono(7.0f, i == 0 || norm > 0.08f));
+                g.drawText(kOctTags[i], static_cast<int>(colX[i] - 12.0f), static_cast<int>(baseY + 2.0f),
+                           24, 10, juce::Justification::centred);
+            }
+
+            // Reticle rides cleanly at the top of the +1 octave shimmer column!
+            drawReticle(colX[1], std::clamp(baseY - barH[1], topY, baseY - 2.0f), theme.ochre);
+
+        } else if (artKind == ArtKind::Drive) {
+            // LITERAL OVERDRIVE / SOFT-CLIP WAVE: 2 cycles of sine wave clipping warmly against top/bottom Vermilion rails!
+            const float railHalf = h * 0.26f;
+            const float topRailY = cy - railHalf;
+            const float botRailY = cy + railHalf;
+
+            // Faint zero axis
+            g.setColour(theme.gridLight);
+            g.drawLine(art.getX() + 4.0f, cy, art.getRight() - 4.0f, cy, 0.7f);
+
+            // Horizontal dashed Vermilion soft-clip ceiling & floor rails
+            g.setColour(theme.vermilion.withAlpha(0.68f));
+            const float dashLen = 4.0f;
+            for (float dx = x0; dx < x0 + w; dx += dashLen * 2.0f) {
+                const float xEnd = std::min(x0 + w, dx + dashLen);
+                g.drawLine(dx, topRailY, xEnd, topRailY, 0.95f);
+                g.drawLine(dx, botRailY, xEnd, botRailY, 0.95f);
+            }
+
+            // 2 cycles of wave: clean unclipped sine at 0% -> hot clipped overdrive saturation at 100%!
+            const float preGain = 0.62f + 4.8f * std::pow(norm, 1.15f);
+            const float asym    = (xNorm - 0.5f) * 0.35f * norm;
+
+            juce::Path wave;
+            juce::Path clipFill;
+            const int segs = 80;
+            for (int s = 0; s <= segs; ++s) {
+                const float u  = static_cast<float>(s) / static_cast<float>(segs);
+                const float px = x0 + u * w;
+                const float raw = std::sin(u * juce::MathConstants<float>::twoPi * 2.0f) * preGain + asym;
+                const float sat = (norm < 0.01f) ? raw : std::tanh(raw);
+                const float py  = cy - sat * railHalf;
+                if (s == 0) {
+                    wave.startNewSubPath(px, py);
+                    clipFill.startNewSubPath(px, cy);
+                    clipFill.lineTo(px, py);
+                } else {
+                    wave.lineTo(px, py);
+                    clipFill.lineTo(px, py);
+                }
+            }
+            clipFill.lineTo(x0 + w, cy);
+            clipFill.closeSubPath();
+
+            if (norm > 0.03f) {
+                g.setColour(theme.vermilionWash.withAlpha(theme.dark ? (0.30f + 0.35f * norm) : (0.45f + 0.42f * norm)));
+                g.fillPath(clipFill);
+            }
+            g.setColour(norm < 0.05f ? theme.ink : theme.vermilion);
+            g.strokePath(wave, juce::PathStrokeType(1.75f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            // Micro-label CLEAN vs SAT
+            g.setColour(theme.inkMuted.withAlpha(0.75f));
+            g.setFont(teMono(6.8f, false));
+            g.drawText(norm < 0.08f ? "CLEAN" : "CLIP", static_cast<int>(x0), static_cast<int>(art.getBottom() - 13.0f),
+                       34, 9, juce::Justification::centredLeft);
+
+            // Reticle sits cleanly on the wave peak height controlled by Y drag
+            const float peakY = cy - std::clamp((norm < 0.01f ? preGain : std::tanh(preGain)) * railHalf, 2.0f, railHalf);
+            drawReticle(cx, peakY, theme.vermilion);
+
+        } else if (artKind == ArtKind::Delay) {
+            // LITERAL REPEATING ECHO TAPS: dark DRY impulse + decaying Ochre ECHO bars + dashed decay envelope!
+            const float baseY   = art.getBottom() - 15.0f;
+            const float topY    = art.getY() + 10.0f;
+            const float maxBarH = baseY - topY;
+
+            g.setColour(theme.grid);
+            g.drawLine(x0, baseY, x0 + w, baseY, 0.9f);
+
+            // Tap 0: DRY reference impulse on far left
+            const float dryX = x0 + 6.0f;
             const float dryH = maxBarH * 0.88f;
             g.setColour(theme.ink);
-            g.drawLine(x0 + 4.0f, baseY, x0 + 4.0f, baseY - dryH, 2.0f);
-            g.fillEllipse(x0 + 2.0f, baseY - dryH - 2.0f, 4.0f, 4.0f);
+            g.drawLine(dryX, baseY, dryX, baseY - dryH, 2.2f);
+            g.fillEllipse(dryX - 2.0f, baseY - dryH - 2.0f, 4.0f, 4.0f);
 
-            // Wet echo bars (1..6 additional dotted-eighth taps controlled by Y mix & X spread!)
-            const int nTaps = (norm < 0.02f) ? 0 : std::clamp(2 + static_cast<int>(std::round(xNorm * 4.5f)), 2, 6);
-            const float spanW = (w - 10.0f) * (0.45f + 0.55f * xNorm);
-            for (int t = 1; t <= nTaps; ++t) {
-                const float tf = static_cast<float>(t) / static_cast<float>(nTaps);
-                const float bx = x0 + 4.0f + tf * spanW;
-                const float decay = std::pow(0.45f + 0.44f * norm, static_cast<float>(t));
-                const float bh = std::max(3.0f, maxBarH * (0.15f + 0.80f * norm) * decay);
-                g.setColour(theme.ochre.withAlpha(0.35f + 0.65f * (1.0f - tf * 0.45f)));
-                g.drawLine(bx, baseY, bx, baseY - bh, 1.85f);
-                g.fillEllipse(bx - 2.0f, baseY - bh - 2.0f, 4.0f, 4.0f);
+            g.setColour(theme.ink);
+            g.setFont(teMono(6.8f, true));
+            g.drawText("DRY", static_cast<int>(dryX - 4.0f), static_cast<int>(baseY + 2.0f), 22, 10, juce::Justification::centredLeft);
+
+            // Decaying Ochre ECHO repeats + faint decay envelope curve
+            const int nTaps = (norm < 0.02f) ? 0 : std::clamp(2 + static_cast<int>(std::round(xNorm * 4.0f)), 2, 6);
+            const float spanW = (w - 14.0f) * (0.48f + 0.52f * xNorm);
+
+            if (nTaps > 0) {
+                juce::Path envCurve;
+                for (int s = 0; s <= 28; ++s) {
+                    const float u  = static_cast<float>(s) / 28.0f;
+                    const float ex = dryX + u * spanW;
+                    const float tVal = u * static_cast<float>(nTaps);
+                    const float dec  = std::pow(0.46f + 0.44f * norm, tVal);
+                    const float eh   = maxBarH * (0.14f + 0.78f * norm) * dec;
+                    const float ey   = baseY - eh;
+                    if (s == 0) envCurve.startNewSubPath(ex, ey);
+                    else envCurve.lineTo(ex, ey);
+                }
+                const float dashPattern[2] = {2.5f, 2.5f};
+                juce::Path dashedEnv;
+                juce::PathStrokeType(0.9f).createDashedStroke(dashedEnv, envCurve, dashPattern, 2);
+                g.setColour(theme.ochre.withAlpha(0.55f));
+                g.fillPath(dashedEnv);
+
+                for (int t = 1; t <= nTaps; ++t) {
+                    const float tf    = static_cast<float>(t) / static_cast<float>(nTaps);
+                    const float bx    = dryX + tf * spanW;
+                    const float decay = std::pow(0.46f + 0.44f * norm, static_cast<float>(t));
+                    const float bh    = std::max(3.0f, maxBarH * (0.14f + 0.78f * norm) * decay);
+                    g.setColour(theme.ochre.withAlpha(0.38f + 0.62f * (1.0f - tf * 0.42f)));
+                    g.drawLine(bx, baseY, bx, baseY - bh, 1.9f);
+                    g.fillEllipse(bx - 2.0f, baseY - bh - 2.0f, 4.0f, 4.0f);
+                }
+
+                g.setColour(theme.ochre);
+                g.setFont(teMono(6.8f, false));
+                g.drawText("ECHO", static_cast<int>(art.getRight() - 32.0f), static_cast<int>(baseY + 2.0f),
+                           26, 10, juce::Justification::centredRight);
             }
-            drawReticle(dotX, dotY, theme.ochre);
+            // Reticle stretches cleanly along the echo time axis (X = delay amount)
+            const float retX = dryX + norm * (w - 14.0f);
+            const float retH = (nTaps > 0) ? (maxBarH * (0.14f + 0.78f * norm) * std::pow(0.46f + 0.44f * norm, 1.5f)) : 0.0f;
+            drawReticle(std::clamp(retX, dryX, x0 + w - 4.0f), std::clamp(baseY - retH, topY, baseY - 2.0f), theme.ochre);
 
         } else if (artKind == ArtKind::Reverb) {
             // TRUE 3D PERSPECTIVE ROOM CORRIDOR: vanishing point (vx, vy) tracks dragged (dotX, dotY) in 2D!
             const auto outer = art.reduced(5.0f);
-            const float innerScale = 0.68f - 0.52f * norm;  // 0% = shallow tight room, 100% = deep cathedral!
+            const float innerScale = 0.78f - 0.64f * norm;  // stronger contrast: 0% tight ROOM -> 100% deep HALL!
             const float innerW = outer.getWidth() * innerScale;
             const float innerH = outer.getHeight() * innerScale;
 
-            // Clamp vanishing center cleanly inside outer room mouth
             const float minVx = outer.getX() + innerW * 0.5f + 3.0f;
             const float maxVx = outer.getRight() - innerW * 0.5f - 3.0f;
             const float minVy = outer.getY() + innerH * 0.5f + 3.0f;
@@ -992,18 +1099,16 @@ void GraphicArtPad::paint(juce::Graphics& g) {
 
             const juce::Rectangle<float> backWall(vx - innerW * 0.5f, vy - innerH * 0.5f, innerW, innerH);
 
-            // Soft iris tint on far back wall of acoustic chamber
-            g.setColour(theme.irisWash.withAlpha(theme.dark ? 0.65f : 0.88f));
+            g.setColour(theme.irisWash.withAlpha(theme.dark ? 0.68f : 0.90f));
             g.fillRect(backWall);
 
-            // 4 crisp architectural 3D perspective corner depth rays
-            g.setColour(theme.iris.withAlpha(0.38f));
-            g.drawLine(outer.getX(),     outer.getY(),      backWall.getX(),     backWall.getY(),      0.75f);
-            g.drawLine(outer.getRight(), outer.getY(),      backWall.getRight(), backWall.getY(),      0.75f);
-            g.drawLine(outer.getX(),     outer.getBottom(), backWall.getX(),     backWall.getBottom(), 0.75f);
-            g.drawLine(outer.getRight(), outer.getBottom(), backWall.getRight(), backWall.getBottom(), 0.75f);
+            // 4 crisp 3D perspective corner depth rays
+            g.setColour(theme.iris.withAlpha(0.45f));
+            g.drawLine(outer.getX(),     outer.getY(),      backWall.getX(),     backWall.getY(),      0.8f);
+            g.drawLine(outer.getRight(), outer.getY(),      backWall.getRight(), backWall.getY(),      0.8f);
+            g.drawLine(outer.getX(),     outer.getBottom(), backWall.getX(),     backWall.getBottom(), 0.8f);
+            g.drawLine(outer.getRight(), outer.getBottom(), backWall.getRight(), backWall.getBottom(), 0.8f);
 
-            // 8 nested perspective room frames interpolated linearly from mouth to back wall
             const int layers = 8;
             for (int i = 0; i < layers; ++i) {
                 const float t = static_cast<float>(i) / static_cast<float>(layers - 1);
@@ -1011,9 +1116,15 @@ void GraphicArtPad::paint(juce::Graphics& g) {
                 const float ly = outer.getY()      + t * (backWall.getY()      - outer.getY());
                 const float lw = outer.getWidth()  + t * (backWall.getWidth()  - outer.getWidth());
                 const float lh = outer.getHeight() + t * (backWall.getHeight() - outer.getHeight());
-                g.setColour(theme.iris.withAlpha(0.28f + 0.68f * t));
-                g.drawRect(lx, ly, lw, lh, (i == layers - 1) ? 1.2f : 0.85f);
+                g.setColour(theme.iris.withAlpha(0.28f + 0.70f * t));
+                g.drawRect(lx, ly, lw, lh, (i == layers - 1) ? 1.25f : 0.85f);
             }
+
+            // Crisp bottom-left ROOM / HALL architectural scale tag
+            g.setColour(theme.inkMuted.withAlpha(0.75f));
+            g.setFont(teMono(6.8f, false));
+            g.drawText(norm < 0.45f ? "ROOM" : "HALL", static_cast<int>(outer.getX() + 2.0f),
+                       static_cast<int>(outer.getBottom() - 10.0f), 28, 9, juce::Justification::centredLeft);
 
             drawReticle(vx, vy, theme.iris);
         }
@@ -1273,15 +1384,15 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addAndMakeVisible(recButton);
 
-    saveMidiButton.setTooltip("Save recorded MIDI take to Desktop as a Standard .mid file.");
+    saveMidiButton.setTooltip("Save recorded MIDI take to Desktop as Felt_Take_HHMMSS.mid.");
     saveMidiButton.onClick = [this]() {
         const auto now = juce::Time::getCurrentTime();
         const juce::String fname = "Felt_Take_" + now.formatted("%H%M%S") + ".mid";
         const auto outFile = juce::File::getSpecialLocation(juce::File::userDesktopDirectory).getChildFile(fname);
         if (proc.exportRecordedMidiToFile(outFile)) {
             cachedMidiRecording = false;
-            calSummaryToast = "saved .mid to desktop";
-            calToastTicksRemaining = 240;
+            calSummaryToast = "saved Desktop/" + fname;
+            calToastTicksRemaining = 280;
         }
         updateHeaderAndDrawerStyles();
         repaint();
@@ -1296,7 +1407,7 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     addAndMakeVisible(themeButton);
 
     markTextLink(settingsButton, 10.6, false, true);
-    settingsButton.setTooltip("Open studio settings: sensitivity, speaker-safe anti-feedback, octave, velocity, scale lock, MPE, and hex matrix.");
+    settingsButton.setTooltip("Open studio setup: sensitivity, speaker-safe, audio/mic device, octave, velocity, scale lock, MPE, and hex matrix.");
     settingsButton.onClick = [this]() {
         showSettings = !showSettings;
         updateWindowGeometry();
@@ -1335,7 +1446,7 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
 
     markTextLink(learnLinkButton, 9.8, true, false);
     learnLinkButton.getProperties().set("sageAccent", true);
-    learnLinkButton.setTooltip("5-second Learn My Guitar: pluck open strings E2..E4 to calibrate your pickups.");
+    learnLinkButton.setTooltip("5-second pickup calibration: pluck open strings E2..E4 so Felt learns your exact pickups.");
     learnLinkButton.onClick = [this]() {
         if (proc.isLearnGuitarActive()) {
             proc.cancelLearnGuitar();
@@ -1399,6 +1510,36 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
         updateMonitoringStyles();
     };
     addAndMakeVisible(holdButton);
+
+    markTextLink(frontSpeakerSafeButton, 9.4);
+    frontSpeakerSafeButton.getProperties().set("sageAccent", true);
+    frontSpeakerSafeButton.setTooltip("Speaker-Safe Anti-Feedback (ON by default): cancels laptop/room speaker synth bleed so mics never feed back.");
+    frontSpeakerSafeButton.onClick = [this]() {
+        if (auto* pSafe = apvts.getParameter("speakerSafe")) {
+            const bool next = !(pSafe->getValue() > 0.5f);
+            pSafe->setValueNotifyingHost(next ? 1.0f : 0.0f);
+            if (next) {
+                if (auto* pDry = apvts.getParameter("dryThru")) pDry->setValueNotifyingHost(0.0f);
+            }
+            cachedSpeakerSafe = next;
+            updateSettingsControlStyles();
+            updateMonitoringStyles();
+            repaint();
+        }
+    };
+    addAndMakeVisible(frontSpeakerSafeButton);
+
+    markTextLink(frontSilenceButton, 9.4);
+    frontSilenceButton.getProperties().set("vermAccent", true);
+    frontSilenceButton.setTooltip("Silence all ringing notes, held chords, and synth tails immediately.");
+    frontSilenceButton.onClick = [this]() {
+        if (auto* hp = apvts.getParameter("sustainHold")) hp->setValueNotifyingHost(0.0f);
+        proc.triggerPanic();
+        calSummaryToast = "silenced";
+        calToastTicksRemaining = 110;
+        repaint();
+    };
+    addAndMakeVisible(frontSilenceButton);
 
     markTextLink(detectedKeyButton, 9.2, false, true);
     detectedKeyButton.getProperties().set("monoLink", true);
@@ -1628,6 +1769,11 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     audioSetupButton.onClick = []() { fretmidi::standalone::openAudioSettings(); };
     addChildComponent(audioSetupButton);
     audioSetupButton.setVisible(fretmidi::standalone::isAvailable());
+
+    setupAudioDeviceButton.getProperties().set("style", "hairlineBtn");
+    setupAudioDeviceButton.setTooltip("Choose macOS Microphone, DJI Mic, or USB Audio Interface and buffer size.");
+    setupAudioDeviceButton.onClick = []() { fretmidi::standalone::openAudioSettings(); };
+    addChildComponent(setupAudioDeviceButton);
 
     for (int i = 0; i < 5; ++i) {
         auto& b = octaveCells[static_cast<size_t>(i)];
@@ -1862,6 +2008,7 @@ void FretMIDIEditor::updateWindowGeometry() {
     settingsLearnButton.setVisible(setVis);
     panicButton.setVisible(setVis);
     audioSetupButton.setVisible(fretmidi::standalone::isAvailable());
+    setupAudioDeviceButton.setVisible(setVis && fretmidi::standalone::isAvailable());
     for (auto& c : octaveCells) c.setVisible(setVis);
     for (auto& c : velocityCells) c.setVisible(setVis);
     bassOctButton.setVisible(setVis);
@@ -1909,7 +2056,11 @@ void FretMIDIEditor::updateMonitoringStyles() {
 
     const bool holdOn = cachedSustainActive || (*apvts.getRawParameterValue("sustainHold") > 0.5f);
     holdButton.setToggleState(holdOn, juce::dontSendNotification);
-    holdButton.setButtonText(holdOn ? "hold on" : "hold");
+    holdButton.setButtonText(holdOn ? "hold*" : "hold");
+
+    frontSpeakerSafeButton.setToggleState(cachedSpeakerSafe, juce::dontSendNotification);
+    frontSpeakerSafeButton.setButtonText("speaker-safe");
+    frontSilenceButton.setToggleState(false, juce::dontSendNotification);
 }
 
 void FretMIDIEditor::updateSettingsControlStyles() {
@@ -1943,7 +2094,7 @@ void FretMIDIEditor::updateSettingsControlStyles() {
     autoLevelsButton.setToggleState(calRun, juce::dontSendNotification);
 
     settingsLearnButton.setButtonText(cachedLearnActive ? "cancel"
-                                                        : (cachedGuitarCalibrated ? "calibrated" : "learn guitar"));
+                                                        : (cachedGuitarCalibrated ? "calibrated" : "calibrate"));
     settingsLearnButton.setToggleState(cachedLearnActive || cachedGuitarCalibrated, juce::dontSendNotification);
 
     const bool bassOn = cachedBassOctEnabled;
@@ -1954,14 +2105,14 @@ void FretMIDIEditor::updateSettingsControlStyles() {
 }
 
 void FretMIDIEditor::updateHeaderAndDrawerStyles() {
-    settingsButton.setButtonText(showSettings ? "done" : "settings");
+    settingsButton.setButtonText(showSettings ? "done" : "setup");
     settingsButton.setToggleState(showSettings, juce::dontSendNotification);
 
     tunerButton.setButtonText(cachedTunerMode ? "tuning" : "tuner");
     tunerButton.setToggleState(cachedTunerMode, juce::dontSendNotification);
 
-    learnLinkButton.setButtonText(cachedLearnActive ? "cancel learn"
-                                                    : (cachedGuitarCalibrated ? "guitar learned" : "learn guitar"));
+    learnLinkButton.setButtonText(cachedLearnActive ? "cancel cal"
+                                                    : (cachedGuitarCalibrated ? "calibrated" : "calibrate"));
     learnLinkButton.setToggleState(cachedLearnActive || cachedGuitarCalibrated, juce::dontSendNotification);
 
     fretToggleButton.setToggleState(showFretboard, juce::dontSendNotification);
@@ -2109,6 +2260,10 @@ void FretMIDIEditor::syncForSnapshot(bool expandAdvanced) {
     presetBar.setPresetIndex(activePresetIdx);
     updateWindowGeometry();
     timerCallback();
+    // Snap calm VU ballistics to true live RMS for headless static snapshots
+    const float snapRawDb = (cachedRms > 1e-6f) ? std::max(-75.0f, 20.0f * std::log10(cachedRms)) : -75.0f;
+    smoothMeterDb = snapRawDb;
+    shownMeterDb  = snapRawDb;
 
     bool anyVoice = false;
     for (const auto& v : cachedVoices) {
@@ -2273,7 +2428,17 @@ void FretMIDIEditor::timerCallback() {
     }
     if (strDirty) updateStringMatrixStyles();
 
-    smoothedPeakHold = std::max(cachedPeak, smoothedPeakHold * 0.96f);
+    // Calm studio VU/PPM ballistics on RMS (silky ~300ms release glide, zero jitter/flutter!)
+    const float rawDb = (cachedRms > 1e-6f) ? std::max(-75.0f, 20.0f * std::log10(cachedRms)) : -75.0f;
+    if (rawDb > smoothMeterDb) {
+        smoothMeterDb += 0.22f * (rawDb - smoothMeterDb);
+    } else {
+        smoothMeterDb += 0.055f * (rawDb - smoothMeterDb);
+    }
+    if (++meterTextTick >= 10) {
+        meterTextTick = 0;
+        shownMeterDb = shownMeterDb * 0.60f + smoothMeterDb * 0.40f;
+    }
 
     updateAutoKeyDetector();
     pushRibbonFrame();
@@ -2332,7 +2497,7 @@ void FretMIDIEditor::mouseUp(const juce::MouseEvent& e) {
 void FretMIDIEditor::mouseDoubleClick(const juce::MouseEvent& e) {
     if (sweetMeterRect.expanded(4, 2).contains(e.getPosition())) {
         if (auto* p = apvts.getParameter("noiseGateDb")) {
-            p->setValueNotifyingHost(p->convertTo0to1(-58.5f));
+            p->setValueNotifyingHost(p->convertTo0to1(-64.0f));
         }
         repaint();
     }
@@ -2474,10 +2639,18 @@ void FretMIDIEditor::paint(juce::Graphics& g) {
     drawEncoderLabel(694, 72, "MIX",   theme.cobalt);
     drawEncoderLabel(778, 72, "HARM",  theme.iris);
 
-    // Quiet slash between `synth / blend` inside right encoder bay
+    // Quiet slashes inside right encoder bay (`synth / blend / hold` and `speaker-safe / silence`)
     g.setColour(theme.grid);
-    g.setFont(teMono(9.5f, false));
-    g.drawText("/", 731, 178, 10, 18, juce::Justification::centred);
+    g.setFont(teMono(9.0f, false));
+    g.drawText("/", 701, 174, 9, 18, juce::Justification::centred);
+    g.drawText("/", 751, 174, 9, 18, juce::Justification::centred);
+    g.drawText("/", 748, 198, 9, 19, juce::Justification::centred);
+
+    // Subtle sage LED dot beside `speaker-safe` when active
+    if (cachedSpeakerSafe) {
+        g.setColour(theme.sage);
+        g.fillEllipse(658.0f, 205.5f, 4.4f, 4.4f);
+    }
 
     // Quiet technical micro-tag under Input encoder (hidden when Standalone `audio` link sits there)
     if (!fretmidi::standalone::isAvailable()) {
@@ -2550,11 +2723,6 @@ void FretMIDIEditor::paint(juce::Graphics& g) {
         g.setFont(teMono(8.8f, true));
         g.drawText("HARMONY", 24, harmTop, 74, 22, juce::Justification::centredLeft);
 
-        g.setColour(theme.inkMuted.withAlpha(0.75f));
-        g.setFont(teMono(7.8f, false));
-        g.drawText("CLICK INTERVALS TO STACK CUSTOM VOICINGS", 24, harmTop + 72, 290, 12,
-                   juce::Justification::centredLeft);
-
         g.setColour(theme.grid);
         g.drawVerticalLine(430, static_cast<float>(lowerTopY), static_cast<float>(getHeight() - 20));
     } else {
@@ -2563,24 +2731,20 @@ void FretMIDIEditor::paint(juce::Graphics& g) {
 }
 
 void FretMIDIEditor::drawHeader(juce::Graphics& g) {
-    // Bold geometric Teenage Engineering wordmark: `Felt` + Vermilion LED dot + monospace model tag
+    // Pure geometric Teenage Engineering wordmark: `Felt` + single Vermilion hardware dot
     g.setColour(theme.ink);
-    g.setFont(teSans(25.0f, true));
-    g.drawText("Felt", 24, 9, 58, 32, juce::Justification::centredLeft);
+    g.setFont(teSans(26.0f, true));
+    g.drawText("Felt", 24, 8, 60, 34, juce::Justification::centredLeft);
 
     g.setColour(theme.vermilion);
-    g.fillEllipse(76.0f, 16.0f, 6.0f, 6.0f);
-
-    g.setColour(theme.inkMuted);
-    g.setFont(teMono(7.8f, false));
-    g.drawText("GUITAR SYNTH / MPE", 92, 18, 124, 14, juce::Justification::centredLeft);
+    g.fillEllipse(78.0f, 16.0f, 6.2f, 6.2f);
 }
 
 void FretMIDIEditor::drawSweetSpotMeter(juce::Graphics& g, juce::Rectangle<int> area) {
-    const float db     = (cachedRms > 1e-6f) ? 20.0f * std::log10(cachedRms) : -75.0f;
-    const float peakDb = (smoothedPeakHold > 1e-6f) ? 20.0f * std::log10(smoothedPeakHold) : -75.0f;
+    // Driven purely from calm VU/PPM-smoothed RMS (ZERO jittery 64-sample fluttering!)
+    const float db     = smoothMeterDb;
     const float gateDb = *apvts.getRawParameterValue("noiseGateDb");
-    const bool clip    = peakDb > -2.0f;
+    const bool clip    = db > -2.5f;
 
     auto tube = juce::Rectangle<float>(static_cast<float>(area.getX() + 6),
                                        static_cast<float>(area.getY() + 2),
@@ -2601,19 +2765,12 @@ void FretMIDIEditor::drawSweetSpotMeter(juce::Graphics& g, juce::Rectangle<int> 
     g.setColour(theme.sageWash.withAlpha(theme.dark ? 0.65f : 0.92f));
     g.fillRect(tube.getX() + 1.0f, sweetTop, tube.getWidth() - 2.0f, sweetBot - sweetTop);
 
-    // Rising live guitar level bar
-    const float lvlY = dbToY(db);
+    // Rising calm VU level bar
+    const float lvlY  = dbToY(db);
     const float fillH = tube.getBottom() - 1.0f - lvlY;
     if (fillH > 0.5f) {
         g.setColour(clip ? theme.vermilion : theme.sage);
         g.fillRect(tube.getX() + 1.5f, lvlY, tube.getWidth() - 3.0f, fillH);
-    }
-
-    // Peak hold hairline
-    if (peakDb > -72.0f) {
-        const float pkY = dbToY(peakDb);
-        g.setColour(clip ? theme.vermilion : theme.ink);
-        g.drawLine(tube.getX() + 1.0f, pkY, tube.getRight() - 1.0f, pkY, 1.2f);
     }
 
     // Crisp hardware tube frame
@@ -2626,7 +2783,6 @@ void FretMIDIEditor::drawSweetSpotMeter(juce::Graphics& g, juce::Rectangle<int> 
     g.setColour(theme.vermilion);
     g.drawLine(tube.getX() - 4.0f, gateY, tube.getRight() + 4.0f, gateY, activeGate ? 2.0f : 1.5f);
 
-    // Tiny triangular drag ticks on left & right of gate line
     juce::Path lTick, rTick;
     lTick.startNewSubPath(tube.getX() - 5.5f, gateY - 2.8f);
     lTick.lineTo(tube.getX() - 1.5f, gateY);
@@ -2652,13 +2808,18 @@ void FretMIDIEditor::drawSweetSpotMeter(juce::Graphics& g, juce::Rectangle<int> 
     g.drawText("SWEET", static_cast<int>(bx + 7.0f), static_cast<int>(midY - 10.0f), 36, 10, juce::Justification::centredLeft);
     g.drawText("SPOT",  static_cast<int>(bx + 7.0f), static_cast<int>(midY + 0.0f),  36, 10, juce::Justification::centredLeft);
 
-    // Readout directly below tube: live dB when playing, or GATE -XX when idle/dragging!
-    const bool showGateTxt = draggingGate || hoveringGate || (db <= -70.0f);
+    // Calm throttled (~6 Hz) numeric readout directly below tube (zero flicker!)
+    const bool showGateTxt = draggingGate || hoveringGate;
     g.setColour(draggingGate ? theme.vermilion : (clip ? theme.vermilion : theme.inkMuted));
     g.setFont(teMono(7.8f, draggingGate));
-    const juce::String botStr = showGateTxt
-        ? juce::String::formatted("G %.0f", gateDb)
-        : juce::String::formatted("%.0f dB", db);
+    juce::String botStr;
+    if (showGateTxt) {
+        botStr = juce::String::formatted("G %.0f", gateDb);
+    } else if (shownMeterDb < -68.0f) {
+        botStr = "--";
+    } else {
+        botStr = juce::String::formatted("%.0f dB", shownMeterDb);
+    }
     g.drawText(botStr, area.getX(), area.getBottom() - 14, area.getWidth(), 13, juce::Justification::centredLeft);
 }
 
@@ -2703,11 +2864,10 @@ void FretMIDIEditor::drawHeroWaveformAndPitch(juce::Graphics& g, juce::Rectangle
         if (v.active) ++activeVoices;
     }
 
-    // Subtle TE screen corner micro-stamps (top-left)
+    // Minimal clean screen corner stamp
     g.setColour(theme.inkMuted.withAlpha(0.60f));
     g.setFont(teMono(7.5f, false));
-    g.drawText(activeVoices > 0 ? ("PITCH / POLY " + juce::String(activeVoices)) : "PITCH",
-               static_cast<int>(axisRight + 6.0f), area.getY() + 6, 120, 10, juce::Justification::centredLeft);
+    g.drawText("PITCH", static_cast<int>(axisRight + 6.0f), area.getY() + 6, 60, 10, juce::Justification::centredLeft);
 
     // Subtle vertical playhead hairline on right
     g.setColour(theme.grid);
@@ -3048,34 +3208,15 @@ void FretMIDIEditor::drawFretboard(juce::Graphics& g, juce::Rectangle<int> area)
     g.setColour(theme.inkMuted);
     g.setFont(teMono(8.8f, true));
     g.drawText("FRETBOARD", area.getX(), hdrY, 74, 15, juce::Justification::centredLeft);
+    fretLearnClickRect = {};
 
     const int tuningIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 3);
-    juce::String tuneStr;
-    for (int s = 0; s < 6; ++s) {
-        if (s > 0) tuneStr += " ";
-        tuneStr += kTuningStringNames[tuningIdx][s];
-    }
-    g.setColour(theme.inkMuted.withAlpha(0.65f));
-    g.setFont(teMono(8.0f, false));
-    g.drawText(tuneStr, area.getX() + 80, hdrY, 150, 15, juce::Justification::centredLeft);
-
-    fretLearnClickRect = juce::Rectangle<int>(area.getRight() - 116, hdrY, 116, 15);
-    g.setColour(cachedGuitarCalibrated ? theme.sage : theme.inkMuted);
-    g.setFont(teMono(8.2f, cachedGuitarCalibrated));
-    g.drawText(cachedGuitarCalibrated ? "CALIBRATED" : "LEARN GUITAR (5S)",
-               fretLearnClickRect, juce::Justification::centredRight);
-
-    if (*apvts.getRawParameterValue("hexStringMpe") > 0.5f) {
-        g.setColour(theme.inkMuted.withAlpha(0.70f));
-        g.setFont(teMono(8.0f, false));
-        g.drawText("HEX CH 2-7", area.getRight() - 196, hdrY, 72, 15, juce::Justification::centredRight);
-    }
 
     auto frame = area.toFloat();
     g.setColour(theme.panel);
     g.fillRect(frame);
 
-    const int nutX     = area.getX() + 34;
+    const int nutX     = area.getX() + 12;
     const int rightX   = area.getRight() - 10;
     const int numFrets = 22;
     const int boardTop = area.getY() + 8;
@@ -3127,11 +3268,6 @@ void FretMIDIEditor::drawFretboard(juce::Graphics& g, juce::Rectangle<int> area)
         stringY[s] = y;
         const auto* pn = stringVoice[static_cast<size_t>(s)];
         const bool lit = (pn != nullptr);
-
-        g.setColour(lit ? theme.sage : theme.inkMuted);
-        g.setFont(teMono(7.8f, lit));
-        g.drawText(kTuningStringNames[tuningIdx][s], area.getX() + 4, static_cast<int>(y) - 5,
-                   24, 10, juce::Justification::centredRight);
 
         const float thick = 0.70f + static_cast<float>(5 - s) * 0.19f;
         const float x0 = static_cast<float>(nutX);
@@ -3291,11 +3427,11 @@ void FretMIDIEditor::drawLearnGuitarWizard(juce::Graphics& g, juce::Rectangle<in
 
     g.setColour(theme.ink);
     g.setFont(teMono(9.2f, true));
-    g.drawText("LEARN GUITAR", area.getX() + 14, area.getY() + 8, 120, 15, juce::Justification::centredLeft);
+    g.drawText("CALIBRATE PICKUP", area.getX() + 14, area.getY() + 8, 130, 15, juce::Justification::centredLeft);
 
     g.setColour(theme.inkMuted);
     g.setFont(teMono(8.0f, false));
-    g.drawText("5S PICKUP FINGERPRINT / MIDI MUTED", area.getX() + 116, area.getY() + 9, 240, 14,
+    g.drawText("5S PICKUP PROFILE / MIDI MUTED", area.getX() + 144, area.getY() + 9, 240, 14,
                juce::Justification::centredLeft);
 
     static constexpr const char* kStrNames[6] = {"E2", "A2", "D3", "G3", "B3", "E4"};
@@ -3476,19 +3612,21 @@ void FretMIDIEditor::resized() {
         pianoRect = {};
     }
 
-    // Inline Utility Strip directly below Hero Screen: `fret`  `keys`  `learn guitar`  `tuner`
+    // Inline Utility Strip directly below Hero Screen: `fret`  `keys`  `calibrate`  `tuner`
     const int microY = canvasBottom + 4;
     fretToggleButton.setBounds(heroCanvasRect.getX(),       microY, 32, 18);
     keysToggleButton.setBounds(heroCanvasRect.getX() + 38,  microY, 36, 18);
-    learnLinkButton.setBounds(heroCanvasRect.getX() + 82,   microY, 82, 18);
-    tunerButton.setBounds(heroCanvasRect.getX() + 170,      microY, 46, 18);
+    learnLinkButton.setBounds(heroCanvasRect.getX() + 82,   microY, 64, 18);
+    tunerButton.setBounds(heroCanvasRect.getX() + 154,      microY, 46, 18);
 
-    // Right Machined Encoder Bay: `MIX` + `HARM` dials + `synth / blend` + `hold`
+    // Right Machined Encoder Bay: `MIX` + `HARM` dials + `synth / blend / hold` + `speaker-safe / silence`
     mixDial.setBounds(658, 92, 72, 72);
     harmDial.setBounds(742, 92, 72, 72);
-    monitorSynthButton.setBounds(686, 178, 44, 19);
-    monitorBlendButton.setBounds(742, 178, 44, 19);
-    holdButton.setBounds(700, 202, 72, 18);
+    monitorSynthButton.setBounds(660, 174, 40, 18);
+    monitorBlendButton.setBounds(710, 174, 40, 18);
+    holdButton.setBounds(760, 174, 46, 18);
+    frontSpeakerSafeButton.setBounds(664, 198, 82, 19);
+    frontSilenceButton.setBounds(758, 198, 52, 19);
 
     int cursorY = microY + 28;  // 262 in default clean view
 
@@ -3580,6 +3718,7 @@ void FretMIDIEditor::resized() {
 
         // Col 3
         midiChannelBox.setBounds(566, y0 + 16, 116, 24);
+        setupAudioDeviceButton.setBounds(690, y0 + 16, 126, 24);
         timbreButton.setBounds(566, y0 + 73, 120, 22);
         hexMpeButton.setBounds(692, y0 + 73, 120, 22);
         virtualMpeButton.setBounds(566, y0 + 101, 160, 22);
