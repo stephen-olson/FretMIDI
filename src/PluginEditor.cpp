@@ -660,7 +660,7 @@ void GraphicArtPad::syncXYFromParamIfExternal(float norm) {
                 break;
             case ArtKind::Filter:
                 xNorm = norm;
-                yNorm = 0.50f;
+                if (!onSecondaryChanged) yNorm = 0.20f;
                 break;
             case ArtKind::Shimmer:
                 xNorm = 0.54f;
@@ -710,6 +710,9 @@ void GraphicArtPad::applyPointerToValue(const juce::MouseEvent& e) {
 
     lastSetNorm = primaryNorm;
     setValue(proportionOfLengthToValue(static_cast<double>(primaryNorm)), juce::sendNotificationSync);
+    if (onSecondaryChanged) {
+        onSecondaryChanged(artKind == ArtKind::Filter ? uy : ux);
+    }
     repaint();
 }
 
@@ -727,6 +730,10 @@ void GraphicArtPad::mouseDoubleClick(const juce::MouseEvent&) {
     if (isDoubleClickReturnEnabled()) {
         hasUserXY = false;
         setValue(getDoubleClickReturnValue(), juce::sendNotificationSync);
+        if (onSecondaryChanged && artKind == ArtKind::Filter) {
+            yNorm = 0.18f;
+            onSecondaryChanged(0.18f);
+        }
         repaint();
     }
 }
@@ -849,11 +856,11 @@ void GraphicArtPad::paint(juce::Graphics& g) {
             drawReticle(dotX, std::clamp(retY, y0 + 4.0f, y0 + h - 14.0f), theme.sage);
 
         } else if (artKind == ArtKind::Filter) {
-            // LITERAL LOWPASS FREQUENCY CURTAIN with crisp LO / HI axis ticks!
-            const float cutX    = x0 + (0.10f + 0.80f * xNorm) * w;
-            const float passY   = art.getY() + art.getHeight() * 0.46f;
-            const float resLift = (yNorm - 0.35f) * 24.0f;
+            // REAL 2-POLE ZDF RESONANT LOWPASS SVF CURVE: X = Cutoff (120Hz..18kHz), Y = Resonance (Q 0.71..5.2)
+            const float cutX    = x0 + (0.08f + 0.84f * xNorm) * w;
             const float baseY   = art.getBottom() - 14.0f;
+            const float passY   = art.getY() + art.getHeight() * 0.48f;
+            const float resPeak = yNorm * (passY - (art.getY() + 10.0f));
 
             // Faint vertical frequency grid ticks
             g.setColour(theme.gridLight);
@@ -865,22 +872,20 @@ void GraphicArtPad::paint(juce::Graphics& g) {
             g.drawLine(art.getX() + 4.0f, baseY, art.getRight() - 4.0f, baseY, 0.85f);
 
             juce::Path curve;
-            const int segs = 44;
-            float kneeY = passY;
+            const int segs = 48;
+            const float peakY = std::clamp(passY - resPeak, art.getY() + 9.0f, baseY - 6.0f);
             for (int s = 0; s <= segs; ++s) {
                 const float u  = static_cast<float>(s) / static_cast<float>(segs);
                 const float px = art.getX() + 1.0f + u * (art.getWidth() - 2.0f);
-                const float dx = (px - cutX) / std::max(10.0f, w * 0.22f);
+                const float dx = (px - cutX) / std::max(9.0f, w * 0.20f);
                 float py = passY;
                 if (dx < 0.0f) {
-                    const float res = std::exp(-dx * dx * 1.5f) * std::max(0.0f, resLift + 4.0f);
+                    const float res = std::exp(-dx * dx * 2.2f) * resPeak;
                     py = std::clamp(passY - res, art.getY() + 9.0f, baseY - 6.0f);
                 } else {
-                    const float peakY = std::clamp(passY - std::max(0.0f, resLift + 4.0f), art.getY() + 9.0f, baseY - 6.0f);
-                    const float drop  = 1.0f - 1.0f / (1.0f + dx * dx * 1.65f);
+                    const float drop = 1.0f - 1.0f / (1.0f + dx * dx * 2.1f);
                     py = peakY + drop * (baseY - peakY);
                 }
-                if (std::abs(px - cutX) < (art.getWidth() / static_cast<float>(segs))) kneeY = py;
                 if (s == 0) curve.startNewSubPath(px, py);
                 else curve.lineTo(px, py);
             }
@@ -897,7 +902,7 @@ void GraphicArtPad::paint(juce::Graphics& g) {
             g.strokePath(curve, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
             g.setColour(theme.cobalt.withAlpha(0.32f));
-            g.drawLine(cutX, kneeY, cutX, baseY, 0.8f);
+            g.drawLine(cutX, peakY, cutX, baseY, 0.8f);
 
             // Clean LO / HI frequency labels along bottom axis
             g.setColour(theme.inkMuted.withAlpha(0.75f));
@@ -905,60 +910,77 @@ void GraphicArtPad::paint(juce::Graphics& g) {
             g.drawText("LO", static_cast<int>(x0), static_cast<int>(baseY + 2.0f), 18, 10, juce::Justification::centredLeft);
             g.drawText("HI", static_cast<int>(art.getRight() - 24.0f), static_cast<int>(baseY + 2.0f), 18, 10, juce::Justification::centredRight);
 
-            drawReticle(cutX, kneeY, theme.cobalt);
+            drawReticle(cutX, peakY, theme.cobalt);
 
         } else if (artKind == ArtKind::Shimmer) {
-            // LITERAL HARMONIC OCTAVE BARS: 1x (ink root), +1 (warm ochre), +2 (sunlit ochre) + vertical light beams!
-            const float baseY = art.getBottom() - 15.0f;
-            const float topY  = art.getY() + 10.0f;
-            const float maxH  = baseY - topY;
+            // LITERAL OCTAVE SHIMMER LADDER: DRY note radiating upward into +1 OCT and +2 OCT crystal harmonics!
+            const float yDry = art.getBottom() - 18.0f;
+            const float yOct1 = art.getCentreY() + 1.0f;
+            const float yOct2 = art.getY() + 20.0f;
+            const float lineL = x0 + 26.0f;
+            const float lineR = art.getRight() - 6.0f;
+            const float midX  = 0.5f * (lineL + lineR);
 
-            g.setColour(theme.grid);
-            g.drawLine(x0, baseY, x0 + w, baseY, 0.9f);
-
-            const float barW = 16.0f;
-            const float colX[3] = {
-                cx - 31.0f,  // 1x root
-                cx,          // +1 oct
-                cx + 31.0f   // +2 oct
-            };
-            const float barH[3] = {
-                maxH * 0.56f,
-                maxH * (0.94f * norm),
-                maxH * (0.76f * std::pow(norm, 1.15f) * (0.65f + 0.50f * xNorm))
-            };
-            static constexpr const char* kOctTags[3] = {"1x", "+1", "+2"};
-
+            // 3 crisp horizontal octave staves: DRY, +1, +2
+            const float staveY[3] = {yDry, yOct1, yOct2};
+            static constexpr const char* kStaveNames[3] = {"DRY", "+1", "+2"};
             for (int i = 0; i < 3; ++i) {
-                const float bh = std::clamp(barH[i], 0.0f, maxH);
-                const float bx = colX[i] - barW * 0.5f;
-
-                // Upward sunlit halo light beam rising above +1 and +2 octave bars
-                if (i > 0 && norm > 0.03f && bh > 2.0f) {
-                    juce::ColourGradient ray(
-                        theme.ochre.withAlpha(theme.dark ? 0.34f * norm : 0.42f * norm), colX[i], baseY - bh,
-                        theme.panel.withAlpha(0.0f), colX[i], art.getY() + 2.0f, false);
-                    g.setGradientFill(ray);
-                    g.fillRect(bx - 3.0f, art.getY() + 2.0f, barW + 6.0f, (baseY - bh) - (art.getY() + 2.0f));
-                }
-
-                // Crisp harmonic bar
-                if (bh > 1.0f) {
-                    const juce::Colour col = (i == 0) ? theme.ink
-                                                      : ((i == 1) ? theme.ochre : theme.ochre.brighter(0.18f));
-                    g.setColour(col.withAlpha(i == 0 ? 0.88f : (0.75f + 0.25f * norm)));
-                    g.fillRect(bx, baseY - bh, barW, bh);
-                }
-
-                // Micro-label underneath baseline (1x, +1, +2)
-                g.setColour(i == 0 ? theme.ink : (norm > 0.04f ? theme.ochre : theme.inkMuted.withAlpha(0.65f)));
-                g.setFont(teMono(7.0f, i == 0 || norm > 0.08f));
-                g.drawText(kOctTags[i], static_cast<int>(colX[i] - 12.0f), static_cast<int>(baseY + 2.0f),
-                           24, 10, juce::Justification::centred);
+                g.setColour(i == 0 ? theme.grid : theme.gridLight);
+                g.drawLine(lineL, staveY[i], lineR, staveY[i], i == 0 ? 1.0f : 0.8f);
+                const bool lit = (i == 0) || (i == 1 && norm > 0.04f) || (i == 2 && norm > 0.20f);
+                g.setColour(i == 0 ? theme.ink : (lit ? theme.ochre : theme.inkMuted.withAlpha(0.55f)));
+                g.setFont(teMono(7.0f, lit));
+                g.drawText(kStaveNames[i], static_cast<int>(x0), static_cast<int>(staveY[i]) - 5,
+                           24, 10, juce::Justification::centredLeft);
             }
 
-            // Reticle rides cleanly at the top of the +1 octave shimmer column!
-            drawReticle(colX[1], std::clamp(baseY - barH[1], topY, baseY - 2.0f), theme.ochre);
+            // Upward octave-shift stem from DRY -> +1 -> +2 proportional to shimmer
+            const float reachY = yDry - norm * (yDry - yOct2);
+            if (norm > 0.02f) {
+                g.setColour(theme.ochre.withAlpha(0.55f));
+                const float dash[2] = {2.5f, 2.5f};
+                g.drawDashedLine(juce::Line<float>(midX, yDry - 4.0f, midX, reachY), dash, 2, 1.1f);
+            }
+
+            // Helper: crisp 4-point Teenage Engineering crystal star glint
+            auto drawStar = [&](float sx, float sy, float r, float alpha) {
+                if (r < 1.2f || alpha <= 0.02f) return;
+                juce::Path st;
+                const float ri = r * 0.28f;
+                for (int k = 0; k < 8; ++k) {
+                    const float ang = static_cast<float>(k) * (juce::MathConstants<float>::pi * 0.25f);
+                    const float rad = (k % 2 == 0) ? r : ri;
+                    const float px = sx + rad * std::cos(ang);
+                    const float py = sy + rad * std::sin(ang);
+                    if (k == 0) st.startNewSubPath(px, py);
+                    else st.lineTo(px, py);
+                }
+                st.closeSubPath();
+                g.setColour(theme.ochre.withAlpha(alpha));
+                g.fillPath(st);
+            };
+
+            // DRY solid root note dot on bottom stave
+            g.setColour(theme.ink);
+            g.fillEllipse(midX - 3.2f, yDry - 3.2f, 6.4f, 6.4f);
+
+            // +1 OCT golden crystal glints (scale cleanly with shimmer)
+            if (norm > 0.03f) {
+                const float a1 = std::clamp(norm * 1.15f, 0.0f, 1.0f);
+                drawStar(midX, yOct1, 3.0f + 5.5f * norm, a1);
+                drawStar(midX - 18.0f, yOct1, 2.0f + 3.2f * norm, a1 * 0.65f);
+                drawStar(midX + 18.0f, yOct1, 2.0f + 3.2f * norm, a1 * 0.65f);
+            }
+            // +2 OCT upper-air crystal glints (emerge smoothly as shimmer rises)
+            if (norm > 0.16f) {
+                const float s2 = std::clamp((norm - 0.16f) / 0.84f, 0.0f, 1.0f);
+                drawStar(midX, yOct2, 2.5f + 5.0f * s2, s2);
+                drawStar(midX - 14.0f, yOct2, 1.6f + 2.6f * s2, s2 * 0.60f);
+                drawStar(midX + 14.0f, yOct2, 1.6f + 2.6f * s2, s2 * 0.60f);
+            }
+
+            // Reticle glides cleanly vertically along the octave-shimmer stem!
+            drawReticle(midX, std::clamp(reachY, yOct2, yDry), theme.ochre);
 
         } else if (artKind == ArtKind::Drive) {
             // LITERAL OVERDRIVE / SOFT-CLIP WAVE: 2 cycles of sine wave clipping warmly against top/bottom Vermilion rails!
@@ -1654,7 +1676,13 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     warpPad.setDoubleClickReturnValue(true, 0.45);
     warpPad.setTooltip("WARP (Chorus & Drift): drag in 2D to shape stereo chorus depth and cassette tape pitch drift.");
     filterPad.setDoubleClickReturnValue(true, 0.72);
-    filterPad.setTooltip("FILTER (Lowpass): drag X for master cutoff brightness and Y for curve resonance accent.");
+    filterPad.setSecondaryNorm(*apvts.getRawParameterValue("synthRes"));
+    filterPad.onSecondaryChanged = [this](float res) {
+        if (auto* pRes = apvts.getParameter("synthRes")) {
+            pRes->setValueNotifyingHost(pRes->convertTo0to1(std::clamp(res, 0.0f, 1.0f)));
+        }
+    };
+    filterPad.setTooltip("FILTER (Resonant SVF Lowpass): drag left/right for cutoff (120Hz-18kHz), up/down for real resonance.");
     shimmerPad.setDoubleClickReturnValue(true, 0.45);
     shimmerPad.setTooltip("SHIMMER (Octave Halo): drag up to bloom crystalline octave-up feedback shimmer.");
     drivePad.setDoubleClickReturnValue(true, 0.30);
@@ -2837,25 +2865,31 @@ void FretMIDIEditor::drawHeroWaveformAndPitch(juce::Graphics& g, juce::Rectangle
     const float plotW     = nowX - axisRight;
 
     constexpr float kMinMidi = 36.0f;
-    constexpr float kMaxMidi = 84.0f;
+    constexpr float kMaxMidi = 82.0f;
     auto midiToY = [&](float m) -> float {
         const float n = std::clamp((m - kMinMidi) / (kMaxMidi - kMinMidi), 0.0f, 1.0f);
         return plotBot - n * plotH;
     };
 
-    // Minimal clean octave reference lines on left (`E2`, `E3`, `E4`, `E5`)
-    struct GridLine { int midi; const char* name; };
-    static constexpr GridLine kGrid[] = {
-        {40, "E2"}, {52, "E3"}, {64, "E4"}, {76, "E5"},
-    };
-    for (const auto& gl : kGrid) {
-        const float gy = midiToY(static_cast<float>(gl.midi));
+    // All 6 open guitar string reference lines on left (synced to current tuning: E2 A2 D3 G3 B3 E4) + subtle E5 octave
+    const int tuningIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 3);
+    for (int s = 0; s < 6; ++s) {
+        const float gy = midiToY(static_cast<float>(kTuningOpenMidi[tuningIdx][s]));
         g.setColour(theme.gridLight);
         g.drawHorizontalLine(static_cast<int>(std::lround(gy)), axisRight, frame.getRight() - 4.0f);
 
-        g.setColour(theme.inkMuted.withAlpha(0.75f));
-        g.setFont(teMono(7.6f, false));
-        g.drawText(gl.name, static_cast<int>(frame.getX() + 3.0f), static_cast<int>(gy) - 5,
+        g.setColour(theme.inkMuted.withAlpha(0.82f));
+        g.setFont(teMono(7.5f, false));
+        g.drawText(kTuningStringNames[tuningIdx][s], static_cast<int>(frame.getX() + 3.0f), static_cast<int>(gy) - 5,
+                   20, 10, juce::Justification::centredRight);
+    }
+    {
+        const float gyTop = midiToY(76.0f);
+        g.setColour(theme.gridLight.withAlpha(0.65f));
+        g.drawHorizontalLine(static_cast<int>(std::lround(gyTop)), axisRight, frame.getRight() - 4.0f);
+        g.setColour(theme.inkMuted.withAlpha(0.55f));
+        g.setFont(teMono(7.2f, false));
+        g.drawText("E5", static_cast<int>(frame.getX() + 3.0f), static_cast<int>(gyTop) - 5,
                    20, 10, juce::Justification::centredRight);
     }
 

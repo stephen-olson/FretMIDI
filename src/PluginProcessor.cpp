@@ -146,6 +146,7 @@ FretMIDIProcessor::FretMIDIProcessor()
     params.synthSpace    = apvts.getRawParameterValue("synthSpace");
     params.synthShimmer  = apvts.getRawParameterValue("synthShimmer");
     params.synthTone     = apvts.getRawParameterValue("synthTone");
+    params.synthRes      = apvts.getRawParameterValue("synthRes");
     params.synthDrive    = apvts.getRawParameterValue("synthDrive");
     params.synthWarp     = apvts.getRawParameterValue("synthWarp");
     params.synthDelay    = apvts.getRawParameterValue("synthDelay");
@@ -572,6 +573,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretMIDIProcessor::createPar
         juce::ParameterID{"synthTone", 1}, "Synth Tone",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.72f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthRes", 1}, "Synth Filter Resonance",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.18f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"synthDrive", 1}, "Synth Drive",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.30f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
@@ -749,9 +753,11 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.frameOffThresh = std::clamp(0.32f + delta * 0.5f, 0.18f, 0.56f);
     cfg.offsetThresh = std::clamp(0.62f + delta * 0.4f, 0.48f, 0.90f);
     cfg.fastOnsetThresh = std::clamp(0.44f + delta * 0.7f, 0.24f, 0.82f);
-    cfg.legatoFrameThresh = std::clamp(0.72f + delta * 0.6f, 0.50f, 0.92f);
+    cfg.legatoFrameThresh = std::clamp(0.56f + delta * 0.5f, 0.36f, 0.86f);
     cfg.legatoConfirmFrames = 2;
-    cfg.legatoHopoFrameThresh = 0.72f;
+    cfg.legatoHopoFrameThresh = 0.56f;
+    cfg.stepSettledBend = true;
+    cfg.stepBendHoldFrames = 2;
     cfg.reattackThresh = std::clamp(0.48f + delta * 0.8f, 0.28f, 0.86f);
     cfg.reattackProbThresh = std::clamp(0.38f + delta * 0.8f, 0.20f, 0.82f);
     cfg.reattackProbCrossBoost = 0.12f;
@@ -890,6 +896,7 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     if (params.synthSpace != nullptr)   previewSynth.setSpaceAmount(params.synthSpace->load(std::memory_order_relaxed));
     if (params.synthShimmer != nullptr) previewSynth.setShimmerAmount(params.synthShimmer->load(std::memory_order_relaxed));
     if (params.synthTone != nullptr)    previewSynth.setToneCutoff(params.synthTone->load(std::memory_order_relaxed));
+    if (params.synthRes != nullptr)     previewSynth.setToneResonance(params.synthRes->load(std::memory_order_relaxed));
     if (params.synthDrive != nullptr)   previewSynth.setDriveAmount(params.synthDrive->load(std::memory_order_relaxed));
     if (params.synthWarp != nullptr)    previewSynth.setWarpAmount(params.synthWarp->load(std::memory_order_relaxed));
     if (params.synthDelay != nullptr)   previewSynth.setDelayAmount(params.synthDelay->load(std::memory_order_relaxed));

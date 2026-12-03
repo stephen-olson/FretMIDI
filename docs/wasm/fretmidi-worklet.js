@@ -103,6 +103,9 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
             Number(msg.delay ?? 0.32)
           );
         }
+        if (this.mod._fm_set_synth_res && msg.res !== undefined) {
+          this.mod._fm_set_synth_res(Number(msg.res ?? 0.18));
+        }
         break;
       case 'harmonizer':
         this.mod._fm_set_harmonizer(

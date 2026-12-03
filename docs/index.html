@@ -2007,6 +2007,7 @@
     space: 0.44,
     shimmer: 0.14,
     tone: 0.64,
+    res: 0.18,
     drive: 0.56,
     mix: 1.00,
     warp: 0.58,
@@ -2016,7 +2017,7 @@
   // True free 2D XY pad positions (x, y in [0..1]; y=0 bottom, y=1 top)
   const padXY = {
     warp:    { x: 0.58, y: 0.52 },
-    tone:    { x: 0.64, y: 0.56 },
+    tone:    { x: 0.64, y: 0.18 },
     shimmer: { x: 0.50, y: 0.14 },
     drive:   { x: 0.46, y: 0.56 },
     delay:   { x: 0.55, y: 0.30 },
@@ -2446,13 +2447,17 @@
     }
     ctx.stroke();
 
+    const res = padXY.tone.y; // 0..1 real SVF resonance
+    const peakLift = res * (passY - 12);
+    const peakY = Math.max(10, passY - peakLift);
+
     const tracePath = () => {
       ctx.beginPath();
       ctx.moveTo(pad, passY);
-      const preX = Math.max(pad, rx - 14);
+      const preX = Math.max(pad, rx - 18);
       ctx.lineTo(preX, passY);
-      ctx.quadraticCurveTo(rx - 2, passY - 4, rx, passY);
-      ctx.quadraticCurveTo(rx + 6, passY + 8, slopeEnd, floorY);
+      ctx.quadraticCurveTo(rx - 5, passY, rx, peakY);
+      ctx.quadraticCurveTo(rx + 6, peakY + 8, slopeEnd, floorY);
       ctx.lineTo(w - pad, floorY);
     };
 
@@ -2472,7 +2477,7 @@
     ctx.lineWidth = 0.85;
     ctx.setLineDash([2, 2]);
     ctx.beginPath();
-    ctx.moveTo(rx, passY);
+    ctx.moveTo(rx, peakY);
     ctx.lineTo(rx, floorY);
     ctx.stroke();
     ctx.setLineDash([]);
@@ -2485,72 +2490,91 @@
     ctx.textAlign = 'right';
     ctx.fillText('HI', w - pad, h - 6);
 
-    drawReticle(ctx, rx, passY, palette.cobalt);
+    drawReticle(ctx, rx, peakY, palette.cobalt);
   }
 
-  // SHIMMER (Drag Down <-> Up): Pulls +1 and +2 golden octave bars straight up under Y cursor
+  // SHIMMER (Drag Down <-> Up): DRY -> +1 OCT -> +2 OCT crystal harmonic octave ladder
   function drawArtShimmer() {
     const { ctx, w, h } = artCanvases.shimmer;
     ctx.clearRect(0, 0, w, h);
     drawPadGrid(ctx, w, h);
 
     const v = padXY.shimmer.y; // 0..1 vertical drag
-    const pad = 10;
-    const baseY = h - 18;
-    const maxBarH = baseY - 16;
+    const pad = 9;
+    const yDry = h - 18;
+    const yOct1 = Math.round(h * 0.50);
+    const yOct2 = 20;
+    const lineL = pad + 24;
+    const lineR = w - pad;
+    const midX = (lineL + lineR) * 0.5;
 
-    ctx.strokeStyle = palette.hair;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(pad, baseY);
-    ctx.lineTo(w - pad, baseY);
-    ctx.stroke();
-
-    const barW = Math.max(11, Math.round(w * 0.13));
-    const xs = [w * 0.24, w * 0.50, w * 0.76];
-
-    // 1x Root bar
-    const hRoot = maxBarH * 0.44;
-    ctx.fillStyle = palette.ink;
-    ctx.fillRect(xs[0] - barW / 2, baseY - hRoot, barW, hRoot);
-
-    const hOct1 = v > 0.008 ? Math.max(3, v * maxBarH * 0.88) : 0;
-    const hOct2 = v > 0.008 ? Math.max(2, v * maxBarH * 0.76) : 0;
-
-    const octBars = [
-      { cx: xs[1], bh: hOct1, col: palette.ochre, glowA: 0.42 },
-      { cx: xs[2], bh: hOct2, col: palette.dark ? '#F4C562' : '#E3A42B', glowA: 0.52 },
+    const staves = [
+      { y: yDry, lbl: 'DRY', lit: true, isDry: true },
+      { y: yOct1, lbl: '+1', lit: v > 0.04, isDry: false },
+      { y: yOct2, lbl: '+2', lit: v > 0.20, isDry: false },
     ];
-
-    for (const ob of octBars) {
-      if (ob.bh > 0.5) {
-        const glowH = 12 + v * 26;
-        const topY = baseY - ob.bh;
-        const grad = ctx.createLinearGradient(0, topY, 0, Math.max(4, topY - glowH));
-        grad.addColorStop(0, hexAlpha(ob.col, ob.glowA * (0.45 + 0.55 * v)));
-        grad.addColorStop(1, hexAlpha(ob.col, 0));
-        ctx.fillStyle = grad;
-        ctx.fillRect(ob.cx - barW * 0.72, Math.max(4, topY - glowH), barW * 1.44, topY - Math.max(4, topY - glowH));
-
-        ctx.fillStyle = ob.col;
-        ctx.fillRect(ob.cx - barW / 2, topY, barW, ob.bh);
-      } else {
-        ctx.fillStyle = palette.hair;
-        ctx.fillRect(ob.cx - barW / 2, baseY - 2, barW, 2);
-      }
-    }
-
     ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    const lbls = ['1x', '+1', '+2'];
-    for (let i = 0; i < 3; ++i) {
-      ctx.fillStyle = (i === 0 || v > 0.05) ? palette.inkSoft : palette.muted;
-      ctx.fillText(lbls[i], xs[i], h - 6);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const st of staves) {
+      ctx.strokeStyle = st.isDry ? palette.hair : palette.hairSoft;
+      ctx.lineWidth = st.isDry ? 1 : 0.8;
+      ctx.beginPath();
+      ctx.moveTo(lineL, st.y);
+      ctx.lineTo(lineR, st.y);
+      ctx.stroke();
+      ctx.fillStyle = st.isDry ? palette.ink : (st.lit ? palette.ochre : palette.muted);
+      ctx.fillText(st.lbl, pad, st.y);
     }
 
-    const ry = baseY - Math.max(2, v * maxBarH * 0.88);
-    drawReticle(ctx, xs[1], ry, palette.ochre);
+    const reachY = yDry - v * (yDry - yOct2);
+    if (v > 0.02) {
+      ctx.strokeStyle = hexAlpha(palette.ochre, 0.55);
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([2.5, 2.5]);
+      ctx.beginPath();
+      ctx.moveTo(midX, yDry - 4);
+      ctx.lineTo(midX, reachY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    const drawStar = (sx, sy, r, alpha) => {
+      if (r < 1.2 || alpha <= 0.02) return;
+      const ri = r * 0.28;
+      ctx.beginPath();
+      for (let k = 0; k < 8; ++k) {
+        const ang = k * Math.PI * 0.25;
+        const rad = (k % 2 === 0) ? r : ri;
+        const px = sx + rad * Math.cos(ang);
+        const py = sy + rad * Math.sin(ang);
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = hexAlpha(palette.ochre, alpha);
+      ctx.fill();
+    };
+
+    // DRY root note dot
+    ctx.fillStyle = palette.ink;
+    ctx.beginPath();
+    ctx.arc(midX, yDry, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (v > 0.03) {
+      const a1 = Math.min(1, v * 1.15);
+      drawStar(midX, yOct1, 3 + 5.5 * v, a1);
+      drawStar(midX - 18, yOct1, 2 + 3.2 * v, a1 * 0.65);
+      drawStar(midX + 18, yOct1, 2 + 3.2 * v, a1 * 0.65);
+    }
+    if (v > 0.16) {
+      const s2 = Math.min(1, (v - 0.16) / 0.84);
+      drawStar(midX, yOct2, 2.5 + 5 * s2, s2);
+      drawStar(midX - 14, yOct2, 1.6 + 2.6 * s2, s2 * 0.60);
+      drawStar(midX + 14, yOct2, 1.6 + 2.6 * s2, s2 * 0.60);
+    }
+
+    drawReticle(ctx, midX, Math.max(yOct2, Math.min(yDry, reachY)), palette.ochre);
   }
 
   // DRIVE (Drag Down <-> Up): Cranks 2-cycle waveform amplitude up into Vermilion clipping rails
@@ -3546,13 +3570,14 @@
     synthMacros.space = sc.macros.space;
     synthMacros.shimmer = sc.macros.shimmer;
     synthMacros.tone = sc.macros.tone;
+    synthMacros.res = sc.macros.res ?? 0.18;
     synthMacros.drive = sc.macros.drive;
     synthMacros.mix = sc.macros.mix;
     synthMacros.warp = sc.macros.warp;
     synthMacros.delay = sc.macros.delay;
 
     padXY.warp    = { x: sc.macros.warp, y: 0.50 };
-    padXY.tone    = { x: sc.macros.tone, y: 0.50 };
+    padXY.tone    = { x: sc.macros.tone, y: synthMacros.res };
     padXY.shimmer = { x: 0.50, y: sc.macros.shimmer };
     padXY.drive   = { x: 0.50, y: sc.macros.drive };
     padXY.delay   = { x: sc.macros.delay, y: 0.50 };
@@ -3617,11 +3642,14 @@
   window.addEventListener('resize', resizeAllCanvases);
 
   // ---- 01 / PITCH: PURE, CALM Real-Time Pitch & Chord Screen (ZERO Fake Waves, ZERO Right-Edge Clutter!) ----
-  const MIDI_MIN = 40; // E2
-  const MIDI_MAX = 88; // E6
+  const MIDI_MIN = 36; // C2 margin below E2
+  const MIDI_MAX = 82; // Bb5 headroom above E5
   const GRID_NOTES = [
     { m: 40, label: 'E2', strong: true },
-    { m: 52, label: 'E3', strong: false },
+    { m: 45, label: 'A2', strong: false },
+    { m: 50, label: 'D3', strong: false },
+    { m: 55, label: 'G3', strong: false },
+    { m: 59, label: 'B3', strong: false },
     { m: 64, label: 'E4', strong: true },
     { m: 76, label: 'E5', strong: false },
   ];
@@ -4166,8 +4194,8 @@
     onXY: (x) => { markPresetEdited(); synthMacros.warp = x; updateMacroLabels(); sendSynthMacros(); },
   });
   bindXYPad(padTone, {
-    key: 'tone', primaryAxis: 'x', defaultX: 0.72, defaultY: 0.50,
-    onXY: (x) => { markPresetEdited(); synthMacros.tone = x; updateMacroLabels(); sendSynthMacros(); },
+    key: 'tone', primaryAxis: 'x', defaultX: 0.72, defaultY: 0.18,
+    onXY: (x, y) => { markPresetEdited(); synthMacros.tone = x; synthMacros.res = y; updateMacroLabels(); sendSynthMacros(); },
   });
   bindXYPad(padShimmer, {
     key: 'shimmer', primaryAxis: 'y', defaultX: 0.50, defaultY: 0.35,

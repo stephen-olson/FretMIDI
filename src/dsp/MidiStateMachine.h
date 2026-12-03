@@ -156,6 +156,9 @@ public:
         float reattackProbCrossBoost{0.12f}; // v15 forensics-tuned cross-string bleed margin when 1..2 other strings fire
         float ageScale{0.95f};               // v14 sub-hop onset age pullback scale (Native Live 0.95 / Studio 0.80)
         float studioConfirmVetoFp{0.34f};    // v14 Studio 2-hop blip veto threshold (Native Studio 0.24 / Web Studio 0.40)
+        // Live melodic/vocal/slide pitch-step transition (default false = bit-exact benchmark parity; true in live UI!)
+        bool stepSettledBend{false};
+        int stepBendHoldFrames{2};
         std::array<StringMode, 6> stringMode{
             StringMode::Normal, StringMode::Normal, StringMode::Normal,
             StringMode::Normal, StringMode::Normal, StringMode::Normal
@@ -368,7 +371,8 @@ public:
 
             if (bendEnabled) {
                 float fineVal = 0.0f;
-                float estMidi = refineFinePitch(fineProb, v.curMidi, 0.85f, fineVal);
+                const float fineRadius = cfg.stepSettledBend ? 1.35f : 0.85f;
+                float estMidi = refineFinePitch(fineProb, v.curMidi, fineRadius, fineVal);
                 if (fineVal >= cfg.frameOffThresh * 0.85f &&
                     std::abs(estMidi - static_cast<float>(v.midiOnset)) <= cfg.maxBendSemitones) {
                     if (age == 0) v.curMidi = estMidi;
@@ -376,6 +380,38 @@ public:
                 }
                 sCur = std::clamp(static_cast<int>(std::lround(v.curMidi)) - MIDI_MIN, 0, N_SEMITONES - 1);
                 curSupport = std::max({frameProb[sOnset], frameProb[sCur], fineVal});
+
+                // Smooth melodic/vocal/fret-slide pitch-step transition: when pitch moves >= 0.72 semitones away,
+                // old pitch fades (<0.35), and the new semitone holds steadily, step cleanly to the new note & fret!
+                if (cfg.stepSettledBend && sCur != sOnset &&
+                    std::abs(v.curMidi - static_cast<float>(v.midiOnset)) >= 0.72f &&
+                    frameProb[sOnset] < 0.35f && frameProb[sCur] >= 0.42f) {
+                    if (++v.bendStepCount >= cfg.stepBendHoldFrames) {
+                        const int newMidi = std::clamp(MIDI_MIN + sCur, cfg.minMidiNote, cfg.maxMidiNote);
+                        const int newS = newMidi - MIDI_MIN;
+                        if (newMidi != v.midiOnset && !exactClaimed[static_cast<size_t>(newS)]) {
+                            emitNoteOff(v, outEvents, evCount, maxEvents);
+                            lastClosedFrame[sOnset] = frameCounter;
+                            lastDropFrame[static_cast<size_t>(sOnset)] = frameCounter;
+                            v.midiOnset = newMidi;
+                            v.curMidi = std::clamp(v.curMidi, static_cast<float>(newMidi) - 0.35f,
+                                                   static_cast<float>(newMidi) + 0.35f);
+                            v.onsetFrame = frameCounter;
+                            v.onsetSec = static_cast<double>(frameCounter + 1) * HOP_SEC;
+                            v.offCount = 0;
+                            v.offsetHeadCount = 0;
+                            v.silentCount = 0;
+                            v.bendStepCount = 0;
+                            v.bendUnlocked = false;
+                            v.lastPitchWheel = 8192;
+                            emitNoteOn(v, cc74Target, outEvents, evCount, maxEvents);
+                            exactClaimed[static_cast<size_t>(newS)] = true;
+                            continue;
+                        }
+                    }
+                } else {
+                    v.bendStepCount = 0;
+                }
             }
 
             const float curOn = onsetProb[sOnset];
@@ -1284,6 +1320,7 @@ private:
         int lastPitchWheel{8192};
         int lastPressure{0};
         int lastTimbre{64};
+        int bendStepCount{0};
         uint8_t articulation{0};
     };
 
@@ -1296,6 +1333,7 @@ private:
         int lastPitchWheel{8192};
         int lastPressure{0};
         int lastTimbre{64};
+        int bendStepCount{0};
         uint8_t articulation{0};
     };
 

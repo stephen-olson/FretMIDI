@@ -267,12 +267,19 @@ public:
     }
     float getShimmerAmount() const { return shimmerAmount; }
 
-    /** Macro 3: Global silky lowpass / brightness macro (0..1, default 0.72). */
+    /** Macro 3: Global resonant 2-pole ZDF SVF lowpass cutoff (0..1 -> 120 Hz .. 18 kHz, default 0.72). */
     void setToneCutoff(float amt) {
         toneCutoff = std::clamp(amt, 0.0f, 1.0f);
         updateMasterToneCoeff();
     }
     float getToneCutoff() const { return toneCutoff; }
+
+    /** Macro 3b: Global ZDF SVF lowpass resonance (0..1 -> Q 0.71 .. 5.2, default 0.18). */
+    void setToneResonance(float amt) {
+        toneResonance = std::clamp(amt, 0.0f, 1.0f);
+        updateMasterToneCoeff();
+    }
+    float getToneResonance() const { return toneResonance; }
 
     /** Macro 4: Warm analog tape/tube saturation (0..1, default 0.30). */
     void setDriveAmount(float amt) {
@@ -455,7 +462,7 @@ public:
         const float masterDrive = 1.0f + 1.40f * driveAmount;
         const float masterDriveComp = 1.0f / (1.0f + 0.46f * driveAmount);
         const float baseOutLevel = layerNorm * masterGain * masterMix;
-        const bool applyMasterLp = (toneCutoff < 0.992f);
+        const bool applyMasterLp = (toneCutoff < 0.992f) || (toneResonance > 0.05f);
         const bool runShimmer = (shimmerAmount > 0.002f) || (shimEnergy > 1e-7f);
         const float mudCutAmt = (patchMask == MaskSubOrgan) ? 0.08f : 0.25f;
 
@@ -1323,14 +1330,21 @@ public:
                     sigR -= mudCutAmt * mudBpR;
                 }
 
-                // Macro 3: Global silky 2-pole stereo low-pass brightness shaper
+                // Macro 3: Real Cytomic ZDF 2-pole Resonant Stereo Lowpass SVF (120 Hz .. 18 kHz, Q 0.71..5.2)
                 if (applyMasterLp) {
-                    masterLp1L += masterToneCoeff * (sigL - masterLp1L);
-                    masterLp2L += masterToneCoeff * (masterLp1L - masterLp2L);
-                    masterLp1R += masterToneCoeff * (sigR - masterLp1R);
-                    masterLp2R += masterToneCoeff * (masterLp1R - masterLp2R);
-                    sigL = masterLp2L;
-                    sigR = masterLp2R;
+                    const float v3L = sigL - masterLp2L;
+                    const float v1L = svfA1 * masterLp1L + svfA2 * v3L;
+                    const float v2L = masterLp2L + svfA2 * masterLp1L + svfA3 * v3L;
+                    masterLp1L = 2.0f * v1L - masterLp1L;
+                    masterLp2L = 2.0f * v2L - masterLp2L;
+                    sigL = v2L * svfResComp;
+
+                    const float v3R = sigR - masterLp2R;
+                    const float v1R = svfA1 * masterLp1R + svfA2 * v3R;
+                    const float v2R = masterLp2R + svfA2 * masterLp1R + svfA3 * v3R;
+                    masterLp1R = 2.0f * v1R - masterLp1R;
+                    masterLp2R = 2.0f * v2R - masterLp2R;
+                    sigR = v2R * svfResComp;
                 }
 
                 // Macro 4: Warm Mk.gee tape/tube saturation + smooth bounded 0.89 master ceiling
@@ -1439,10 +1453,17 @@ private:
     }
 
     void updateMasterToneCoeff() {
-        constexpr float kTwoPi = 6.283185307179586f;
-        const float cutHz = std::min(static_cast<float>(sr) * 0.43f,
-                                     480.0f * std::pow(44.0f, toneCutoff));
-        masterToneCoeff = std::clamp(1.0f - std::exp(-kTwoPi * cutHz * invSr), 0.02f, 0.97f);
+        constexpr float kPi = 3.14159265358979323846f;
+        const float cutHz = std::min(static_cast<float>(sr) * 0.42f,
+                                     120.0f * std::pow(150.0f, toneCutoff));
+        const float g = std::tan(kPi * std::clamp(cutHz * invSr, 0.001f, 0.42f));
+        const float q = 0.7071f + 4.5f * toneResonance * toneResonance;
+        const float k = 1.0f / q;
+        svfA1 = 1.0f / (1.0f + g * (g + k));
+        svfA2 = g * svfA1;
+        svfA3 = g * svfA2;
+        svfResComp = 1.0f / (1.0f + 0.22f * toneResonance);
+        masterToneCoeff = svfA2;
     }
 
     static constexpr int kMaxRevTap      = 4096;
@@ -1537,6 +1558,7 @@ private:
     float spaceAmount{0.58f};
     float shimmerAmount{0.45f};
     float toneCutoff{0.72f};
+    float toneResonance{0.18f};
     float driveAmount{0.30f};
     float warpAmount{0.45f};
     float delayAmount{0.32f};
@@ -1552,6 +1574,7 @@ private:
     float fastRelMul{0.9987f}, fbSmoothCoeff{0.00038f};
 
     float masterToneCoeff{0.72f};
+    float svfA1{0.5f}, svfA2{0.25f}, svfA3{0.125f}, svfResComp{1.0f};
     float masterLp1L{0.0f}, masterLp2L{0.0f};
     float masterLp1R{0.0f}, masterLp2R{0.0f};
     float masterDcL{0.0f}, masterDcR{0.0f};

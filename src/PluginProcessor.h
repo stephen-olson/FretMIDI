@@ -157,6 +157,7 @@ private:
         std::atomic<float>* synthSpace{nullptr};
         std::atomic<float>* synthShimmer{nullptr};
         std::atomic<float>* synthTone{nullptr};
+        std::atomic<float>* synthRes{nullptr};
         std::atomic<float>* synthDrive{nullptr};
         std::atomic<float>* synthWarp{nullptr};
         std::atomic<float>* synthDelay{nullptr};

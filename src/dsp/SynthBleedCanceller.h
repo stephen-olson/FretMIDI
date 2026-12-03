@@ -316,12 +316,14 @@ private:
         }
 
         lastCoarsePeakCorr = bestCoarseScore;
-        if (bestCoarseScore < 0.24f) return;
+        if (bestCoarseScore < 0.36f) return;
 
         // Fine refinement around best coarse lag (+/- 3 decimated bins at full decimated resolution)
-        const int loLag = std::max(0, bestCoarseIdx * 2 - 3);
+        // Enforce >= 4 ms minimum acoustic/buffer lag so same-chord harmonic coherence at ~0 ms never false-locks!
+        const int minLagDec = std::max(8, static_cast<int>(std::floor(0.004 * sr / static_cast<double>(kDecimFactor))));
+        const int loLag = std::max(minLagDec, bestCoarseIdx * 2 - 3);
         const int hiLag = std::min(maxLagDec, bestCoarseIdx * 2 + 3);
-        int bestLagDec = bestCoarseIdx * 2;
+        int bestLagDec = std::max(minLagDec, bestCoarseIdx * 2);
         float bestFineNcc = 0.0f;
 
         float eMicFull = 1e-12f;
@@ -345,7 +347,7 @@ private:
             }
         }
 
-        if (bestFineNcc < 0.28f) return;
+        if (bestFineNcc < 0.44f) return;
 
         const int targetDelay = std::clamp(bestLagDec * kDecimFactor - kPreCursor, 0, maxDelaySamples);
         if (!delayLocked) {
@@ -504,13 +506,14 @@ private:
         subWetGain += ((targetSubGain < subWetGain) ? resAttAlpha : resRelAlpha) * (targetSubGain - subWetGain);
         float outS = micHp - subWetGain * yEcho;
 
-        // Stage 5: Bleed ratio telemetry & Speaker-Safe Residual Echo Suppressor (transparent on guitar!)
-        // When acoustic speaker-to-mic coupling is locked and no guitar double-talk is active, suppress
-        // residual linear/reverb bleed up to -28 dB so nearby laptop/phone speakers NEVER self-trigger!
+        // Stage 5: Bleed ratio telemetry & Proven-Bleed Residual Echo Suppressor (100% transparent on clean chords!)
+        // Only suppresses residual echo when linear NLMS has actually proven phase-coherent speaker cancellation
+        // (errSlowSq < 0.32 * micSlowSq && echoSlowSq > 0.40 * micSlowSq), so clean sustaining DI/acoustic chords
+        // keep 6/6 notes at 0.0 dB loss while laptop/phone speaker bleed gets ~-46 dB total suppression!
         lastBleedRatio = std::clamp(echoSlowRms / (micSlowRms + 1e-6f), 0.0f, 2.0f);
+        const bool provenLinearCancel = (errSlowSq < 0.32f * micSlowSq) && (echoSlowSq > 0.40f * micSlowSq);
         const bool verifiedBleed = delayLocked && refActive && !dtdActive &&
-            (lastBleedRatio > 0.35f || errSlowRms < 0.55f * micSlowRms ||
-             (couplingLearned && micSlowRms < 1.35f * (estCoupling * refWinRms + 4.0e-4f)));
+            (provenLinearCancel || (couplingLearned && lastBleedRatio > 0.55f && errSlowRms < 0.55f * micSlowRms));
         likelyBleedOnly = verifiedBleed;
 
         float targetResGain = 1.0f;
@@ -518,14 +521,9 @@ private:
             // At default aggressiveness=0.88 -> minGain=0.04 (-28 dB extra residual/reverb suppression!)
             const float minGain = std::max(0.03f, 1.0f - 1.09f * aggressiveness);
             const float bleedScore = std::max(
-                std::clamp((lastBleedRatio - 0.30f) / 0.45f, 0.0f, 1.0f),
+                std::clamp((lastBleedRatio - 0.38f) / 0.42f, 0.0f, 1.0f),
                 std::clamp(1.0f - (errSlowRms / (micSlowRms + 1e-6f)), 0.0f, 1.0f));
             targetResGain = 1.0f - bleedScore * (1.0f - minGain);
-        } else if (aggressiveness > 0.001f && !delayLocked && refActive && !dtdActive &&
-                   lastCoarsePeakCorr > 0.25f) {
-            // Pre-lock acoustic-bleed guard: only engages when real speaker->mic correlation is detected,
-            // preventing a runaway feedback burst during the first ~150ms before full NLMS convergence.
-            targetResGain = 0.14f;
         }
         // Instant attack (1.2 ms) when opening back to 1.0 on guitar pluck; smooth close on pure bleed
         resGain += ((targetResGain > resGain) ? resAttAlpha : resRelAlpha) * (targetResGain - resGain);

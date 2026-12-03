@@ -114,9 +114,11 @@ void applyWebV15ModeConfig(fretmidi::MidiStateMachine::Config& cfg, bool studio,
     cfg.hexForceStealMinAge = 8;
     cfg.ageScale = 0.95f;
     cfg.studioConfirmVetoFp = studio ? 0.36f : 0.34f;
-    cfg.legatoFrameThresh = acousticProfile ? 0.70f : 0.74f;
+    cfg.legatoFrameThresh = acousticProfile ? 0.54f : 0.56f;
     cfg.legatoConfirmFrames = 2;
-    cfg.legatoHopoFrameThresh = 0.70f;
+    cfg.legatoHopoFrameThresh = 0.56f;
+    cfg.stepSettledBend = true;
+    cfg.stepBendHoldFrames = 2;
     cfg.releaseGateRms = cfg.noiseGateRms * 0.30f;
 }
 
@@ -265,6 +267,10 @@ FM_EXPORT void fm_set_synth_fx(float warp, float delay) {
     auto& s = getState();
     s.synth.setWarpAmount(warp);
     s.synth.setDelayAmount(delay);
+}
+
+FM_EXPORT void fm_set_synth_res(float res) {
+    getState().synth.setToneResonance(res);
 }
 
 FM_EXPORT void fm_set_harmonizer(int mode, int key, int scale, int customMask, int snapToScale, float mix) {

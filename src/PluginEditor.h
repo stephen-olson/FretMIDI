@@ -117,6 +117,9 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
 
+    std::function<void(float)> onSecondaryChanged;
+    void setSecondaryNorm(float v) { yNorm = std::clamp(v, 0.0f, 1.0f); repaint(); }
+
 private:
     juce::Rectangle<float> getArtRect() const;
     void applyPointerToValue(const juce::MouseEvent& e);
