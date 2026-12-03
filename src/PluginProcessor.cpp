@@ -107,11 +107,11 @@ SharedVirtualMpePort& getSharedMpePort() {
 #endif
 
 static const char* kPresetNames[5] = {
-    "Mk.gee Tape",
-    "Sigur Shimmer",
-    "Dream 9th",
-    "Blade Runner",
-    "Acoustic Mic",
+    "still water",
+    "glass cathedral",
+    "velvet ninth",
+    "distant horizon",
+    "open air",
 };
 }  // namespace
 
@@ -456,35 +456,35 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
     };
 
     switch (currentPresetIndex) {
-        case 0:  // Mk.gee Tape — warm VG-8 woody cassette baritone synth
+        case 0:  // still water - warm woody cassette baritone tape synth
             setSoundscape(true, false, false, false, false,
                           0.48f, 0.20f, 0.60f, 0.62f, 1.00f,
                           0, 4, 0, 0, true, 0.72f,
                           false, 0,
                           0, 1, -58.5f, 0.50f);
             break;
-        case 1:  // Sigur Shimmer — bowed guitar + glass choir + open -12/+7/+12 cathedral shimmer
+        case 1:  // glass cathedral - bowed cello-guitar + crystalline glass + open -12/+7/+12 shimmer
             setSoundscape(false, true, false, false, true,
                           0.86f, 0.78f, 0.76f, 0.18f, 1.00f,
                           6, 4, 0, 97, true, 0.78f,
                           false, 0,
                           0, 2, -58.5f, 0.50f);
             break;
-        case 2:  // Dream 9th — Mk.gee Tape + Glass Choir + diatonic +5th/+9th ethereal extensions
+        case 2:  // velvet ninth - warm tape + crystalline glass + diatonic +5th/+9th extensions
             setSoundscape(true, false, false, false, true,
                           0.72f, 0.62f, 0.70f, 0.42f, 1.00f,
                           7, 4, 0, 160, true, 0.74f,
                           false, 0,
                           1, 1, -58.5f, 0.50f);
             break;
-        case 3:  // Blade Runner — Sub Organ + Vangelis CS-80 brass swell + E minor diatonic 5th
+        case 3:  // distant horizon - deep sub organ + wide analog brass swell + E minor diatonic 5th
             setSoundscape(false, false, true, true, false,
                           0.78f, 0.25f, 0.68f, 0.36f, 1.00f,
                           2, 4, 1, 32, true, 0.68f,
                           false, 0,
                           2, 2, -57.0f, 0.50f);
             break;
-        case 4:  // Acoustic Mic — Speaker-Safe Anti-Feedback + Acoustic profile + Mk.gee/Sigur Octave Halo
+        case 4:  // open air - speaker-safe anti-feedback + acoustic profile + tape/bowed octave halo
             setSoundscape(true, true, false, false, false,
                           0.56f, 0.42f, 0.66f, 0.24f, 0.85f,
                           3, 4, 0, 64, true, 0.58f,
@@ -546,18 +546,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretMIDIProcessor::createPar
 
     p.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"previewSynthPatch", 1}, "Built-In Synth",
-        juce::StringArray{"Off (MIDI Only)", "Mk.gee Tape", "Sigur Bow", "Sub Organ", "Vangelis", "Glass Choir"}, 0));
+        juce::StringArray{"Off (MIDI Only)", "Tape", "Bowed", "Organ", "Brass", "Glass"}, 0));
 
     p.push_back(std::make_unique<juce::AudioParameterBool>(
-        juce::ParameterID{"synthMkgee", 1}, "Synth: Mk.gee Tape", false));
+        juce::ParameterID{"synthMkgee", 1}, "Voice: Tape", false));
     p.push_back(std::make_unique<juce::AudioParameterBool>(
-        juce::ParameterID{"synthSigur", 1}, "Synth: Sigur Bow", false));
+        juce::ParameterID{"synthSigur", 1}, "Voice: Bowed", false));
     p.push_back(std::make_unique<juce::AudioParameterBool>(
-        juce::ParameterID{"synthSubOrgan", 1}, "Synth: Sub Organ", false));
+        juce::ParameterID{"synthSubOrgan", 1}, "Voice: Organ", false));
     p.push_back(std::make_unique<juce::AudioParameterBool>(
-        juce::ParameterID{"synthVangelis", 1}, "Synth: Vangelis", false));
+        juce::ParameterID{"synthVangelis", 1}, "Voice: Brass", false));
     p.push_back(std::make_unique<juce::AudioParameterBool>(
-        juce::ParameterID{"synthGlassChoir", 1}, "Synth: Glass Choir", false));
+        juce::ParameterID{"synthGlassChoir", 1}, "Voice: Glass", false));
 
     // FretMIDI v15 Ethereal Synth Macros
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
@@ -579,7 +579,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretMIDIProcessor::createPar
     // FretMIDI v15 Zero-Latency Polyphonic In-Key MPE Harmonizer
     p.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"harmMode", 1}, "Harmonizer Mode",
-        juce::StringArray{"Off", "3rd", "5th", "Oct Halo", "Power 5th", "Triad", "Sigur Open", "Mk.gee Dream", "Custom"}, 0));
+        juce::StringArray{"Off", "3rd", "5th", "Oct Halo", "Power 5th", "Triad", "Open Fifths", "Velvet 9th", "Custom"}, 0));
     p.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"harmKey", 1}, "Harmonizer Key",
         juce::StringArray{"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}, 4));
@@ -674,6 +674,12 @@ void FretMIDIProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     lastLatencyStudioMode = stud;
     wasLearnMode = learnWizard.isActive();
     setLatencySamples(static_cast<int>(std::lround((stud ? 0.0176 : 0.006) * sampleRate)));
+    for (auto& a : inputScopeRing) a.store(0.0f, std::memory_order_relaxed);
+    for (auto& a : synthScopeRing) a.store(0.0f, std::memory_order_relaxed);
+    inputScopeWrite.store(0, std::memory_order_relaxed);
+    synthScopeWrite.store(0, std::memory_order_relaxed);
+    scopeDecimCounter = 0;
+    synthScopeDecimCounter = 0;
     wasPlaying = false;
 }
 
@@ -700,6 +706,10 @@ void FretMIDIProcessor::releaseResources() {
     uiTunerDetected.store(false, std::memory_order_relaxed);
     uiInputRms.store(0.0f, std::memory_order_relaxed);
     uiSustainActive.store(false, std::memory_order_relaxed);
+    for (auto& a : inputScopeRing) a.store(0.0f, std::memory_order_relaxed);
+    for (auto& a : synthScopeRing) a.store(0.0f, std::memory_order_relaxed);
+    inputScopeWrite.store(0, std::memory_order_relaxed);
+    synthScopeWrite.store(0, std::memory_order_relaxed);
 }
 
 bool FretMIDIProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -1053,6 +1063,20 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     // Lock-free One-Click Auto-Calibrate Wizard runs on RAW pre-gain guitar audio!
     calibrator.processBlock(rawMonoInput.data(), nProc, getSampleRate(), engine.getLastBrightness());
 
+    // Push decimated guitar input audio into lock-free oscilloscope ring buffer (~23-30 ms window)
+    {
+        const int decim = (lastSampleRate >= 80000.0) ? 4 : ((lastSampleRate >= 36000.0) ? 2 : 1);
+        int wIdx = inputScopeWrite.load(std::memory_order_relaxed);
+        for (int i = 0; i < nProc; ++i) {
+            if (++scopeDecimCounter >= decim) {
+                scopeDecimCounter = 0;
+                inputScopeRing[static_cast<size_t>(wIdx)].store(monoInput[static_cast<size_t>(i)], std::memory_order_relaxed);
+                wIdx = (wIdx + 1) & (kScopeSize - 1);
+            }
+        }
+        inputScopeWrite.store(wIdx, std::memory_order_release);
+    }
+
     float blockRms = std::sqrt(sumSq / static_cast<float>(std::max(1, nProc)));
     float prevRms = uiInputRms.load(std::memory_order_relaxed);
     uiInputRms.store(prevRms * 0.7f + blockRms * 0.3f, std::memory_order_relaxed);
@@ -1143,6 +1167,23 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             outL[i] = softLimit(outL[i]);
             if (outR != nullptr) outR[i] = softLimit(outR[i]);
         }
+    }
+
+    // Push decimated wet synth/output audio into lock-free oscilloscope ring buffer
+    if (numOutCh >= 1) {
+        const int decim = (lastSampleRate >= 80000.0) ? 4 : ((lastSampleRate >= 36000.0) ? 2 : 1);
+        const float* outL = buffer.getReadPointer(0);
+        const float* outR = (numOutCh >= 2) ? buffer.getReadPointer(1) : nullptr;
+        int wIdx = synthScopeWrite.load(std::memory_order_relaxed);
+        for (int i = 0; i < numSamples; ++i) {
+            if (++synthScopeDecimCounter >= decim) {
+                synthScopeDecimCounter = 0;
+                const float s = outR ? (0.5f * (outL[i] + outR[i])) : outL[i];
+                synthScopeRing[static_cast<size_t>(wIdx)].store(s, std::memory_order_relaxed);
+                wIdx = (wIdx + 1) & (kScopeSize - 1);
+            }
+        }
+        synthScopeWrite.store(wIdx, std::memory_order_release);
     }
 
     // Pattern B Step 2: Push exact rendered speaker synth output as NLMS anti-feedback reference
@@ -1247,6 +1288,26 @@ FretMIDIProcessor::BassOctUI FretMIDIProcessor::getBassOctaveTelemetry() const {
         uiBassOctMidi.load(std::memory_order_relaxed),
         uiBassOctChannel.load(std::memory_order_relaxed)
     };
+}
+
+void FretMIDIProcessor::copyInputScope(float* dst, int numSamples) const {
+    if (!dst || numSamples <= 0) return;
+    const int n = std::min(numSamples, kScopeSize);
+    const int w = inputScopeWrite.load(std::memory_order_acquire);
+    const int start = (w - n + kScopeSize) & (kScopeSize - 1);
+    for (int i = 0; i < n; ++i) {
+        dst[i] = inputScopeRing[static_cast<size_t>((start + i) & (kScopeSize - 1))].load(std::memory_order_relaxed);
+    }
+}
+
+void FretMIDIProcessor::copySynthScope(float* dst, int numSamples) const {
+    if (!dst || numSamples <= 0) return;
+    const int n = std::min(numSamples, kScopeSize);
+    const int w = synthScopeWrite.load(std::memory_order_acquire);
+    const int start = (w - n + kScopeSize) & (kScopeSize - 1);
+    for (int i = 0; i < n; ++i) {
+        dst[i] = synthScopeRing[static_cast<size_t>((start + i) & (kScopeSize - 1))].load(std::memory_order_relaxed);
+    }
 }
 
 juce::AudioProcessorEditor* FretMIDIProcessor::createEditor() {

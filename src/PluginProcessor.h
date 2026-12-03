@@ -89,6 +89,11 @@ public:
     int getEngineArchVersion() const { return engine.getArchVersion(); }
     bool isVirtualMidiActive() const;
 
+    // Lock-free real-time audio oscilloscope ring buffers (guitar input & wet synth output)
+    static constexpr int kScopeSize = 512;
+    void copyInputScope(float* dst, int numSamples) const;
+    void copySynthScope(float* dst, int numSamples) const;
+
     void triggerPanic() { panicRequested.store(true, std::memory_order_release); }
 
     // Lock-free Zero-Alloc Live MIDI Take Recorder + Standard .mid Exporter
@@ -246,6 +251,13 @@ private:
     std::atomic<float> uiCpuPercent{0.0f};
     std::atomic<float> uiBrightness{0.5f};
     std::atomic<bool> uiSustainActive{false};
+
+    std::array<std::atomic<float>, kScopeSize> inputScopeRing{};
+    std::atomic<int> inputScopeWrite{0};
+    std::array<std::atomic<float>, kScopeSize> synthScopeRing{};
+    std::atomic<int> synthScopeWrite{0};
+    int scopeDecimCounter{0};
+    int synthScopeDecimCounter{0};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FretMIDIProcessor)
 };

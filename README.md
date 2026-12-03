@@ -9,7 +9,7 @@
 Plug straight into any standard 1/4" mono interface or clip a wireless mic onto an acoustic guitar — **no \$350–\$999 hexaphonic pickup (Fishman TriplePlay / Roland GK-5 / BOSS GM-800), no 13-pin cable, and no calibration step required.**
 
 <p align="center">
-  <img src="docs/screenshots/fretmidi_v15_simple_6chord.png" alt="FretMIDI v15 Studio View — 60fps Real-Time Pitch & Harmony Ribbon, Synced Mini Piano, Live Fretboard, Mk.gee/Sigur Ros Synths & Polyphonic Harmonizer" width="900"/>
+  <img src="docs/screenshots/fretmidi_v15_simple_6chord.png" alt="FretMIDI v15 Studio View — 60fps Real-Time Pitch & Harmony Ribbon, Synced Mini Piano, Live Fretboard, Layered Studio Synths & Polyphonic Harmonizer" width="900"/>
 </p>
 
 ---
@@ -27,12 +27,12 @@ Plug straight into any standard 1/4" mono interface or clip a wireless mic onto 
   - **Held-Out Real Electric DI (`Guitar-TECHS P3_music`, 12 songs):** **`78.4%` Micro (`95.4%` Precision!) / `1.5%` OctErr / `59.5%` Virtual Hex** (`+3.9%` F1 over v14!).
   - **Phone / Browser WebAssembly Brain (`Web v15 799k`):** Jumped **`+9.0 pts`** on Classical/Bluegrass, **`+13.7 pts`** on 0ms Fingerstyle, **`87.3%`** on GuitarSet P05, **`79.6%`** on EGDB, and **`78.5%`** on P3_music — beating v14's desktop 4.4M Titan right inside Safari/Chrome (`52.1%` RT @ 48 kHz)!
   - **Zero-False-Trigger Acoustic/Noise Immunity:** **`0`** false notes across `-46 dBFS` 60/120/180 Hz single-coil hum, `-42 dBFS` HVAC room noise, `-12 dB` acoustic guitar body knocks, and `-20 dB` clip-on DJI Mic handling clicks.
-- **Cutting-Edge Ethereal Studio Synths (`Mk.gee` & `Sigur Rós` Inspired, Zero-Alloc 24-Voice MPE):**
-  - Stack any combination of **`Mk.gee Tape`** (VG-8/DX7 woody FM tine + tape wow/saturation + Dimension chorus), **`Sigur Bow`** (cello-bowed guitar harmonics + rosin breath), **`Sub Organ`** (mono-locked `-12` analog sub foundation), **`Vangelis`** (wide detuned CS-80 brass), and **`Glass Choir`** (Nordic crystalline glass bells + 3-formant airy choir).
+- **Layered Studio Synth Engine (Zero-Alloc 24-Voice MPE):**
+  - Stack any combination of **`Tape`** (warm woody FM tine + tape wow/saturation + stereo chorus), **`Bowed`** (cello-bowed guitar harmonics + rosin breath), **`Organ`** (mono-locked `-12` analog sub foundation), **`Brass`** (wide detuned analog poly-brass), and **`Glass`** (crystalline glass bells + 3-formant airy choir).
   - Mastered stereo space featuring **exact-Hann dual-head cascading `+12/+24` liquid-glass shimmer**, **240/360 ms dotted-eighth stereo tape ping-pong echo**, 4.5 ms de-click voice stealing, PolyBLEP anti-aliased oscillators, and **`SPACE / SHIMMER / TONE / TAPE / MIX`** studio shapers (`2.41%` CPU for all 5 layers × 6 voices @ 48 kHz).
-  - **5 One-Click Iconic Soundscape Presets:** `Mk.gee Tape`, `Sigur Shimmer`, `Dream 9th`, `Blade Runner`, and `Acoustic Mic`.
+  - **5 Curated Soundscape Presets:** `Still Water`, `Glass Cathedral`, `Velvet Ninth`, `Distant Horizon`, and `Open Air`.
 - **Zero-Latency Polyphonic In-Key MPE Harmonizer (`MidiHarmonizer`):**
-  - 8 curated presets (`3rd`, `5th`, `Oct Halo`, `Power 5th`, `Triad`, `Sigur Open`, `Mk.gee Dream`, `Custom`) + 8 clickable stacking interval chips (**`-12`, `-7`, `-5`, `+3`, `+5`, `+7`, `+12`, `+14`**) across 12 keys × 7 scales (`Major`, `Minor`, `Lydian`, `Dorian`, `Mixolydian`, `Pent Maj`, `Pent Min`) with full MPE bend mirroring and refcounted **0 stuck notes**.
+  - 9 curated presets (`Off`, `3rd`, `5th`, `Oct Halo`, `Power 5th`, `Triad`, `Open Fifths`, `Velvet 9th`, `Custom`) + 8 clickable stacking interval chips (**`-12`, `-7`, `-5`, `+3`, `+5`, `+7`, `+12`, `+14`**) across 12 keys × 7 scales (`Major`, `Minor`, `Lydian`, `Dorian`, `Mixolydian`, `Pent Maj`, `Pent Min`) with full MPE bend mirroring and refcounted **0 stuck notes**.
 - **Design-Forward Editorial UI & Live Transcription Suite (macOS + Phone PWA):**
   - **60fps Multi-Voice Pitch & Harmony Ribbon (`E2`–`E6`)** showing glowing guitar bend ribbons + iris-violet harmonizer trails alongside a vertical **`SWEET SPOT`** input meter, **live synced 4-octave mini Piano Keyboard + Velocity Pulse strip**, and compact **6-String Live Fretboard**.
   - **Extended Jazz / Neo-Soul Chord Recognition** (`Emaj9`, `G13`, `G13(b9)`, `B9sus4`, `Am11`, `F#m7b5`, `D/F#`, etc.) + **Krumhansl-Schmuckler Auto-Key Detection** with **1-click Sync Harmonizer Key**.
@@ -52,12 +52,12 @@ Plug straight into any standard 1/4" mono interface or clip a wireless mic onto 
 
 ### 1. Mac Standalone & Ableton Live 12 VST3
 - Install **`FretMIDI-v15-AppleSilicon.pkg`** from the **[Latest GitHub Release](https://github.com/stephen-olson/FretMIDI/releases/latest)** (unsigned free app: if macOS Gatekeeper prompts, open *System Settings → Privacy & Security → Open Anyway*).
-- **Standalone (`FretMIDI.app`):** Open from `/Applications`, pick your guitar interface/mic, click any of the 5 top Soundscape pills (`Mk.gee Tape`, `Sigur Shimmer`, `Dream 9th`, `Blade Runner`, `Acoustic Mic`), and play! Click **`● Rec`** / **`Save .mid`** anytime to export a `.mid` take straight to your Desktop.
+- **Standalone (`FretMIDI.app`):** Open from `/Applications`, pick your guitar interface/mic, choose any of the 5 Soundscape presets (`Still Water`, `Glass Cathedral`, `Velvet Ninth`, `Distant Horizon`, `Open Air`), and play! Click **`● Rec`** / **`Save .mid`** anytime to export a `.mid` take straight to your Desktop.
 - **Ableton Live 12 VST3 (`FretMIDI.vst3`):** Insert on your Guitar Audio track (`Monitor: In`). For full per-string MPE in *Wavetable / Drift / Meld / Serum*, enable **Track + MPE** on virtual CoreMIDI port **`FretMIDI MPE Out`** in Live's MIDI Settings and route your synth track from `FretMIDI MPE Out`.
 
 ### 2. Phone / iPad / Browser PWA (DJI Mic & Acoustic Guitar)
 - Open **[https://stephen-olson.github.io/FretMIDI/](https://stephen-olson.github.io/FretMIDI/)** in Safari or Chrome (tap *Share → Add to Home Screen* on iPhone for full-screen standalone app mode).
-- Plug in your **DJI Mic** USB-C/Lightning receiver or audio interface, select it under **Audio Input Device**, and tap **`Acoustic Mic`** (or **`Speaker-Safe`**) to play acoustic guitar alongside real-time Mk.gee/Sigur Rós synths with dry audio muted and NLMS anti-feedback active.
+- Plug in your **DJI Mic** USB-C/Lightning receiver or audio interface, select it under **Audio Input Device**, and select **`Open Air`** (or toggle **`Speaker-Safe`**) to play acoustic guitar alongside layered studio synths with dry audio muted and NLMS anti-feedback active.
 
 ---
 
