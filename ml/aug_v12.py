@@ -638,6 +638,26 @@ def build_ff_0ms_val_suite(
     return out
 
 
+def build_cb_fast_val_suite(
+    chord6_bank,
+    n_tracks: int = 12,
+    chunk_sec: float = 4.5,
+    seed: int = 141414,
+) -> List[Tuple[str, List[Dict], float, np.ndarray]]:
+    """Deterministic zero-leak fast Classical & Bluegrass fingerstyle validation suite (48-92 ms plucks)."""
+    rng = np.random.default_rng(seed)
+    styles = ["bluegrass_roll", "classical_counterpoint", "fast_crosspick_run"]
+    chunk_samples = int(round(chunk_sec * SR))
+    out = []
+    for k in range(n_tracks):
+        st = styles[k % len(styles)]
+        aud, notes, _ = sample_fast_fingerstyle_chunk(chord6_bank, rng, chunk_samples, chunk_sec, force_style=st)
+        if k % 2 == 1:
+            aud = apply_room_mic_aug(aud, rng)
+        out.append((f"cb_fast_{st}_{k:02d}", notes, chunk_sec, aud))
+    return out
+
+
 def _legacy_sample_fast_fingerstyle_chunk(
     bank,
     rng: np.random.Generator,

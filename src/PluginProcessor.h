@@ -2,7 +2,9 @@
 
 #include "dsp/AutoCalibrator.h"
 #include "dsp/GuitarMidiEngine.h"
+#include "dsp/MidiHarmonizer.h"
 #include "dsp/PreviewSynth.h"
+#include "dsp/SynthBleedCanceller.h"
 
 #include <JuceHeader.h>
 #include <array>
@@ -69,6 +71,13 @@ public:
     };
 
     std::array<VoiceUI, fretmidi::MidiStateMachine::MAX_VOICES> getVoiceTelemetry() const;
+    int getActiveHarmonyNotes(int* outNotes, int maxN) const;
+    float getBleedErleDb() const { return uiBleedErleDb.load(std::memory_order_relaxed); }
+    bool isBleedDelayLocked() const { return uiBleedDelayLocked.load(std::memory_order_relaxed); }
+    int getSynthActiveVoices() const { return uiSynthActiveVoices.load(std::memory_order_relaxed); }
+    bool isSpeakerSafeActive() const {
+        return params.speakerSafe != nullptr && params.speakerSafe->load(std::memory_order_relaxed) > 0.5f;
+    }
     TunerUI getTunerTelemetry() const;
     BassOctUI getBassOctaveTelemetry() const;
     float getInputRms() const { return uiInputRms.load(std::memory_order_relaxed); }
@@ -81,6 +90,15 @@ public:
     bool isVirtualMidiActive() const;
 
     void triggerPanic() { panicRequested.store(true, std::memory_order_release); }
+
+    // Lock-free Zero-Alloc Live MIDI Take Recorder + Standard .mid Exporter
+    static constexpr int kMaxRecordedEvents = 8192;
+    void startMidiRecording();
+    void stopMidiRecording();
+    bool isMidiRecording() const { return midiRecording.load(std::memory_order_acquire); }
+    int getRecordedNoteCount() const { return recNoteOnCount.load(std::memory_order_acquire); }
+    int getRecordedEventCount() const { return recEventCount.load(std::memory_order_acquire); }
+    bool exportRecordedMidiToFile(const juce::File& file);
 
     // Lock-free Built-In Mute Pro Chromatic Tuner API
     void setTunerMode(bool enabled) { tunerMode.store(enabled, std::memory_order_release); }
@@ -128,8 +146,20 @@ private:
         std::atomic<float>* emitPressure{nullptr};
         std::atomic<float>* virtualMpeOut{nullptr};
         std::atomic<float>* dryThru{nullptr};
+        std::atomic<float>* speakerSafe{nullptr};
         std::atomic<float>* previewSynthPatch{nullptr};
         std::array<std::atomic<float>*, 5> synthLayer{};
+        std::atomic<float>* synthSpace{nullptr};
+        std::atomic<float>* synthShimmer{nullptr};
+        std::atomic<float>* synthTone{nullptr};
+        std::atomic<float>* synthDrive{nullptr};
+        std::atomic<float>* synthMix{nullptr};
+        std::atomic<float>* harmMode{nullptr};
+        std::atomic<float>* harmKey{nullptr};
+        std::atomic<float>* harmScale{nullptr};
+        std::atomic<float>* harmIntervals{nullptr};
+        std::atomic<float>* harmSnap{nullptr};
+        std::atomic<float>* harmMix{nullptr};
         std::atomic<float>* inputGainDb{nullptr};
         std::atomic<float>* octaveShift{nullptr};
         std::atomic<float>* velocityMode{nullptr};
@@ -145,7 +175,9 @@ private:
     fretmidi::AutoCalibrator calibrator;
     fretmidi::GuitarFingerprintWizard learnWizard;
     fretmidi::GuitarProfile activeGuitarProfile{};
+    fretmidi::MidiHarmonizer harmonizer;
     fretmidi::PreviewSynth previewSynth;
+    fretmidi::SynthBleedCanceller bleedCanceller;
     int currentPresetIndex{0};
     double lastSampleRate{44100.0};
     bool lastLatencyStudioMode{false};
@@ -156,6 +188,8 @@ private:
     std::vector<float> monoInput;
     std::array<fretmidi::GuitarMidiEngine::TimestampedMidiEvent,
                fretmidi::GuitarMidiEngine::MAX_OUT_EVENTS> eventScratch{};
+    std::array<fretmidi::GuitarMidiEngine::TimestampedMidiEvent,
+               fretmidi::GuitarMidiEngine::MAX_OUT_EVENTS> harmEventScratch{};
 
     float smoothedInputGain{1.0f};
     bool midiSustainPedalDown{false};
@@ -163,6 +197,23 @@ private:
     bool wasTunerMode{false};
     std::atomic<bool> panicRequested{false};
     std::atomic<bool> tunerMode{false};
+
+    // Zero-allocation fixed-capacity MIDI take recorder
+    struct RecordedMidiEvent {
+        uint64_t sampleTime{0};
+        uint8_t type{0};      // 0 = NoteOn, 1 = NoteOff
+        uint8_t channel{1};   // 1..16
+        uint8_t note{60};     // 0..127
+        uint8_t velocity{0};  // 0..127
+    };
+    std::array<RecordedMidiEvent, kMaxRecordedEvents> recEvents{};
+    std::atomic<bool> midiRecording{false};
+    std::atomic<bool> recResetRequested{false};
+    std::atomic<int> recEventCount{0};
+    std::atomic<int> recNoteOnCount{0};
+    std::atomic<double> recSampleRate{48000.0};
+    uint64_t recSampleCursor{0};
+    bool wasMidiRecording{false};
 
     struct AtomicVoice {
         std::atomic<bool> active{false};
@@ -177,6 +228,11 @@ private:
         std::atomic<uint8_t> articulation{0};
     };
     std::array<AtomicVoice, fretmidi::MidiStateMachine::MAX_VOICES> uiVoices;
+    std::array<std::atomic<int>, fretmidi::MidiHarmonizer::MAX_REPORTED_NOTES> uiHarmNotes{};
+    std::atomic<int> uiHarmCount{0};
+    std::atomic<float> uiBleedErleDb{0.0f};
+    std::atomic<bool> uiBleedDelayLocked{false};
+    std::atomic<int> uiSynthActiveVoices{0};
     std::atomic<bool> uiBassOctActive{false};
     std::atomic<int> uiBassOctMidi{0};
     std::atomic<int> uiBassOctChannel{8};

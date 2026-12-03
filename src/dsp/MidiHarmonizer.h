@@ -1,0 +1,713 @@
+#pragma once
+
+#include "MidiStateMachine.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+
+namespace fretmidi {
+
+/**
+ * Zero-Latency, Zero-Allocation Polyphonic In-Key MPE MidiHarmonizer (v15).
+ *
+ * Supports BOTH curated studio preset modes (DiatonicThird, ShimmerTriad, SigurOpen, MkgeeDream, ...)
+ * AND a direct toggleable 8-button interval bitmask (`Mode::Custom` + `setCustomIntervals(mask)`)
+ * with optional in-key scale quantization (`snapToScale = true`).
+ *
+ * Real-time & MIDI Safety Guarantees:
+ *   - 100% zero heap allocations on the audio thread (fixed-size inline arrays).
+ *   - Per-(channel, note) source + harmony reference counting guarantees:
+ *       1. Overlapping source/harmony notes sharing a target pitch NEVER prematurely kill a held note.
+ *       2. Fresh source plucks cleanly re-articulate if a harmony voice already holds that pitch.
+ *       3. Total emitted NoteOn == Total emitted NoteOff across ALL chord changes, voice steals,
+ *          mid-note mode/interval switches, and panic/reset (0 stuck notes guaranteed!).
+ *   - Harmonized voices inherit their source note's exact MPE channel, so MPE PitchBend,
+ *     ChannelPressure, and TimbreCC74 mirror the guitarist's fingers automatically!
+ */
+class MidiHarmonizer {
+public:
+    static constexpr int MAX_SRC_VOICES       = 12;
+    static constexpr int MAX_HARMONY_PER_NOTE = 8;
+    static constexpr int MAX_REPORTED_NOTES   = 12;
+
+    enum class Mode : int {
+        Off           = 0,
+        DiatonicThird = 1,  // +3rd in selected key & scale
+        DiatonicFifth = 2,  // +5th in selected key & scale
+        OctaveHalo    = 3,  // +12 ethereal octave shimmer
+        PowerFifth    = 4,  // +7 & +12 parallel fifth + octave
+        ShimmerTriad  = 5,  // diatonic +3rd & +5th
+        SigurOpen     = 6,  // -12 sub-octave + open +7 fifth + +12 shimmer
+        MkgeeDream    = 7,  // diatonic +5th + lush +9th (+2nd an octave above)
+        Custom        = 8,  // direct toggleable interval-button bitmask!
+    };
+
+    enum class Scale : int {
+        Major         = 0,
+        Minor         = 1,
+        Lydian        = 2,
+        Dorian        = 3,
+        Mixolydian    = 4,
+        PentatonicMaj = 5,
+        PentatonicMin = 6,
+    };
+
+    // Clickable interval-button bitmask flags (used in Mode::Custom and preset mirroring)
+    static constexpr uint16_t IntervalNone    = 0u;
+    static constexpr uint16_t IntervalSubOct  = 1u << 0;  // -12 (Sub Oct)
+    static constexpr uint16_t IntervalSub5th  = 1u << 1;  // -7  (-5th)
+    static constexpr uint16_t IntervalSub4th  = 1u << 2;  // -5  (-4th)
+    static constexpr uint16_t IntervalThird   = 1u << 3;  // +3  (Diatonic +3rd / +3 semis)
+    static constexpr uint16_t IntervalFourth  = 1u << 4;  // +5  (+4th / +5 semis)
+    static constexpr uint16_t IntervalFifth   = 1u << 5;  // +7  (Diatonic +5th / +7 semis)
+    static constexpr uint16_t IntervalOctUp   = 1u << 6;  // +12 (Oct Up)
+    static constexpr uint16_t IntervalNinth   = 1u << 7;  // +14 (Lush 9th / Oct+2nd)
+    static constexpr uint16_t IntervalAllMask = 0x00FFu;
+
+    /** Map any preset Mode to its equivalent UI interval-button bitmask (for visual button sync). */
+    static constexpr uint16_t presetToIntervals(Mode m) {
+        switch (m) {
+            case Mode::DiatonicThird: return IntervalThird;
+            case Mode::DiatonicFifth: return IntervalFifth;
+            case Mode::OctaveHalo:    return IntervalOctUp;
+            case Mode::PowerFifth:    return IntervalFifth | IntervalOctUp;
+            case Mode::ShimmerTriad:  return IntervalThird | IntervalFifth;
+            case Mode::SigurOpen:     return IntervalSubOct | IntervalFifth | IntervalOctUp;
+            case Mode::MkgeeDream:    return IntervalFifth | IntervalNinth;
+            case Mode::Off:
+            case Mode::Custom:
+            default:                  return IntervalNone;
+        }
+    }
+
+    MidiHarmonizer() { reset(); }
+
+    void reset() {
+        for (auto& v : srcVoices) v = SrcVoice{};
+        for (auto& row : srcRef) row.fill(0);
+        for (auto& row : harmRef) row.fill(0);
+        birthCounter = 0;
+        reconcilePending = false;
+    }
+
+    void setMode(Mode m) {
+        if (m != mode) {
+            mode = m;
+            reconcilePending = true;
+        }
+    }
+    Mode getMode() const { return mode; }
+
+    void setScale(Scale s) {
+        if (s != scale) {
+            scale = s;
+            if (mode != Mode::Off) reconcilePending = true;
+        }
+    }
+    Scale getScale() const { return scale; }
+
+    /** Set key root 0..11 (0=C, 1=C#, 2=D, ..., 4=E, ..., 11=B). */
+    void setKey(int root0to11) {
+        const int r = ((root0to11 % 12) + 12) % 12;
+        if (r != keyRoot) {
+            keyRoot = r;
+            if (mode != Mode::Off) reconcilePending = true;
+        }
+    }
+    int getKey() const { return keyRoot; }
+
+    /** Toggleable interval buttons bitmask (bits 0..7 = -12, -7, -5, +3, +5, +7, +12, +14). */
+    void setCustomIntervals(uint16_t bitmask) {
+        const uint16_t masked = static_cast<uint16_t>(bitmask & IntervalAllMask);
+        if (masked != customIntervals) {
+            customIntervals = masked;
+            if (mode == Mode::Custom) reconcilePending = true;
+        }
+    }
+    uint16_t getCustomIntervals() const { return customIntervals; }
+
+    /** Enable/disable diatonic in-key scale snapping for Mode::Custom intervals (default true). */
+    void setSnapToScale(bool snap) {
+        if (snap != snapToScale) {
+            snapToScale = snap;
+            if (mode == Mode::Custom) reconcilePending = true;
+        }
+    }
+    bool getSnapToScale() const { return snapToScale; }
+
+    /** Harmony wet mix / velocity scaling (0..1, default 0.76). */
+    void setHarmonyMix(float mix01) {
+        harmonyVelScale = std::clamp(mix01, 0.0f, 1.0f);
+    }
+    float getHarmonyMix() const { return harmonyVelScale; }
+
+    void setHarmonyVelScale(float velScale) {
+        harmonyVelScale = std::clamp(velScale, 0.0f, 1.0f);
+    }
+    float getHarmonyVelScale() const { return harmonyVelScale; }
+
+    void setSendToMidiOut(bool enable) { sendToMidiOut = enable; }
+    bool getSendToMidiOut() const { return sendToMidiOut; }
+
+    bool isActive() const {
+        return (mode != Mode::Off) && (mode != Mode::Custom || customIntervals != 0u);
+    }
+
+    /**
+     * Process a batch of plain MidiStateMachine::MidiEvent into caller's fixed buffer.
+     * Optional `outIsHarmony[i]` flags true for synthesized harmony NoteOn/NoteOff events and
+     * false for original guitar events (handy when `sendToMidiOut == false`).
+     * Returns number of output events written (<= maxOut).
+     */
+    int processEvents(const MidiStateMachine::MidiEvent* inEvents,
+                      int inCount,
+                      MidiStateMachine::MidiEvent* outEvents,
+                      int maxOut,
+                      bool* outIsHarmony = nullptr) {
+        if (!outEvents || maxOut <= 0) return 0;
+        int outCount = 0;
+
+        auto emit = [&](const MidiStateMachine::MidiEvent& ev, int /*sampleOffset*/, bool isHarm) {
+            if (outCount < maxOut) {
+                outEvents[outCount] = ev;
+                if (outIsHarmony != nullptr) outIsHarmony[outCount] = isHarm;
+                ++outCount;
+            }
+        };
+
+        if (reconcilePending) {
+            reconcileActiveHarmonies(emit, 0);
+            reconcilePending = false;
+        }
+
+        if (inEvents != nullptr && inCount > 0) {
+            for (int i = 0; i < inCount; ++i) {
+                processSingleEvent(inEvents[i], 0, emit);
+            }
+        }
+        return outCount;
+    }
+
+    /**
+     * Process a batch of timestamped MIDI events (e.g., GuitarMidiEngine::TimestampedMidiEvent
+     * with `.sampleOffset` and `.ev`) into caller's fixed buffer, preserving sample-accurate offsets!
+     */
+    template <typename TimestampedEv>
+    requires requires(TimestampedEv& t) {
+        t.sampleOffset;
+        t.ev;
+    }
+    int processEvents(const TimestampedEv* inEvents,
+                      int inCount,
+                      TimestampedEv* outEvents,
+                      int maxOut,
+                      bool* outIsHarmony = nullptr) {
+        if (!outEvents || maxOut <= 0) return 0;
+        int outCount = 0;
+
+        auto emit = [&](const MidiStateMachine::MidiEvent& ev, int sampleOffset, bool isHarm) {
+            if (outCount < maxOut) {
+                outEvents[outCount].sampleOffset = sampleOffset;
+                outEvents[outCount].ev = ev;
+                if (outIsHarmony != nullptr) outIsHarmony[outCount] = isHarm;
+                ++outCount;
+            }
+        };
+
+        if (reconcilePending) {
+            const int firstOff = (inEvents != nullptr && inCount > 0) ? inEvents[0].sampleOffset : 0;
+            reconcileActiveHarmonies(emit, firstOff);
+            reconcilePending = false;
+        }
+
+        if (inEvents != nullptr && inCount > 0) {
+            for (int i = 0; i < inCount; ++i) {
+                processSingleEvent(inEvents[i].ev, inEvents[i].sampleOffset, emit);
+            }
+        }
+        return outCount;
+    }
+
+    /**
+     * Release EVERY active source and harmonized note cleanly (exact 1-to-1 NoteOff balance).
+     * Plain MidiEvent overload.
+     */
+    int panic(MidiStateMachine::MidiEvent* outEvents, int maxOut, bool* outIsHarmony = nullptr) {
+        if (!outEvents || maxOut <= 0) {
+            reset();
+            return 0;
+        }
+        int outCount = 0;
+        auto emit = [&](const MidiStateMachine::MidiEvent& ev, int /*off*/, bool isHarm) {
+            if (outCount < maxOut) {
+                outEvents[outCount] = ev;
+                if (outIsHarmony != nullptr) outIsHarmony[outCount] = isHarm;
+                ++outCount;
+            }
+        };
+        panicImpl(emit, 0);
+        return outCount;
+    }
+
+    /**
+     * Release EVERY active source and harmonized note cleanly (TimestampedMidiEvent overload).
+     */
+    template <typename TimestampedEv>
+    requires requires(TimestampedEv& t) {
+        t.sampleOffset;
+        t.ev;
+    }
+    int panic(TimestampedEv* outEvents, int maxOut, int sampleOffset = 0, bool* outIsHarmony = nullptr) {
+        if (!outEvents || maxOut <= 0) {
+            reset();
+            return 0;
+        }
+        int outCount = 0;
+        auto emit = [&](const MidiStateMachine::MidiEvent& ev, int off, bool isHarm) {
+            if (outCount < maxOut) {
+                outEvents[outCount].sampleOffset = off;
+                outEvents[outCount].ev = ev;
+                if (outIsHarmony != nullptr) outIsHarmony[outCount] = isHarm;
+                ++outCount;
+            }
+        };
+        panicImpl(emit, sampleOffset);
+        return outCount;
+    }
+
+    /**
+     * Snapshot currently active distinct harmonized MIDI note numbers (sorted ascending, up to 12)
+     * for live fretboard / pitch visualizer rendering in macOS UI and WebAssembly telemetry.
+     */
+    int getActiveHarmonyNotes(int* outNotes, int maxN) const {
+        if (!outNotes || maxN <= 0) return 0;
+        const int cap = std::min(maxN, MAX_REPORTED_NOTES);
+        int count = 0;
+        for (int note = 0; note < 128 && count < cap; ++note) {
+            bool activeNote = false;
+            for (int ch = 1; ch <= 16; ++ch) {
+                if (harmRef[static_cast<size_t>(ch)][static_cast<size_t>(note)] > 0u) {
+                    activeNote = true;
+                    break;
+                }
+            }
+            if (activeNote) {
+                outNotes[count++] = note;
+            }
+        }
+        return count;
+    }
+
+    /** Compute exact harmony pitches for a single source MIDI note under current mode/key/scale/custom config. */
+    int computeHarmonyPitches(int srcMidiNote, int* outPitches, int maxPitches) const {
+        if (!outPitches || maxPitches <= 0 || mode == Mode::Off) return 0;
+
+        int n = 0;
+        auto tryAdd = [&](int candidate) {
+            if (n >= maxPitches || n >= MAX_HARMONY_PER_NOTE) return;
+            if (candidate < 24 || candidate > 115) return;
+            if (candidate == srcMidiNote) return;
+            for (int k = 0; k < n; ++k) {
+                if (outPitches[k] == candidate) return;
+            }
+            outPitches[n++] = candidate;
+        };
+
+        switch (mode) {
+            case Mode::Off:
+                break;
+            case Mode::DiatonicThird:
+                tryAdd(diatonicInterval(srcMidiNote, 2, 3.5f));
+                break;
+            case Mode::DiatonicFifth:
+                tryAdd(diatonicInterval(srcMidiNote, 4, 7.0f));
+                break;
+            case Mode::OctaveHalo:
+                tryAdd(srcMidiNote + 12);
+                break;
+            case Mode::PowerFifth:
+                tryAdd(srcMidiNote + 7);
+                tryAdd(srcMidiNote + 12);
+                break;
+            case Mode::ShimmerTriad:
+                tryAdd(diatonicInterval(srcMidiNote, 2, 3.5f));
+                tryAdd(diatonicInterval(srcMidiNote, 4, 7.0f));
+                break;
+            case Mode::SigurOpen:
+                tryAdd(srcMidiNote - 12);
+                tryAdd(srcMidiNote + 7);
+                tryAdd(srcMidiNote + 12);
+                break;
+            case Mode::MkgeeDream:
+                tryAdd(diatonicInterval(srcMidiNote, 4, 7.0f));
+                tryAdd(diatonicInterval(srcMidiNote, 8, 14.0f));
+                break;
+            case Mode::Custom: {
+                if (customIntervals & IntervalSubOct) {
+                    tryAdd(srcMidiNote - 12);
+                }
+                if (customIntervals & IntervalSub5th) {
+                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, -4, -7.0f) : (srcMidiNote - 7));
+                }
+                if (customIntervals & IntervalSub4th) {
+                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, -3, -5.0f) : (srcMidiNote - 5));
+                }
+                if (customIntervals & IntervalThird) {
+                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, 2, 3.5f) : (srcMidiNote + 3));
+                }
+                if (customIntervals & IntervalFourth) {
+                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, 3, 5.0f) : (srcMidiNote + 5));
+                }
+                if (customIntervals & IntervalFifth) {
+                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, 4, 7.0f) : (srcMidiNote + 7));
+                }
+                if (customIntervals & IntervalOctUp) {
+                    tryAdd(srcMidiNote + 12);
+                }
+                if (customIntervals & IntervalNinth) {
+                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, 8, 14.0f) : (srcMidiNote + 14));
+                }
+                break;
+            }
+        }
+        return n;
+    }
+
+private:
+    struct ScaleDef {
+        int len;
+        int pcs[7];
+    };
+
+    static constexpr ScaleDef getScaleDef(Scale s) {
+        switch (s) {
+            case Scale::Major:         return {7, {0, 2, 4, 5, 7, 9, 11}};
+            case Scale::Minor:         return {7, {0, 2, 3, 5, 7, 8, 10}};
+            case Scale::Lydian:        return {7, {0, 2, 4, 6, 7, 9, 11}};
+            case Scale::Dorian:        return {7, {0, 2, 3, 5, 7, 9, 10}};
+            case Scale::Mixolydian:    return {7, {0, 2, 4, 5, 7, 9, 10}};
+            case Scale::PentatonicMaj: return {5, {0, 2, 4, 7, 9, 0, 0}};
+            case Scale::PentatonicMin: return {5, {0, 3, 5, 7, 10, 0, 0}};
+            default:                   return {7, {0, 2, 4, 5, 7, 9, 11}};
+        }
+    }
+
+    /**
+     * Exact diatonic transposition:
+     *   - For 7-note scales: exact degree shift `stepDeg7` (+2 = 3rd, +3 = 4th, +4 = 5th, +8 = 9th, -3 = -4th, -4 = -5th).
+     *   - For 5-note pentatonic scales: nearest in-scale note to `targetSemisPent` (preferring wider interval on ties
+     *     so +3rd never collapses into a dissonant 2nd!).
+     */
+    int diatonicInterval(int midiNote, int stepDeg7, float targetSemisPent) const {
+        const ScaleDef sd = getScaleDef(scale);
+        const int rel = midiNote - keyRoot;
+        const int pc = ((rel % 12) + 12) % 12;
+        const int baseOct = midiNote - pc; // keyRoot + 12 * oct
+
+        if (sd.len == 7) {
+            // Find exact or nearest scale degree for input pitch class
+            int bestDeg = 0;
+            int bestDist = 99;
+            for (int k = 0; k < 7; ++k) {
+                int d = std::abs(pc - sd.pcs[k]);
+                if (d > 6) d = 12 - d;
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestDeg = k;
+                }
+            }
+            // Handle wrap-around near pc=11 when closest scale tone is 0 in next octave
+            int octShift = 0;
+            if (bestDeg == 0 && pc == 11 && sd.pcs[6] < 11) {
+                octShift = 1;
+            }
+            int targetDeg = bestDeg + stepDeg7;
+            while (targetDeg < 0) {
+                targetDeg += 7;
+                --octShift;
+            }
+            while (targetDeg >= 7) {
+                targetDeg -= 7;
+                ++octShift;
+            }
+            return baseOct + octShift * 12 + sd.pcs[targetDeg];
+        }
+
+        // 5-note pentatonic: find in-scale pitch closest to (midiNote + targetSemisPent)
+        const float ideal = static_cast<float>(midiNote) + targetSemisPent;
+        const int centerOct = baseOct + static_cast<int>(std::floor(targetSemisPent / 12.0f)) * 12;
+        int bestPitch = midiNote + static_cast<int>(std::lround(targetSemisPent));
+        float bestErr = 1e9f;
+        for (int oct = -1; oct <= 2; ++oct) {
+            for (int k = 0; k < sd.len; ++k) {
+                const int cand = centerOct + oct * 12 + sd.pcs[k];
+                if (cand == midiNote) continue;
+                if ((targetSemisPent > 0.0f && cand <= midiNote) ||
+                    (targetSemisPent < 0.0f && cand >= midiNote)) {
+                    continue;
+                }
+                const float err = std::abs(static_cast<float>(cand) - ideal);
+                const bool tieBreakWider = (std::abs(err - bestErr) < 1e-4f) &&
+                    (std::abs(cand - midiNote) > std::abs(bestPitch - midiNote));
+                if (err < bestErr - 1e-4f || tieBreakWider) {
+                    bestErr = err;
+                    bestPitch = cand;
+                }
+            }
+        }
+        return bestPitch;
+    }
+
+    struct SrcVoice {
+        bool active{false};
+        int channel{1};
+        int srcNote{60};
+        int srcVel{96};
+        int stringIndex{-1};
+        int numHarm{0};
+        std::array<int, MAX_HARMONY_PER_NOTE> harmNotes{};
+        uint64_t birthOrder{0};
+    };
+
+    int harmonyVelocity(int srcVel) const {
+        const float scaled = static_cast<float>(srcVel) * harmonyVelScale;
+        return std::clamp(static_cast<int>(std::lround(scaled)), 1, 127);
+    }
+
+    template <typename EmitFn>
+    void acquireNote(int ch, int note, int vel, int stringIdx, float pullbackSec,
+                     int sampleOffset, bool isSource, EmitFn&& emit) {
+        const size_t cu = static_cast<size_t>(std::clamp(ch, 1, 16));
+        const size_t nu = static_cast<size_t>(std::clamp(note, 0, 127));
+        const int prevTotal = static_cast<int>(srcRef[cu][nu]) + static_cast<int>(harmRef[cu][nu]);
+
+        if (isSource) {
+            if (prevTotal > 0) {
+                // Clean re-articulation on freshly plucked guitar pitch (maintains exact 1-to-1 NoteOn/NoteOff!)
+                emit(MidiStateMachine::MidiEvent{
+                    MidiStateMachine::EventType::NoteOff, static_cast<int>(cu), static_cast<int>(nu), 0, stringIdx, pullbackSec
+                }, sampleOffset, false);
+            }
+            emit(MidiStateMachine::MidiEvent{
+                MidiStateMachine::EventType::NoteOn, static_cast<int>(cu), static_cast<int>(nu),
+                std::clamp(vel, 1, 127), stringIdx, pullbackSec
+            }, sampleOffset, false);
+            if (srcRef[cu][nu] < 255u) ++srcRef[cu][nu];
+        } else {
+            if (prevTotal == 0) {
+                emit(MidiStateMachine::MidiEvent{
+                    MidiStateMachine::EventType::NoteOn, static_cast<int>(cu), static_cast<int>(nu),
+                    std::clamp(vel, 1, 127), -1, pullbackSec
+                }, sampleOffset, true);
+            }
+            if (harmRef[cu][nu] < 255u) ++harmRef[cu][nu];
+        }
+    }
+
+    template <typename EmitFn>
+    void releaseNote(int ch, int note, int stringIdx, float pullbackSec,
+                     int sampleOffset, bool isSource, EmitFn&& emit) {
+        const size_t cu = static_cast<size_t>(std::clamp(ch, 1, 16));
+        const size_t nu = static_cast<size_t>(std::clamp(note, 0, 127));
+        const int prevTotal = static_cast<int>(srcRef[cu][nu]) + static_cast<int>(harmRef[cu][nu]);
+        if (prevTotal <= 0) return;
+
+        if (isSource) {
+            if (srcRef[cu][nu] > 0u) --srcRef[cu][nu];
+        } else {
+            if (harmRef[cu][nu] > 0u) --harmRef[cu][nu];
+        }
+
+        const int newTotal = static_cast<int>(srcRef[cu][nu]) + static_cast<int>(harmRef[cu][nu]);
+        if (newTotal == 0) {
+            emit(MidiStateMachine::MidiEvent{
+                MidiStateMachine::EventType::NoteOff, static_cast<int>(cu), static_cast<int>(nu),
+                0, isSource ? stringIdx : -1, pullbackSec
+            }, sampleOffset, !isSource);
+        }
+    }
+
+    template <typename EmitFn>
+    void closeSrcVoice(SrcVoice& v, float pullbackSec, int sampleOffset, EmitFn&& emit) {
+        if (!v.active) return;
+        for (int k = 0; k < v.numHarm; ++k) {
+            releaseNote(v.channel, v.harmNotes[static_cast<size_t>(k)], -1, pullbackSec, sampleOffset, false, emit);
+        }
+        releaseNote(v.channel, v.srcNote, v.stringIndex, pullbackSec, sampleOffset, true, emit);
+        v = SrcVoice{};
+    }
+
+    template <typename EmitFn>
+    void reconcileActiveHarmonies(EmitFn&& emit, int sampleOffset) {
+        for (auto& v : srcVoices) {
+            if (!v.active) continue;
+
+            std::array<int, MAX_HARMONY_PER_NOTE> nextHarm{};
+            const int nextN = computeHarmonyPitches(v.srcNote, nextHarm.data(), MAX_HARMONY_PER_NOTE);
+
+            // 1. Release old harmonies that are no longer in the new voicing
+            for (int k = 0; k < v.numHarm; ++k) {
+                const int oldP = v.harmNotes[static_cast<size_t>(k)];
+                bool keep = false;
+                for (int j = 0; j < nextN; ++j) {
+                    if (nextHarm[static_cast<size_t>(j)] == oldP) { keep = true; break; }
+                }
+                if (!keep) {
+                    releaseNote(v.channel, oldP, -1, 0.0f, sampleOffset, false, emit);
+                }
+            }
+
+            // 2. Acquire new harmonies that weren't previously active on this source voice
+            const int hVel = harmonyVelocity(v.srcVel);
+            for (int j = 0; j < nextN; ++j) {
+                const int newP = nextHarm[static_cast<size_t>(j)];
+                bool existed = false;
+                for (int k = 0; k < v.numHarm; ++k) {
+                    if (v.harmNotes[static_cast<size_t>(k)] == newP) { existed = true; break; }
+                }
+                if (!existed) {
+                    acquireNote(v.channel, newP, hVel, -1, 0.0f, sampleOffset, false, emit);
+                }
+            }
+
+            v.numHarm = nextN;
+            v.harmNotes = nextHarm;
+        }
+    }
+
+    int findSlotForNoteOn() const {
+        for (int i = 0; i < MAX_SRC_VOICES; ++i) {
+            if (!srcVoices[static_cast<size_t>(i)].active) return i;
+        }
+        int oldestIdx = 0;
+        uint64_t oldestBirth = UINT64_MAX;
+        for (int i = 0; i < MAX_SRC_VOICES; ++i) {
+            if (srcVoices[static_cast<size_t>(i)].birthOrder < oldestBirth) {
+                oldestBirth = srcVoices[static_cast<size_t>(i)].birthOrder;
+                oldestIdx = i;
+            }
+        }
+        return oldestIdx;
+    }
+
+    template <typename EmitFn>
+    void processSingleEvent(const MidiStateMachine::MidiEvent& ev, int sampleOffset, EmitFn&& emit) {
+        const int ch = std::clamp(ev.channel, 1, 16);
+
+        switch (ev.type) {
+            case MidiStateMachine::EventType::NoteOn: {
+                if (ev.value <= 0) {
+                    // MIDI convention: NoteOn with velocity 0 == NoteOff
+                    MidiStateMachine::MidiEvent offEv = ev;
+                    offEv.type = MidiStateMachine::EventType::NoteOff;
+                    processSingleEvent(offEv, sampleOffset, emit);
+                    return;
+                }
+                const int note = std::clamp(ev.note, 0, 127);
+
+                // If the exact same (ch, note) is already tracked as active, close its previous slot cleanly first
+                for (auto& v : srcVoices) {
+                    if (v.active && v.channel == ch && v.srcNote == note) {
+                        closeSrcVoice(v, ev.pullbackSec, sampleOffset, emit);
+                    }
+                }
+
+                const int slot = findSlotForNoteOn();
+                auto& dst = srcVoices[static_cast<size_t>(slot)];
+                if (dst.active) {
+                    // Voice steal oldest active source slot cleanly (0 stuck notes!)
+                    closeSrcVoice(dst, ev.pullbackSec, sampleOffset, emit);
+                }
+
+                dst.active = true;
+                dst.channel = ch;
+                dst.srcNote = note;
+                dst.srcVel = std::clamp(ev.value, 1, 127);
+                dst.stringIndex = ev.stringIndex;
+                dst.birthOrder = ++birthCounter;
+
+                // Emit original source note
+                acquireNote(ch, note, dst.srcVel, ev.stringIndex, ev.pullbackSec, sampleOffset, true, emit);
+
+                // Compute and emit harmonized notes on the SAME MPE channel (auto pitch-bend/pressure/slide sync!)
+                dst.numHarm = computeHarmonyPitches(note, dst.harmNotes.data(), MAX_HARMONY_PER_NOTE);
+                const int hVel = harmonyVelocity(dst.srcVel);
+                for (int k = 0; k < dst.numHarm; ++k) {
+                    acquireNote(ch, dst.harmNotes[static_cast<size_t>(k)], hVel, -1,
+                                ev.pullbackSec, sampleOffset, false, emit);
+                }
+                break;
+            }
+
+            case MidiStateMachine::EventType::NoteOff: {
+                const int note = std::clamp(ev.note, 0, 127);
+                bool found = false;
+                for (auto& v : srcVoices) {
+                    if (v.active && v.channel == ch && v.srcNote == note) {
+                        closeSrcVoice(v, ev.pullbackSec, sampleOffset, emit);
+                        found = true;
+                    }
+                }
+                if (!found) {
+                    // Pass through unmatched external NoteOff ONLY if we weren't tracking it
+                    // (guards against double-closing refcounted notes)
+                    const size_t cu = static_cast<size_t>(ch);
+                    const size_t nu = static_cast<size_t>(note);
+                    if (srcRef[cu][nu] == 0u && harmRef[cu][nu] == 0u) {
+                        emit(ev, sampleOffset, false);
+                    }
+                }
+                break;
+            }
+
+            case MidiStateMachine::EventType::PitchBend:
+            case MidiStateMachine::EventType::ChannelPressure:
+            case MidiStateMachine::EventType::TimbreCC74:
+                // MPE expression on source channel automatically drives BOTH original & harmonized notes!
+                emit(ev, sampleOffset, false);
+                break;
+        }
+    }
+
+    template <typename EmitFn>
+    void panicImpl(EmitFn&& emit, int sampleOffset) {
+        for (auto& v : srcVoices) {
+            if (v.active) {
+                closeSrcVoice(v, 0.0f, sampleOffset, emit);
+            }
+        }
+        // Final belt-and-suspenders sweep across refcount table (guaranteed 0 stuck notes!)
+        for (int ch = 1; ch <= 16; ++ch) {
+            const size_t cu = static_cast<size_t>(ch);
+            for (int note = 0; note < 128; ++note) {
+                const size_t nu = static_cast<size_t>(note);
+                if (srcRef[cu][nu] > 0u || harmRef[cu][nu] > 0u) {
+                    const bool wasHarmOnly = (srcRef[cu][nu] == 0u);
+                    srcRef[cu][nu] = 0u;
+                    harmRef[cu][nu] = 0u;
+                    emit(MidiStateMachine::MidiEvent{
+                        MidiStateMachine::EventType::NoteOff, ch, note, 0, -1, 0.0f
+                    }, sampleOffset, wasHarmOnly);
+                }
+            }
+        }
+        reconcilePending = false;
+    }
+
+    Mode mode{Mode::Off};
+    Scale scale{Scale::Major};
+    int keyRoot{0};                       // 0 = C .. 11 = B
+    uint16_t customIntervals{IntervalNone};
+    bool snapToScale{true};
+    float harmonyVelScale{0.76f};
+    bool sendToMidiOut{true};
+    bool reconcilePending{false};
+
+    uint64_t birthCounter{0};
+    std::array<SrcVoice, MAX_SRC_VOICES> srcVoices{};
+    std::array<std::array<uint8_t, 128>, 17> srcRef{};
+    std::array<std::array<uint8_t, 128>, 17> harmRef{};
+};
+
+}  // namespace fretmidi

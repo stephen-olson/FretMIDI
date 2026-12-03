@@ -61,14 +61,14 @@ public:
         int maxVoices{6};
         float noiseGateRms{0.0012f};    // ~ -58.4 dBFS (v8..v14 Val-tuned: 0 SilFP + 0 -46dBFS Hum!)
         float releaseGateRms{0.0006f};  // ~ -64.4 dBFS
-        float onsetThresh{0.22f};       // v14 Native Live Val-tuned (decoder_v14_tuned.json)
-        float frameOnThresh{0.69f};     // v14 Native Live Val-tuned (decoder_v14_tuned.json)
+        float onsetThresh{0.24f};       // v15 Native Live Val-tuned
+        float frameOnThresh{0.71f};     // v15 Native Live Val-tuned
         int confirmFrames{1};           // 1-frame crisp confirm once peak-hold onset + fp agree!
         float fastOnsetThresh{0.52f};   // crisp strong pick onset (~3-5ms real-guitar median latency!)
         int lowOnsetHoldFrames{7};      // 41ms causal peak-hold for low/body strings (MIDI <= 55)
         int highOnsetHoldFrames{5};     // 29ms causal peak-hold above MIDI 55
         int lowPitchCutoffMidi{55};     // G3 and below (4 wound/chord-body strings)
-        float legatoFrameThresh{0.90f}; // v8..v14 Val-tuned
+        float legatoFrameThresh{0.90f}; // v8..v15 Val-tuned
         int legatoConfirmFrames{3};
         // Decoder v5/v6: Same-string Hammer-On / Pull-Off fast-path (1:1 with ml/decoder.py)
         float legatoHopoFrameThresh{1.10f};  // >1.0 disables; set <=1.0 (e.g. 0.68) when val-validated
@@ -76,7 +76,7 @@ public:
         int legatoHopoConfirmFrames{2};
         int legatoHopoWindowFrames{5};       // ~29 ms causal transition window
         int legatoHopoMaxInterval{5};        // max 5 semitones H/O & P/O span
-        float frameOffThresh{0.50f};    // v14 Val-tuned
+        float frameOffThresh{0.44f};    // v15 flutter-reopen guard Val-tuned
         float offsetThresh{0.54f};      // Dedicated Offset Head crisp damping release
         float offsetFrameCap{0.55f};
         int offsetHoldFrames{2};
@@ -116,8 +116,8 @@ public:
         float hexAltFreeProb{0.35f};         // v9 Decoder v8 Val-tuned: never auto-steal if another free string has >= this prob
         float hexHandPrior{0.22f};           // v9 Decoder v8: causal left-hand fretboard position EMA prior
         float hexChordSpanPen{0.0f};         // v9 Decoder v8 Val-tuned
-        // Decoder v7.2/v8: Safe anti-self-kill + impossible-fret guard + early-transient glitch replacement
-        int hexForceStealMinAge{10};         // v9 Decoder v8 Val-tuned: prevents killing fresh non-decaying chord strings!
+        // Decoder v7.2/v8/v15: Safe anti-self-kill + impossible-fret guard + early-transient glitch replacement
+        int hexForceStealMinAge{8};          // v15 Val-tuned: faster same-string steals for bluegrass/classical runs!
         float fastFrameOnThresh{1.10f};      // >1.0 disables; <=1.0 enables instantaneous-op strong-attack trigger!
         float fastJointSum{1.12f};           // op[s] + fp[s] joint threshold for instantaneous strong-attack trigger
         int attackHoldFrames{0};             // >0 applies soft frame_off floor during first N attack hops!
@@ -152,8 +152,8 @@ public:
         float articMuteReleaseBoost{0.06f};  // Crisp offset-head assist when ArticHead detects Palm-Mute
         // FretMIDI v13/v14: Val-tuned Co-Strum Chord Completeness & Kalman Dual-Head Params
         float chordStrumFrameDrop{0.04f};
-        float reattackProbThresh{0.38f};     // v14 dedicated Kalman reattack head threshold (Native Live/Studio)
-        float reattackProbCrossBoost{0.06f}; // v14 cross-string bleed margin when 1..2 other strings fire
+        float reattackProbThresh{0.38f};     // v15 dedicated Kalman reattack head threshold (Native Live/Studio)
+        float reattackProbCrossBoost{0.12f}; // v15 forensics-tuned cross-string bleed margin when 1..2 other strings fire
         float ageScale{0.95f};               // v14 sub-hop onset age pullback scale (Native Live 0.95 / Studio 0.80)
         float studioConfirmVetoFp{0.34f};    // v14 Studio 2-hop blip veto threshold (Native Studio 0.24 / Web Studio 0.40)
         std::array<StringMode, 6> stringMode{

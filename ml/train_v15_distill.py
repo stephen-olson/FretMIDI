@@ -103,9 +103,20 @@ def compute_oc_mad_distillation_loss(
     loss_kd_o = (_binary_kl_with_logits(s_ol * inv_T, pt_o_safe) * w_o).sum() / w_o.sum().clamp(min=1.0) * t2
 
     # 3. Dedicated Kalman Re-Attack KL (strictly inside valid sustain/reattack cells retmb > 0.5)
+    #    Forensics kill-shot: clamp cross-string bleed negatives <= 0.012 with 5.0x clean weight
+    #    so sustaining bass/melody strings NEVER double-trigger on fast classical/bluegrass plucks!
+    cross_str_neg_re = hard_masks.get("cross_str_neg", torch.zeros_like(harm_neg_o)) & (retb <= 0.5)
     pt_re = torch.sigmoid(t_reatl * inv_T)
-    pt_re_safe = torch.where((retb <= 0.5) & (pt_re < 0.15), pt_re.clamp(max=0.02), pt_re)
-    w_re = torch.where((retb > 0.5) | (pt_re > 0.35), torch.full_like(pt_re, 3.5), torch.full_like(pt_re, 1.0)) * retmb
+    pt_re_safe = torch.where(
+        cross_str_neg_re | is_sil_chunk,
+        pt_re.clamp(max=0.012),
+        torch.where((retb <= 0.5) & (pt_re < 0.15), pt_re.clamp(max=0.02), pt_re),
+    )
+    w_re = torch.where(
+        cross_str_neg_re,
+        torch.full_like(pt_re, 5.0),
+        torch.where((retb > 0.5) | ((~cross_str_neg_re) & (pt_re > 0.35)), torch.full_like(pt_re, 3.5), torch.full_like(pt_re, 1.0)),
+    ) * retmb
     loss_kd_re = (_binary_kl_with_logits(s_reatl * inv_T, pt_re_safe) * w_re).sum() / w_re.sum().clamp(min=1.0) * t2
 
     # 4. Offset KL (active & release region)

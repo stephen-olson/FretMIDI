@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(FretMIDI VERSION 14.0.0)
+project(FretMIDI VERSION 15.0.0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,11 +42,11 @@ target_sources(FretMIDI PRIVATE
     src/dsp/ModelWeightsBin.cpp
 )
 
-set(FRETMIDI_PRIMARY_BIN "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/titan_v14.fmw")
-set(FRETMIDI_AUX0_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/docs/wasm/fretmidi_browser.fmw")
-set(FRETMIDI_AUX1_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/model_weights_v11.bin")
+set(FRETMIDI_PRIMARY_BIN "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/titan_v15.fmw")
+set(FRETMIDI_AUX0_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/web_v14_aux.fmw")
+set(FRETMIDI_AUX1_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/titan_v15_aux1.fmw")
 set(FRETMIDI_HAS_AUX0 1)
-set(FRETMIDI_HAS_AUX1 0)
+set(FRETMIDI_HAS_AUX1 1)
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ModelWeightsPaths.h"
 "#pragma once
@@ -57,7 +57,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ModelWeightsPaths.h"
 #define FRETMIDI_HAS_AUX1    ${FRETMIDI_HAS_AUX1}
 ")
 set_source_files_properties(src/dsp/ModelWeightsBin.cpp PROPERTIES
-    OBJECT_DEPENDS "${FRETMIDI_PRIMARY_BIN};${FRETMIDI_AUX0_BIN}"
+    OBJECT_DEPENDS "${FRETMIDI_PRIMARY_BIN};${FRETMIDI_AUX0_BIN};${FRETMIDI_AUX1_BIN}"
 )
 
 target_include_directories(FretMIDI PRIVATE

@@ -1,6 +1,9 @@
-// FretMIDI Live WebAssembly AudioWorkletProcessor
-// Runs the exact C++ GuitarMidiEngine + PreviewSynth in real time at 128-sample Web Audio quanta.
+// FretMIDI v15 Live WebAssembly AudioWorkletProcessor
+// Runs the exact C++ SynthBleedCanceller + GuitarMidiEngine + MidiHarmonizer + PreviewSynth
+// in real time at 128-sample Web Audio quanta (zero audio-thread heap allocations in WASM).
 import createFretMIDIWasm from './fretmidi_wasm.js';
+
+const TELEMETRY_FLOATS = 56;
 
 class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -13,9 +16,17 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
     this.telemPtr = 0;
     this.midiPtr = 0;
     this.frameCounter = 0;
-    this.cpuEma = 0.0;
 
     this.port.onmessage = (e) => this._onMessage(e.data);
+  }
+
+  _postTelemetry() {
+    if (!this.ready || !this.mod) return;
+    const outHeap = this.mod.HEAPF32;
+    const tIdx = this.telemPtr >> 2;
+    const snap = new Float32Array(TELEMETRY_FLOATS);
+    snap.set(outHeap.subarray(tIdx, tIdx + TELEMETRY_FLOATS));
+    this.port.postMessage({ type: 'telemetry', data: snap }, [snap.buffer]);
   }
 
   async _onMessage(msg) {
@@ -78,6 +89,31 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
       case 'patchMask':
         this.mod._fm_set_patch_mask(msg.value | 0);
         break;
+      case 'synthMacros':
+        this.mod._fm_set_synth_macros(
+          Number(msg.space ?? 0.58),
+          Number(msg.shimmer ?? 0.45),
+          Number(msg.tone ?? 0.72),
+          Number(msg.drive ?? 0.30),
+          Number(msg.mix ?? 1.0)
+        );
+        break;
+      case 'harmonizer':
+        this.mod._fm_set_harmonizer(
+          (msg.mode ?? 0) | 0,
+          (msg.key ?? 0) | 0,
+          (msg.scale ?? 0) | 0,
+          (msg.customMask ?? 0) | 0,
+          msg.snapToScale ? 1 : 0,
+          Number(msg.mix ?? 0.76)
+        );
+        break;
+      case 'speakerSafe':
+        this.mod._fm_set_speaker_safe(msg.value ? 1 : 0);
+        break;
+      case 'acousticProfile':
+        this.mod._fm_set_acoustic_profile(msg.value ? 1 : 0);
+        break;
       case 'studio':
         this.mod._fm_set_studio(msg.value ? 1 : 0);
         break;
@@ -99,10 +135,12 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
       case 'panic': {
         const nEv = this.mod._fm_panic();
         this._emitMidi(nEv);
+        this._postTelemetry();
         break;
       }
       case 'reset':
         this.mod._fm_reset();
+        this._postTelemetry();
         break;
     }
   }
@@ -139,9 +177,10 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
     const inIdx = this.inPtr >> 2;
 
     if (inCh0 && inCh1) {
-      // Mono sum if stereo interface sends guitar on Ch1 or Ch2
+      // Equal-power mono sum handles both 2-ch USB interfaces (guitar on Ch1 or Ch2)
+      // and dual-mono wireless receivers (e.g. DJI Mic USB-C) without clipping
       for (let i = 0; i < n; ++i) {
-        heapF[inIdx + i] = inCh0[i] + inCh1[i];
+        heapF[inIdx + i] = 0.70710678 * (inCh0[i] + inCh1[i]);
       }
     } else if (inCh0) {
       heapF.set(inCh0, inIdx);
@@ -164,15 +203,12 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
       this._emitMidi(nEv);
     }
 
-    // Stream lightweight 40-float fretboard telemetry IMMEDIATELY on any note event (0-block visual lag!)
-    // plus every 3 blocks (~8 ms / 125 Hz) for ultra-smooth pitch bends & level meter.
+    // Stream lightweight 56-float telemetry IMMEDIATELY on any note event (0-block visual lag!)
+    // plus every 3 blocks (~8 ms / 125 Hz) for ultra-smooth pitch ribbon, bends, meter & ERLE.
     this.frameCounter++;
     if (nEv > 0 || this.frameCounter >= 3) {
       this.frameCounter = 0;
-      const tIdx = this.telemPtr >> 2;
-      const snap = new Float32Array(40);
-      snap.set(outHeap.subarray(tIdx, tIdx + 40));
-      this.port.postMessage({ type: 'telemetry', data: snap }, [snap.buffer]);
+      this._postTelemetry();
     }
 
     return true;

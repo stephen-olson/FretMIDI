@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
     }
     std::array<float, CausalFrontend::N_SEMITONES> glitchF{}, glitchO{};
     glitchF.fill(0.0f); glitchO.fill(0.0f);
-    glitchF[15] = 0.70f; glitchO[15] = 0.44f;  // >= frameOnThresh (0.68), onset in [0.32, fastOnset=0.52)
+    glitchF[15] = 0.73f; glitchO[15] = 0.44f;  // >= frameOnThresh (0.71), onset in [0.24, fastOnset=0.52)
     int glitchEv = sm.processFrame(glitchF.data(), glitchO.data(), allZeroB.data(), 0.20f, evs.data(), 64);
     int glitchOn = 0;
     for (int i = 0; i < glitchEv; ++i) if (evs[i].type == MidiStateMachine::EventType::NoteOn) glitchOn++;
@@ -1332,7 +1332,7 @@ int main(int argc, char** argv) {
             std::cout << "[PASS] Decoder v8 unit tests: 15-zone causal HMM hand tracker & rapid-rise electric legato catcher!\n";
         }
 
-        // 12e. Built-In Zero-Allocation MPE Multi-Layer Studio Synth (Off/Rhodes/LushPad/SubBass/Vangelis/EtherealCat + Multi-Layer)
+        // 12e. Built-In Zero-Allocation MPE Multi-Layer Studio Synth (Off/MkgeeTape/SigurBow/SubOrgan/Vangelis/GlassChoir + Multi-Layer)
         {
             PreviewSynth syn;
             syn.prepare(44100.0);
@@ -1347,14 +1347,14 @@ int main(int argc, char** argv) {
                 std::cerr << "FAIL: PreviewSynth Off patch emitted non-zero audio!\n";
                 return 1;
             }
-            // All 5 individual patches + Vangelis|Cat + All 5 stacked simultaneously must produce bounded finite stereo audio!
+            // All 5 individual patches + Vangelis|GlassChoir + All 5 stacked simultaneously must produce bounded finite stereo audio!
             const uint32_t testMasks[7] = {
-                PreviewSynth::MaskRhodes,
-                PreviewSynth::MaskLushPad,
-                PreviewSynth::MaskSubBass,
+                PreviewSynth::MaskMkgeeTape,
+                PreviewSynth::MaskSigurBow,
+                PreviewSynth::MaskSubOrgan,
                 PreviewSynth::MaskVangelis,
-                PreviewSynth::MaskEtherealCat,
-                PreviewSynth::MaskVangelis | PreviewSynth::MaskEtherealCat,
+                PreviewSynth::MaskGlassChoir,
+                PreviewSynth::MaskVangelis | PreviewSynth::MaskGlassChoir,
                 PreviewSynth::MaskAll,
             };
             for (int mi = 0; mi < 7; ++mi) {
@@ -1396,7 +1396,7 @@ int main(int argc, char** argv) {
                     return 1;
                 }
             }
-            std::cout << "[PASS] Built-In Zero-Alloc Multi-Layer Synth (Rhodes/Pad/Bass/Vangelis/EtherealCat + Multi-Layer + clean release)!\n";
+            std::cout << "[PASS] Built-In Zero-Alloc Multi-Layer Synth (MkgeeTape/SigurBow/SubOrgan/Vangelis/GlassChoir + Multi-Layer + clean release)!\n";
         }
 
         // 12f. FretMIDI v10: 5-Sec "Learn My Guitar" Fingerprint Wizard + GuitarProfile + Articulation-Aware + Studio Mode!
@@ -1720,7 +1720,7 @@ int main(int argc, char** argv) {
                     op[static_cast<size_t>(sOct)] = 0.42f;  // populates oMem[sOct]
                     cp[static_cast<size_t>(3 * sOct + 1)] = 0.85f;
                 } else if (f >= 11) {
-                    fp[static_cast<size_t>(sOct)] = 0.70f;  // passes frameOnThresh (0.69), raw < fund - margin (0.73)
+                    fp[static_cast<size_t>(sOct)] = 0.72f;  // passes frameOnThresh (0.71), raw < fund - margin (0.73)
                     op[static_cast<size_t>(sOct)] = 0.14f;  // raw onset < 0.75 * onsetThresh, oMem holds 0.42!
                     cp[static_cast<size_t>(3 * sOct + 1)] = 0.85f;
                 }

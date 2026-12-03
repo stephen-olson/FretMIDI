@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
     std::string wavPath = argv[1];
     std::string extWeightsPath;
     std::string aux0Path, aux1Path;
-    float aux0W = 0.25f, aux1W = 0.0f;
+    float aux0W = 0.25f, aux1W = 0.35f;
     bool useEmbeddedAux = true;
     bool webPreset = false;
     bool monoMode = false;
@@ -194,8 +194,10 @@ int main(int argc, char** argv) {
         }
         if (AUX_WEIGHTS_1_DATA != nullptr && AUX_WEIGHTS_1_SIZE > 0) {
             engine.loadAuxBrain(1, AUX_WEIGHTS_1_DATA, AUX_WEIGHTS_1_SIZE, aux1W);
+            engine.setEnsembleWeights(0.40f, aux0W, aux1W);
+        } else {
+            engine.setEnsembleWeights(0.75f, aux0W, 0.0f);
         }
-        engine.setEnsembleWeights(0.75f, aux0W, aux1W);
     }
     if (!aux0Path.empty()) {
         std::vector<uint8_t> wb;
@@ -230,9 +232,9 @@ int main(int argc, char** argv) {
         cfg.ageScale = 0.95f;
         cfg.studioConfirmVetoFp = studioMode ? 0.40f : 0.34f;
     } else if (studioMode) {
-        cfg.onsetThresh = 0.26f;
+        cfg.onsetThresh = 0.32f;
         cfg.ageScale = 0.80f;
-        cfg.studioConfirmVetoFp = 0.24f;
+        cfg.studioConfirmVetoFp = 0.36f;
     }
     if (monoMode) { cfg.frameOnThresh = 0.60f; cfg.onsetThresh = 0.30f; }  // Matches mono default
     cfg.noiseGateRms = std::pow(10.0f, gateDb / 20.0f);

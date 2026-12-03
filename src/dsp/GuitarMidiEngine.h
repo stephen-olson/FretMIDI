@@ -111,6 +111,9 @@ public:
     bool isAsyncLiveMode() const { return asyncLiveRequested; }
 
     void setEnsembleWeights(float wPrimary, float wAux0, float wAux1 = 0.0f) {
+        const bool wasLiveRunning = isLiveWorkerActive();
+        stopLiveWorker();
+        stopAuxWorker();
         const float w0 = std::max(0.0f, wPrimary);
         const float w1 = auxLoaded[0] ? std::max(0.0f, wAux0) : 0.0f;
         const float w2 = auxLoaded[1] ? std::max(0.0f, wAux1) : 0.0f;
@@ -120,6 +123,15 @@ public:
             auxWeights[0] = w1 / sum;
             auxWeights[1] = w2 / sum;
         }
+        hasAuxBrains = (auxLoaded[0] && auxWeights[0] > 0.0f) || (auxLoaded[1] && auxWeights[1] > 0.0f);
+        if (hasAuxBrains) {
+            startAuxWorkerIfNeeded();
+        }
+#if !defined(__EMSCRIPTEN__)
+        if (wasLiveRunning && asyncLiveRequested && net.isLoaded()) {
+            startLiveWorkerIfNeeded();
+        }
+#endif
     }
 
     void setParallelEnsemble(bool enable) {
@@ -726,63 +738,82 @@ private:
     std::array<AuxOutBuf, MAX_AUX_BRAINS> auxOut{};
 
 #if !defined(__EMSCRIPTEN__)
-    std::thread auxWorker;
+    std::array<std::thread, MAX_AUX_BRAINS> auxWorkers{};
     std::atomic<uint32_t> auxJobGen{0};
-    std::atomic<uint32_t> auxDoneGen{0};
+    std::array<std::atomic<uint32_t>, MAX_AUX_BRAINS> auxDoneGen{};
     std::atomic<bool> auxStopFlag{false};
     bool auxReqOffset{false};
     bool auxReqHexVel{false};
     bool auxReqArtic{false};
     bool auxReqDualV14{false};
 
+    void runSingleAuxBrain(size_t ku, bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
+        if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) return;
+        auto& bn = auxNets[ku];
+        auto& bo = auxOut[ku];
+        const bool bnDual = hasDualV14 && bn.hasDualHeadV14();
+        bn.step(featBuf.data(), bo.fp.data(), bo.op.data(), bo.cp.data(), true,
+                (hasOffset && bn.hasOffsetHead()) ? bo.offp.data() : nullptr,
+                (hasHexVel && bn.hasHexAndVelHeads()) ? bo.strp.data() : nullptr,
+                (hasHexVel && bn.hasHexAndVelHeads()) ? bo.velp.data() : nullptr,
+                (hasArtic && bn.hasArticHead()) ? bo.artp.data() : nullptr,
+                bnDual ? bo.reattp.data() : nullptr,
+                bnDual ? bo.agep.data() : nullptr);
+    }
+
     void runAuxBrainsInline(bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
         for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
-            const size_t ku = static_cast<size_t>(k);
-            if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) continue;
-            auto& bn = auxNets[ku];
-            auto& bo = auxOut[ku];
-            const bool bnDual = hasDualV14 && bn.hasDualHeadV14();
-            bn.step(featBuf.data(), bo.fp.data(), bo.op.data(), bo.cp.data(), true,
-                    (hasOffset && bn.hasOffsetHead()) ? bo.offp.data() : nullptr,
-                    (hasHexVel && bn.hasHexAndVelHeads()) ? bo.strp.data() : nullptr,
-                    (hasHexVel && bn.hasHexAndVelHeads()) ? bo.velp.data() : nullptr,
-                    (hasArtic && bn.hasArticHead()) ? bo.artp.data() : nullptr,
-                    bnDual ? bo.reattp.data() : nullptr,
-                    bnDual ? bo.agep.data() : nullptr);
+            runSingleAuxBrain(static_cast<size_t>(k), hasOffset, hasHexVel, hasArtic, hasDualV14);
         }
     }
 
+    bool anyAuxWorkerJoinable() const {
+        for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
+            if (auxWorkers[static_cast<size_t>(k)].joinable()) return true;
+        }
+        return false;
+    }
+
     void startAuxWorkerIfNeeded() {
-        if (!hasAuxBrains || !useParallelAux || auxWorker.joinable()) return;
+        if (!hasAuxBrains || !useParallelAux) return;
         auxStopFlag.store(false, std::memory_order_release);
         const uint32_t initSeen = auxJobGen.load(std::memory_order_acquire);
-        auxWorker = std::thread([this, initSeen]() {
+        for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
+            const size_t ku = static_cast<size_t>(k);
+            if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f || auxWorkers[ku].joinable()) continue;
+            auxDoneGen[ku].store(initSeen, std::memory_order_relaxed);
+            auxWorkers[ku] = std::thread([this, ku, initSeen]() {
 #if defined(__APPLE__)
-            pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+                pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
-            uint32_t seen = initSeen;
-            while (true) {
-                uint32_t cur = auxJobGen.load(std::memory_order_acquire);
-                while (cur == seen && !auxStopFlag.load(std::memory_order_acquire)) {
-                    auxJobGen.wait(seen, std::memory_order_acquire);
-                    cur = auxJobGen.load(std::memory_order_acquire);
+                uint32_t seen = initSeen;
+                while (true) {
+                    uint32_t cur = auxJobGen.load(std::memory_order_acquire);
+                    while (cur == seen && !auxStopFlag.load(std::memory_order_acquire)) {
+                        auxJobGen.wait(seen, std::memory_order_acquire);
+                        cur = auxJobGen.load(std::memory_order_acquire);
+                    }
+                    if (auxStopFlag.load(std::memory_order_acquire)) break;
+                    seen = cur;
+                    runSingleAuxBrain(ku, auxReqOffset, auxReqHexVel, auxReqArtic, auxReqDualV14);
+                    auxDoneGen[ku].store(cur, std::memory_order_release);
+                    auxDoneGen[ku].notify_one();
                 }
-                if (auxStopFlag.load(std::memory_order_acquire)) break;
-                seen = cur;
-                runAuxBrainsInline(auxReqOffset, auxReqHexVel, auxReqArtic, auxReqDualV14);
-                auxDoneGen.store(cur, std::memory_order_release);
-                auxDoneGen.notify_one();
-            }
-        });
+            });
+        }
     }
 
     void stopAuxWorker() {
-        if (!auxWorker.joinable()) return;
+        if (!anyAuxWorkerJoinable()) return;
         auxStopFlag.store(true, std::memory_order_release);
         auxJobGen.fetch_add(1, std::memory_order_release);
-        auxJobGen.notify_one();
-        auxWorker.join();
-        auxDoneGen.store(auxJobGen.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        auxJobGen.notify_all();
+        const uint32_t curGen = auxJobGen.load(std::memory_order_relaxed);
+        for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
+            const size_t ku = static_cast<size_t>(k);
+            if (auxWorkers[ku].joinable()) auxWorkers[ku].join();
+            auxDoneGen[ku].store(curGen, std::memory_order_relaxed);
+        }
     }
 #else
     void runAuxBrainsInline(bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
@@ -839,18 +870,18 @@ private:
 
 #if !defined(__EMSCRIPTEN__)
         uint32_t gen = 0;
-        const bool parallel = useParallelAux && auxWorker.joinable();
+        const bool parallel = useParallelAux && anyAuxWorkerJoinable();
         if (parallel) {
             auxReqOffset = hasOffset;
             auxReqHexVel = hasHexVel;
             auxReqArtic = hasArtic;
             auxReqDualV14 = hasDualV14;
             gen = auxJobGen.fetch_add(1, std::memory_order_release) + 1;
-            auxJobGen.notify_one();
+            auxJobGen.notify_all();
         }
 #endif
 
-        // Run Primary Brain (Titan v14 4.4M) concurrently on audio thread!
+        // Run Primary Brain (Titan 4.4M) concurrently on worker thread!
         net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
                  true, hasOffset ? offsetProb.data() : nullptr,
                  hasHexVel ? stringProb.data() : nullptr,
@@ -861,12 +892,20 @@ private:
 
 #if !defined(__EMSCRIPTEN__)
         if (parallel) {
-            // Aux brains typically finish BEFORE Titan -> 0 wait!
-            for (int spin = 0; spin < 256 && auxDoneGen.load(std::memory_order_acquire) != gen; ++spin) {}
-            while (true) {
-                const uint32_t done = auxDoneGen.load(std::memory_order_acquire);
-                if (done == gen) break;
-                auxDoneGen.wait(done, std::memory_order_acquire);
+            // Wait for every active parallel aux brain; run any unthreaded active slot inline as safety fallback
+            for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
+                const size_t ku = static_cast<size_t>(k);
+                if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) continue;
+                if (!auxWorkers[ku].joinable()) {
+                    runSingleAuxBrain(ku, hasOffset, hasHexVel, hasArtic, hasDualV14);
+                    continue;
+                }
+                for (int spin = 0; spin < 256 && auxDoneGen[ku].load(std::memory_order_acquire) != gen; ++spin) {}
+                while (true) {
+                    const uint32_t done = auxDoneGen[ku].load(std::memory_order_acquire);
+                    if (done == gen) break;
+                    auxDoneGen[ku].wait(done, std::memory_order_acquire);
+                }
             }
         } else {
             runAuxBrainsInline(hasOffset, hasHexVel, hasArtic, hasDualV14);
@@ -1135,6 +1174,7 @@ private:
             uint32_t seenCfgGen = initCfgGen;
             uint32_t seenProfGen = initProfGen;
             while (true) {
+                if (liveStopFlag.load(std::memory_order_acquire)) break;
                 const uint32_t seenWake = asyncWakeGen.load(std::memory_order_acquire);
                 uint32_t r = asyncHopReadIdx.load(std::memory_order_relaxed);
                 uint32_t w = asyncHopWriteIdx.load(std::memory_order_acquire);

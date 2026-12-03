@@ -107,11 +107,11 @@ SharedVirtualMpePort& getSharedMpePort() {
 #endif
 
 static const char* kPresetNames[5] = {
-    "Ableton MPE Poly",
-    "Piano / Keys Snap",
-    "Lead Shred Mono",
-    "Tight Rock / Palm-Mute",
-    "Lush Pad + Expression",
+    "Mk.gee Tape",
+    "Sigur Shimmer",
+    "Dream 9th",
+    "Blade Runner",
+    "Acoustic Mic",
 };
 }  // namespace
 
@@ -135,13 +135,25 @@ FretMIDIProcessor::FretMIDIProcessor()
     params.emitPressure  = apvts.getRawParameterValue("emitPressure");
     params.virtualMpeOut     = apvts.getRawParameterValue("virtualMpeOut");
     params.dryThru           = apvts.getRawParameterValue("dryThru");
+    params.speakerSafe       = apvts.getRawParameterValue("speakerSafe");
     params.previewSynthPatch = apvts.getRawParameterValue("previewSynthPatch");
     static constexpr const char* kSynthLayerIds[5] = {
-        "synthRhodes", "synthPad", "synthBass", "synthVangelis", "synthCat"
+        "synthMkgee", "synthSigur", "synthSubOrgan", "synthVangelis", "synthGlassChoir"
     };
     for (int i = 0; i < 5; ++i) {
         params.synthLayer[static_cast<size_t>(i)] = apvts.getRawParameterValue(kSynthLayerIds[i]);
     }
+    params.synthSpace    = apvts.getRawParameterValue("synthSpace");
+    params.synthShimmer  = apvts.getRawParameterValue("synthShimmer");
+    params.synthTone     = apvts.getRawParameterValue("synthTone");
+    params.synthDrive    = apvts.getRawParameterValue("synthDrive");
+    params.synthMix      = apvts.getRawParameterValue("synthMix");
+    params.harmMode      = apvts.getRawParameterValue("harmMode");
+    params.harmKey       = apvts.getRawParameterValue("harmKey");
+    params.harmScale     = apvts.getRawParameterValue("harmScale");
+    params.harmIntervals = apvts.getRawParameterValue("harmIntervals");
+    params.harmSnap      = apvts.getRawParameterValue("harmSnap");
+    params.harmMix       = apvts.getRawParameterValue("harmMix");
     params.inputGainDb       = apvts.getRawParameterValue("inputGainDb");
     params.octaveShift   = apvts.getRawParameterValue("octaveShift");
     params.velocityMode  = apvts.getRawParameterValue("velocityMode");
@@ -161,14 +173,16 @@ FretMIDIProcessor::FretMIDIProcessor()
         engine.loadAuxBrain(0, fretmidi::AUX_WEIGHTS_0_DATA, fretmidi::AUX_WEIGHTS_0_SIZE, 0.25f);
     }
     if (fretmidi::AUX_WEIGHTS_1_DATA != nullptr && fretmidi::AUX_WEIGHTS_1_SIZE > 0) {
-        engine.loadAuxBrain(1, fretmidi::AUX_WEIGHTS_1_DATA, fretmidi::AUX_WEIGHTS_1_SIZE, 0.0f);
+        engine.loadAuxBrain(1, fretmidi::AUX_WEIGHTS_1_DATA, fretmidi::AUX_WEIGHTS_1_SIZE, 0.35f);
+        engine.setEnsembleWeights(0.40f, 0.25f, 0.35f);
+    } else {
+        engine.setEnsembleWeights(0.75f, 0.25f, 0.0f);
     }
-    engine.setEnsembleWeights(0.75f, 0.25f, 0.0f);
     loadGuitarProfileFromDisk();
 
-    if (wrapperType == wrapperType_Standalone) {
-        if (auto* pRh = apvts.getParameter("synthRhodes")) {
-            pRh->setValueNotifyingHost(1.0f);
+    if (wrapperType == wrapperType_Standalone || wrapperType == wrapperType_Undefined) {
+        if (auto* pMk = apvts.getParameter("synthMkgee")) {
+            pMk->setValueNotifyingHost(1.0f);
         }
     }
 
@@ -242,6 +256,84 @@ void FretMIDIProcessor::setStudioMode(bool enabled) {
 
 bool FretMIDIProcessor::isStudioMode() const {
     return params.studioMode != nullptr && params.studioMode->load(std::memory_order_relaxed) > 0.5f;
+}
+
+void FretMIDIProcessor::startMidiRecording() {
+    recResetRequested.store(true, std::memory_order_release);
+    midiRecording.store(true, std::memory_order_release);
+}
+
+void FretMIDIProcessor::stopMidiRecording() {
+    midiRecording.store(false, std::memory_order_release);
+}
+
+bool FretMIDIProcessor::exportRecordedMidiToFile(const juce::File& file) {
+    stopMidiRecording();
+    const int count = std::clamp(recEventCount.load(std::memory_order_acquire), 0, kMaxRecordedEvents);
+    if (count <= 0) return false;
+
+    constexpr int kTPQ = 480;
+    const double sr = std::max(8000.0, recSampleRate.load(std::memory_order_relaxed));
+    const double ticksPerSample = (static_cast<double>(kTPQ) * 2.0) / sr;  // 120 BPM = 2 beats/sec
+
+    juce::MidiMessageSequence seq;
+    seq.addEvent(juce::MidiMessage::tempoMetaEvent(500000), 0.0);
+    seq.addEvent(juce::MidiMessage::textMetaEvent(3, "FretMIDI v15 Take"), 0.0);
+
+    const uint64_t t0 = recEvents[0].sampleTime;
+    std::array<std::array<int, 128>, 17> openCount{};
+    double maxTick = 0.0;
+    int emittedNoteOns = 0;
+
+    for (int i = 0; i < count; ++i) {
+        const auto& ev = recEvents[static_cast<size_t>(i)];
+        const uint64_t dt = (ev.sampleTime >= t0) ? (ev.sampleTime - t0) : 0ull;
+        const double tick = static_cast<double>(dt) * ticksPerSample;
+        const int ch = std::clamp(static_cast<int>(ev.channel), 1, 16);
+        const int note = std::clamp(static_cast<int>(ev.note), 0, 127);
+
+        if (ev.type == 0u && ev.velocity > 0u) {
+            if (openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)] > 0) {
+                seq.addEvent(juce::MidiMessage::noteOff(ch, note), tick);
+                --openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)];
+            }
+            seq.addEvent(juce::MidiMessage::noteOn(ch, note, static_cast<juce::uint8>(ev.velocity)), tick);
+            ++openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)];
+            ++emittedNoteOns;
+            maxTick = std::max(maxTick, tick);
+        } else {
+            if (openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)] > 0) {
+                seq.addEvent(juce::MidiMessage::noteOff(ch, note), tick);
+                --openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)];
+                maxTick = std::max(maxTick, tick);
+            }
+        }
+    }
+    if (emittedNoteOns <= 0) return false;
+
+    const double closeTick = maxTick + 120.0;
+    for (int ch = 1; ch <= 16; ++ch) {
+        for (int note = 0; note < 128; ++note) {
+            while (openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)] > 0) {
+                seq.addEvent(juce::MidiMessage::noteOff(ch, note), closeTick);
+                --openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)];
+            }
+        }
+    }
+
+    seq.sort();
+    seq.updateMatchedPairs();
+
+    juce::MidiFile midiFile;
+    midiFile.setTicksPerQuarterNote(kTPQ);
+    midiFile.addTrack(seq);
+
+    file.getParentDirectory().createDirectory();
+    juce::FileOutputStream fos(file);
+    if (!fos.openedOk()) return false;
+    fos.setPosition(0);
+    fos.truncate();
+    return midiFile.writeTo(fos);
 }
 
 juce::File FretMIDIProcessor::getGuitarProfileFile() {
@@ -321,60 +413,83 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
         }
     };
 
+    auto setSoundscape = [&](bool mkgee, bool sigur, bool subOrg, bool vang, bool glass,
+                             float space, float shimmer, float tone, float drive, float mix,
+                             int hMode, int hKey, int hScale, int hIntervals, bool hSnap, float hMix,
+                             bool spkSafe, int inProf,
+                             int velMode, int pressMode, float gateDb, float sens) {
+        // Synth layers & studio macros
+        setParam("synthMkgee",      mkgee ? 1.0f : 0.0f);
+        setParam("synthSigur",      sigur ? 1.0f : 0.0f);
+        setParam("synthSubOrgan",   subOrg ? 1.0f : 0.0f);
+        setParam("synthVangelis",   vang ? 1.0f : 0.0f);
+        setParam("synthGlassChoir", glass ? 1.0f : 0.0f);
+        setParam("synthSpace",      space);
+        setParam("synthShimmer",    shimmer);
+        setParam("synthTone",       tone);
+        setParam("synthDrive",      drive);
+        setParam("synthMix",        mix);
+
+        // Polyphonic in-key MPE Harmonizer
+        setParam("harmMode",      static_cast<float>(hMode));
+        setParam("harmKey",       static_cast<float>(hKey));
+        setParam("harmScale",     static_cast<float>(hScale));
+        setParam("harmIntervals", static_cast<float>(hIntervals));
+        setParam("harmSnap",      hSnap ? 1.0f : 0.0f);
+        setParam("harmMix",       hMix);
+
+        // Speaker-safe anti-feedback & input profile
+        setParam("speakerSafe",  spkSafe ? 1.0f : 0.0f);
+        if (spkSafe) setParam("dryThru", 0.0f);
+        setParam("inputProfile", static_cast<float>(inProf));
+
+        // Core polyphonic MPE tracking feel
+        setParam("trackingMode", 0.0f);  // Poly (6 Strings)
+        setParam("bendMode",     2.0f);  // MPE
+        setParam("bendRange",    2.0f);  // +/- 48 st
+        setParam("bendDeadzone", 2.0f);  // Smart 18 ct
+        setParam("velocityMode", static_cast<float>(velMode));
+        setParam("emitTimbre",   1.0f);  // MPE Slide CC74 On
+        setParam("emitPressure", static_cast<float>(pressMode));
+        setParam("noiseGateDb",  gateDb);
+        setParam("sensitivity",  sens);
+    };
+
     switch (currentPresetIndex) {
-        case 0:  // Ableton MPE Poly (flagship default)
-            setParam("trackingMode", 0.0f);
-            setParam("bendMode", 2.0f);
-            setParam("bendRange", 2.0f);
-            setParam("bendDeadzone", 2.0f);   // Smart 18 ct
-            setParam("noiseGateDb", -58.5f);  // v8 Apex Val-tuned passive-DI gate (0 -46dBFS hum!)
-            setParam("sensitivity", 0.50f);
-            setParam("velocityMode", 0.0f);   // Natural
-            setParam("emitTimbre", 1.0f);
-            setParam("emitPressure", 0.0f);
+        case 0:  // Mk.gee Tape — warm VG-8 woody cassette baritone synth
+            setSoundscape(true, false, false, false, false,
+                          0.48f, 0.20f, 0.60f, 0.62f, 1.00f,
+                          0, 4, 0, 0, true, 0.72f,
+                          false, 0,
+                          0, 1, -58.5f, 0.50f);
             break;
-        case 1:  // Piano / Keys Snap (zero pitch wobble!)
-            setParam("trackingMode", 0.0f);
-            setParam("bendMode", 0.0f);       // Off (Quantized)
-            setParam("bendDeadzone", 0.0f);
-            setParam("noiseGateDb", -54.0f);
-            setParam("sensitivity", 0.48f);
-            setParam("velocityMode", 1.0f);   // Expressive piano dynamics
-            setParam("emitTimbre", 0.0f);
-            setParam("emitPressure", 0.0f);
+        case 1:  // Sigur Shimmer — bowed guitar + glass choir + open -12/+7/+12 cathedral shimmer
+            setSoundscape(false, true, false, false, true,
+                          0.86f, 0.78f, 0.76f, 0.18f, 1.00f,
+                          6, 4, 0, 97, true, 0.78f,
+                          false, 0,
+                          0, 2, -58.5f, 0.50f);
             break;
-        case 2:  // Lead Shred Mono (instant voice steal + tight expressive bends)
-            setParam("trackingMode", 1.0f);   // Mono
-            setParam("bendMode", 2.0f);
-            setParam("bendRange", 2.0f);
-            setParam("bendDeadzone", 1.0f);   // Tight 12 ct
-            setParam("noiseGateDb", -57.0f);
-            setParam("sensitivity", 0.54f);
-            setParam("velocityMode", 2.0f);   // Punchy lead attack
-            setParam("emitTimbre", 1.0f);
-            setParam("emitPressure", 0.0f);
+        case 2:  // Dream 9th — Mk.gee Tape + Glass Choir + diatonic +5th/+9th ethereal extensions
+            setSoundscape(true, false, false, false, true,
+                          0.72f, 0.62f, 0.70f, 0.42f, 1.00f,
+                          7, 4, 0, 160, true, 0.74f,
+                          false, 0,
+                          1, 1, -58.5f, 0.50f);
             break;
-        case 3:  // Tight Rock / Palm-Mute
-            setParam("trackingMode", 0.0f);
-            setParam("bendMode", 2.0f);
-            setParam("bendRange", 2.0f);
-            setParam("bendDeadzone", 3.0f);   // Firm 25 ct
-            setParam("noiseGateDb", -48.0f);
-            setParam("sensitivity", 0.45f);
-            setParam("velocityMode", 2.0f);   // Punchy rock riffing
-            setParam("emitTimbre", 0.0f);
-            setParam("emitPressure", 0.0f);
+        case 3:  // Blade Runner — Sub Organ + Vangelis CS-80 brass swell + E minor diatonic 5th
+            setSoundscape(false, false, true, true, false,
+                          0.78f, 0.25f, 0.68f, 0.36f, 1.00f,
+                          2, 4, 1, 32, true, 0.68f,
+                          false, 0,
+                          2, 2, -57.0f, 0.50f);
             break;
-        case 4:  // Lush Pad + Expression (MPE Slide + Bow Swell Pressure!)
-            setParam("trackingMode", 0.0f);
-            setParam("bendMode", 2.0f);
-            setParam("bendRange", 2.0f);
-            setParam("bendDeadzone", 2.0f);   // Smart 18 ct
-            setParam("noiseGateDb", -58.5f);
-            setParam("sensitivity", 0.56f);
-            setParam("velocityMode", 0.0f);   // Natural swell
-            setParam("emitTimbre", 1.0f);
-            setParam("emitPressure", 2.0f);   // Bow Swell orchestral aftertouch!
+        case 4:  // Acoustic Mic — Speaker-Safe Anti-Feedback + Acoustic profile + Mk.gee/Sigur Octave Halo
+            setSoundscape(true, true, false, false, false,
+                          0.56f, 0.42f, 0.66f, 0.24f, 0.85f,
+                          3, 4, 0, 64, true, 0.58f,
+                          true, 2,
+                          1, 1, -54.0f, 0.50f);
             break;
     }
 }
@@ -426,20 +541,58 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretMIDIProcessor::createPar
     p.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{"dryThru", 1}, "Dry Guitar Thru", false));
 
+    p.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{"speakerSafe", 1}, "Anti-Feedback (Speaker Safe)", false));
+
     p.push_back(std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID{"previewSynthPatch", 1}, "Built-In Synth",
-        juce::StringArray{"Off (MIDI Only)", "Warm Rhodes", "Lush Pad", "Sub Bass", "Vangelis", "Ethereal Cat"}, 0));
+        juce::StringArray{"Off (MIDI Only)", "Mk.gee Tape", "Sigur Bow", "Sub Organ", "Vangelis", "Glass Choir"}, 0));
 
     p.push_back(std::make_unique<juce::AudioParameterBool>(
-        juce::ParameterID{"synthRhodes", 1}, "Synth: Warm Rhodes", false));
+        juce::ParameterID{"synthMkgee", 1}, "Synth: Mk.gee Tape", false));
     p.push_back(std::make_unique<juce::AudioParameterBool>(
-        juce::ParameterID{"synthPad", 1}, "Synth: Lush Pad", false));
+        juce::ParameterID{"synthSigur", 1}, "Synth: Sigur Bow", false));
     p.push_back(std::make_unique<juce::AudioParameterBool>(
-        juce::ParameterID{"synthBass", 1}, "Synth: Sub Bass", false));
+        juce::ParameterID{"synthSubOrgan", 1}, "Synth: Sub Organ", false));
     p.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{"synthVangelis", 1}, "Synth: Vangelis", false));
     p.push_back(std::make_unique<juce::AudioParameterBool>(
-        juce::ParameterID{"synthCat", 1}, "Synth: Ethereal Cat", false));
+        juce::ParameterID{"synthGlassChoir", 1}, "Synth: Glass Choir", false));
+
+    // FretMIDI v15 Ethereal Synth Macros
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthSpace", 1}, "Synth Space",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.58f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthShimmer", 1}, "Synth Shimmer",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.45f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthTone", 1}, "Synth Tone",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.72f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthDrive", 1}, "Synth Tape Drive",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.30f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthMix", 1}, "Synth Mix",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 1.00f));
+
+    // FretMIDI v15 Zero-Latency Polyphonic In-Key MPE Harmonizer
+    p.push_back(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID{"harmMode", 1}, "Harmonizer Mode",
+        juce::StringArray{"Off", "3rd", "5th", "Oct Halo", "Power 5th", "Triad", "Sigur Open", "Mk.gee Dream", "Custom"}, 0));
+    p.push_back(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID{"harmKey", 1}, "Harmonizer Key",
+        juce::StringArray{"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"}, 4));
+    p.push_back(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID{"harmScale", 1}, "Harmonizer Scale",
+        juce::StringArray{"Major", "Minor", "Lydian", "Dorian", "Mixolydian", "Pent Maj", "Pent Min"}, 0));
+    p.push_back(std::make_unique<juce::AudioParameterInt>(
+        juce::ParameterID{"harmIntervals", 1}, "Harmonizer Intervals", 0, 255, 0));
+    p.push_back(std::make_unique<juce::AudioParameterBool>(
+        juce::ParameterID{"harmSnap", 1}, "Harmonizer Snap To Key", true));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"harmMix", 1}, "Harmonizer Mix",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.76f));
 
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"inputGainDb", 1}, "Input Gain (dB)",
@@ -508,7 +661,10 @@ void FretMIDIProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
         });
     }
 #endif
+    harmonizer.reset();
     previewSynth.prepare(sampleRate);
+    bleedCanceller.prepare(sampleRate);
+    bleedCanceller.setAggressiveness(0.45f);
     calibrator.reset();
     smoothedInputGain = juce::Decibels::decibelsToGain(apvts.getRawParameterValue("inputGainDb")->load());
     midiSustainPedalDown = false;
@@ -524,7 +680,9 @@ void FretMIDIProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
 void FretMIDIProcessor::releaseResources() {
     engine.setAsyncLiveMode(false);
     engine.reset();
+    harmonizer.reset();
     previewSynth.reset();
+    bleedCanceller.reset();
     calibrator.reset();
     midiSustainPedalDown = false;
     wasTunerMode = false;
@@ -533,6 +691,11 @@ void FretMIDIProcessor::releaseResources() {
         uv.latched.store(false, std::memory_order_relaxed);
         uv.stringIndex.store(-1, std::memory_order_relaxed);
     }
+    uiHarmCount.store(0, std::memory_order_relaxed);
+    for (auto& hn : uiHarmNotes) hn.store(-1, std::memory_order_relaxed);
+    uiBleedErleDb.store(0.0f, std::memory_order_relaxed);
+    uiBleedDelayLocked.store(false, std::memory_order_relaxed);
+    uiSynthActiveVoices.store(0, std::memory_order_relaxed);
     uiBassOctActive.store(false, std::memory_order_relaxed);
     uiTunerDetected.store(false, std::memory_order_relaxed);
     uiInputRms.store(0.0f, std::memory_order_relaxed);
@@ -563,17 +726,17 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     const bool studio = isStudioMode();
     float sens = params.sensitivity->load(std::memory_order_relaxed);
     float delta = (0.50f - sens) * 0.28f;
-    cfg.onsetThresh = std::clamp((studio ? 0.26f : 0.22f) + delta, 0.14f, 0.78f);
-    cfg.frameOnThresh = std::clamp((cfg.monoMode ? 0.60f : 0.69f) + delta, 0.30f, 0.90f);
-    cfg.frameOffThresh = std::clamp(0.50f + delta * 0.5f, 0.22f, 0.68f);
+    cfg.onsetThresh = std::clamp((studio ? 0.32f : 0.24f) + delta, 0.14f, 0.78f);
+    cfg.frameOnThresh = std::clamp((cfg.monoMode ? 0.60f : 0.71f) + delta, 0.30f, 0.90f);
+    cfg.frameOffThresh = std::clamp(0.44f + delta * 0.5f, 0.22f, 0.68f);
     cfg.offsetThresh = std::clamp(0.54f + delta * 0.4f, 0.42f, 0.90f);
     cfg.fastOnsetThresh = std::clamp(0.52f + delta * 0.7f, 0.30f, 0.86f);
     cfg.legatoFrameThresh = std::clamp(0.90f + delta * 0.6f, 0.60f, 0.98f);
     cfg.reattackThresh = std::clamp(0.48f + delta * 0.8f, 0.28f, 0.86f);
     cfg.reattackProbThresh = std::clamp(0.38f + delta * 0.8f, 0.20f, 0.82f);
-    cfg.reattackProbCrossBoost = 0.06f;
+    cfg.reattackProbCrossBoost = 0.12f;
     cfg.ageScale = studio ? 0.80f : 0.95f;
-    cfg.studioConfirmVetoFp = studio ? 0.24f : 0.34f;
+    cfg.studioConfirmVetoFp = studio ? 0.36f : 0.34f;
     cfg.reattackValleyDelta = 0.0f;
     cfg.reattackArmThresh = 0.16f;
     cfg.reattackArmRatio = 0.0f;
@@ -598,7 +761,7 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.hexAltFreeProb = 0.35f;
     cfg.hexHandPrior = 0.22f;
     cfg.hexChordSpanPen = 0.0f;
-    cfg.hexForceStealMinAge = 10;
+    cfg.hexForceStealMinAge = 8;
     cfg.fastFrameOnThresh = 1.10f;
     cfg.fastJointSum = 1.12f;
     cfg.attackHoldFrames = 0;
@@ -632,7 +795,7 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     // Input Profile tuning (0 = Clean DI, 1 = Crunch / Overdrive, 2 = Acoustic / Piezo)
     cfg.harmonicGhostMargin = 0.46f;
     cfg.hexAltFreeProb = 0.35f;
-    cfg.hexForceStealMinAge = 10;
+    cfg.hexForceStealMinAge = 8;
     cfg.rapidRiseFrameThresh = 0.72f;
     cfg.rapidRiseDelta = 0.48f;
     cfg.rapidRiseOnsetMin = 0.08f;
@@ -648,9 +811,11 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
         cfg.releaseGateRms = std::min(cfg.noiseGateRms * 0.90f, cfg.releaseGateRms * 1.26f);
         cfg.onsetThresh = std::clamp(cfg.onsetThresh + 0.03f, 0.16f, 0.80f);
     } else if (profileIdx == 2) {
-        // Acoustic/Piezo: gentler fingerstyle hammer-ons + body-thump re-attack guard
+        // Acoustic/Piezo (Classical & Bluegrass Fingerstyle): forensics-verified cross-string bleed guard
+        // + lower frameOff flutter threshold + gentler fingerstyle hammer-ons!
         cfg.legatoFrameThresh = std::clamp(cfg.legatoFrameThresh - 0.05f, 0.54f, 0.98f);
-        cfg.crossStrReattackBoost = 0.08f;
+        cfg.reattackProbCrossBoost = 0.20f;
+        cfg.frameOffThresh = std::clamp(cfg.frameOffThresh - 0.02f, 0.22f, 0.68f);
     }
 
     int bendModeIdx = static_cast<int>(params.bendMode->load(std::memory_order_relaxed));
@@ -692,6 +857,7 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     }
 
     engine.setConfig(cfg);
+
     uint32_t synthMask = 0u;
     for (int i = 0; i < 5; ++i) {
         if (params.synthLayer[static_cast<size_t>(i)] != nullptr &&
@@ -701,6 +867,31 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     }
     previewSynth.setPatchMask(synthMask);
     previewSynth.setPitchBendRange(cfg.pitchBendRange);
+    if (params.synthSpace != nullptr)   previewSynth.setSpaceAmount(params.synthSpace->load(std::memory_order_relaxed));
+    if (params.synthShimmer != nullptr) previewSynth.setShimmerAmount(params.synthShimmer->load(std::memory_order_relaxed));
+    if (params.synthTone != nullptr)    previewSynth.setToneCutoff(params.synthTone->load(std::memory_order_relaxed));
+    if (params.synthDrive != nullptr)   previewSynth.setDriveAmount(params.synthDrive->load(std::memory_order_relaxed));
+    if (params.synthMix != nullptr)     previewSynth.setMasterMix(params.synthMix->load(std::memory_order_relaxed));
+
+    // FretMIDI v15 Polyphonic In-Key MPE Harmonizer
+    const int hMode = params.harmMode ? std::clamp(static_cast<int>(params.harmMode->load(std::memory_order_relaxed)), 0, 8) : 0;
+    const int hKey  = params.harmKey ? std::clamp(static_cast<int>(params.harmKey->load(std::memory_order_relaxed)), 0, 11) : 4;
+    const int hSc   = params.harmScale ? std::clamp(static_cast<int>(params.harmScale->load(std::memory_order_relaxed)), 0, 6) : 0;
+    const uint16_t hMask = params.harmIntervals
+        ? static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(params.harmIntervals->load(std::memory_order_relaxed))), 0, 255))
+        : 0u;
+    const bool hSnap = params.harmSnap ? (params.harmSnap->load(std::memory_order_relaxed) > 0.5f) : true;
+    const float hMix = params.harmMix ? params.harmMix->load(std::memory_order_relaxed) : 0.76f;
+    harmonizer.setMode(static_cast<fretmidi::MidiHarmonizer::Mode>(hMode));
+    harmonizer.setKey(hKey);
+    harmonizer.setScale(static_cast<fretmidi::MidiHarmonizer::Scale>(hSc));
+    harmonizer.setCustomIntervals(hMask);
+    harmonizer.setSnapToScale(hSnap);
+    harmonizer.setHarmonyMix(hMix);
+
+    // FretMIDI v15 Speaker-Safe Anti-Feedback NLMS Canceller
+    const bool spkSafe = params.speakerSafe != nullptr && (params.speakerSafe->load(std::memory_order_relaxed) > 0.5f);
+    bleedCanceller.setEnabled(spkSafe);
 }
 
 void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
@@ -730,6 +921,14 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     wasPlaying = isPlayingNow;
 
     const bool sendToVirtualMpe = (params.virtualMpeOut->load(std::memory_order_relaxed) > 0.5f);
+    const bool recActive = midiRecording.load(std::memory_order_acquire);
+    if (recResetRequested.exchange(false, std::memory_order_acquire) || (!wasMidiRecording && recActive)) {
+        recSampleCursor = 0;
+        recEventCount.store(0, std::memory_order_release);
+        recNoteOnCount.store(0, std::memory_order_release);
+        recSampleRate.store(lastSampleRate > 0.0 ? lastSampleRate : 48000.0, std::memory_order_relaxed);
+    }
+    wasMidiRecording = recActive;
 #if JUCE_MAC
     std::array<SharedVirtualMpePort::RawMidiMsg, fretmidi::GuitarMidiEngine::MAX_OUT_EVENTS + 32> mpeBatch{};
     int mpeBatchCount = 0;
@@ -759,6 +958,22 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             : 0;
         const int adjOffset = std::max(0, te.sampleOffset - pullbackSmp);
         midiMessages.addEvent(msg, adjOffset);
+        if (recActive && (te.ev.type == fretmidi::MidiStateMachine::EventType::NoteOn ||
+                          te.ev.type == fretmidi::MidiStateMachine::EventType::NoteOff)) {
+            const int idx = recEventCount.load(std::memory_order_relaxed);
+            if (idx < kMaxRecordedEvents) {
+                auto& dst = recEvents[static_cast<size_t>(idx)];
+                dst.sampleTime = recSampleCursor + static_cast<uint64_t>(adjOffset);
+                dst.type = (te.ev.type == fretmidi::MidiStateMachine::EventType::NoteOn) ? 0u : 1u;
+                dst.channel = static_cast<uint8_t>(std::clamp(te.ev.channel, 1, 16));
+                dst.note = static_cast<uint8_t>(std::clamp(te.ev.note, 0, 127));
+                dst.velocity = static_cast<uint8_t>(std::clamp(te.ev.value, 0, 127));
+                recEventCount.store(idx + 1, std::memory_order_release);
+                if (dst.type == 0u && dst.velocity > 0u) {
+                    recNoteOnCount.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        }
 #if JUCE_MAC
         if (sendToVirtualMpe && mpeBatchCount < static_cast<int>(mpeBatch.size())) {
             const int sz = msg.getRawDataSize();
@@ -784,12 +999,19 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     if (panicRequested.exchange(false, std::memory_order_acquire) || transportStopped || tunerRisingEdge || learnRisingEdge) {
         midiSustainPedalDown = false;
         previewSynth.allNotesOff();
-        int nOff = engine.panicAllNotesOff(eventScratch.data(), static_cast<int>(eventScratch.size()));
-        for (int i = 0; i < nOff; ++i) emitToOutputs(eventScratch[i]);
+        const int nRawOff = engine.panicAllNotesOff(eventScratch.data(), static_cast<int>(eventScratch.size()));
+        int nOff = harmonizer.processEvents(eventScratch.data(), nRawOff,
+                                            harmEventScratch.data(), static_cast<int>(harmEventScratch.size()));
+        if (nOff < static_cast<int>(harmEventScratch.size())) {
+            nOff += harmonizer.panic(harmEventScratch.data() + nOff,
+                                     static_cast<int>(harmEventScratch.size()) - nOff, 0);
+        }
+        for (int i = 0; i < nOff; ++i) emitToOutputs(harmEventScratch[static_cast<size_t>(i)]);
         if (tunerRisingEdge) engine.resetTunerState();
     }
     if (tunerFallingEdge || learnFallingEdge) {
         engine.resetMidiStateMachine();
+        harmonizer.reset();
         uiTunerDetected.store(false, std::memory_order_relaxed);
     }
 
@@ -838,6 +1060,8 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         uiInputPeak.store(blockPeak, std::memory_order_relaxed);
     }
 
+    const bool speakerSafe = params.speakerSafe != nullptr && (params.speakerSafe->load(std::memory_order_relaxed) > 0.5f);
+
     int nBlockEvents = 0;
     if (curLearn) {
         engine.processBlockLearnGuitar(monoInput.data(), nProc, learnWizard);
@@ -850,40 +1074,82 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         uiTunerFreqHz.store(tr.freqHz, std::memory_order_relaxed);
         uiTunerConfidence.store(tr.confidence, std::memory_order_relaxed);
     } else {
+        // Pattern B Step 1: Cancel speaker synth bleed from mic BEFORE neural tracking (bit-exact passthrough when off!)
+        if (speakerSafe) {
+            bleedCanceller.processMicBlock(monoInput.data(), nProc);
+        }
         engine.ensureLiveWorkerStarted();
-        nBlockEvents = engine.processBlock(monoInput.data(), nProc, eventScratch.data(),
-                                           static_cast<int>(eventScratch.size()));
-        for (int i = 0; i < nBlockEvents; ++i) emitToOutputs(eventScratch[i]);
+        const int nRawEvents = engine.processBlock(monoInput.data(), nProc, eventScratch.data(),
+                                                   static_cast<int>(eventScratch.size()));
+        nBlockEvents = harmonizer.processEvents(eventScratch.data(), nRawEvents,
+                                                harmEventScratch.data(), static_cast<int>(harmEventScratch.size()));
+        for (int i = 0; i < nBlockEvents; ++i) emitToOutputs(harmEventScratch[static_cast<size_t>(i)]);
     }
 #if JUCE_MAC
     if (sendToVirtualMpe && mpeBatchCount > 0) {
         getSharedMpePort().sendBatchAudioThreadSafe(mpeBatch.data(), mpeBatchCount);
     }
 #endif
+    if (recActive) {
+        recSampleCursor += static_cast<uint64_t>(std::max(0, numSamples));
+    }
 
-    const bool dryThru = (params.dryThru->load(std::memory_order_relaxed) > 0.5f);
-    if (!dryThru) {
-        buffer.clear();
-    } else {
-        for (int ch = numInCh; ch < numOutCh; ++ch) buffer.clear(ch, 0, numSamples);
+    // Speaker-Safe Anti-Feedback mode forces dryThru = false so mic + speaker playback never howls!
+    const bool dryThru = !speakerSafe && (params.dryThru->load(std::memory_order_relaxed) > 0.5f);
+    const bool synthOn = previewSynth.isEnabled();
+    buffer.clear();
+    if (dryThru && numOutCh >= 1) {
+        // Write centered mono dry guitar to both L & R (fixes Left-ear-only on stereo USB interfaces)
+        // and trim dry level when layering with PreviewSynth for clean headroom (0 allocs!).
+        const float dryScale = synthOn ? 0.65f : 1.0f;
+        float* outL = buffer.getWritePointer(0);
+        float* outR = (numOutCh >= 2) ? buffer.getWritePointer(1) : nullptr;
+        for (int i = 0; i < nProc; ++i) {
+            const float d = rawMonoInput[static_cast<size_t>(i)] * dryScale;
+            outL[i] = d;
+            if (outR != nullptr) outR[i] = d;
+        }
     }
 
     // Built-in Zero-Latency MPE Multi-Layer Studio Synth (sample-accurate event interleaving, 0 allocs!)
-    if (previewSynth.isEnabled() && numOutCh >= 1) {
+    if (synthOn && numOutCh >= 1) {
         float* outL = buffer.getWritePointer(0);
         float* outR = (numOutCh >= 2) ? buffer.getWritePointer(1) : nullptr;
         int curSamp = 0;
         for (int i = 0; i < nBlockEvents; ++i) {
-            const int evSamp = std::clamp(eventScratch[static_cast<size_t>(i)].sampleOffset, curSamp, numSamples);
+            const int evSamp = std::clamp(harmEventScratch[static_cast<size_t>(i)].sampleOffset, curSamp, numSamples);
             if (evSamp > curSamp) {
                 previewSynth.renderAndAdd(outL + curSamp, outR ? (outR + curSamp) : nullptr, evSamp - curSamp);
                 curSamp = evSamp;
             }
-            previewSynth.handleMidiEvent(eventScratch[static_cast<size_t>(i)].ev);
+            previewSynth.handleMidiEvent(harmEventScratch[static_cast<size_t>(i)].ev);
         }
         if (curSamp < numSamples) {
             previewSynth.renderAndAdd(outL + curSamp, outR ? (outR + curSamp) : nullptr, numSamples - curSamp);
         }
+    }
+
+    // Transparent master soft-clip ceiling: bit-exact linear below 0.85 (-1.4 dBFS), smoothly caps at +/-0.98
+    if ((dryThru || synthOn) && numOutCh >= 1) {
+        auto softLimit = [](float x) noexcept -> float {
+            const float ax = std::abs(x);
+            if (ax <= 0.85f) return x;
+            const float lim = 0.85f + 0.13f * std::tanh((ax - 0.85f) * (1.0f / 0.13f));
+            return (x < 0.0f) ? -lim : lim;
+        };
+        float* outL = buffer.getWritePointer(0);
+        float* outR = (numOutCh >= 2) ? buffer.getWritePointer(1) : nullptr;
+        for (int i = 0; i < numSamples; ++i) {
+            outL[i] = softLimit(outL[i]);
+            if (outR != nullptr) outR[i] = softLimit(outR[i]);
+        }
+    }
+
+    // Pattern B Step 2: Push exact rendered speaker synth output as NLMS anti-feedback reference
+    if (speakerSafe && !curLearn && !curTuner && numOutCh >= 1) {
+        const float* outL = buffer.getReadPointer(0);
+        const float* outR = (numOutCh >= 2) ? buffer.getReadPointer(1) : nullptr;
+        bleedCanceller.pushSynthReference(outL, outR, nProc);
     }
 
     if (curTuner || curLearn) {
@@ -893,6 +1159,8 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             uv.stringIndex.store(-1, std::memory_order_relaxed);
             uv.articulation.store(0, std::memory_order_relaxed);
         }
+        uiHarmCount.store(0, std::memory_order_relaxed);
+        for (auto& hn : uiHarmNotes) hn.store(-1, std::memory_order_relaxed);
         uiBassOctActive.store(false, std::memory_order_relaxed);
     } else {
         auto snap = engine.getActiveVoices();
@@ -908,11 +1176,21 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             uiVoices[i].stringIndex.store(snap[i].stringIndex, std::memory_order_relaxed);
             uiVoices[i].articulation.store(snap[i].articulation, std::memory_order_relaxed);
         }
+        int harmBuf[fretmidi::MidiHarmonizer::MAX_REPORTED_NOTES]{};
+        const int hCnt = harmonizer.getActiveHarmonyNotes(harmBuf, fretmidi::MidiHarmonizer::MAX_REPORTED_NOTES);
+        for (int i = 0; i < fretmidi::MidiHarmonizer::MAX_REPORTED_NOTES; ++i) {
+            uiHarmNotes[static_cast<size_t>(i)].store((i < hCnt) ? harmBuf[i] : -1, std::memory_order_relaxed);
+        }
+        uiHarmCount.store(hCnt, std::memory_order_release);
+
         auto bassSnap = engine.getBassOctaveSnapshot();
         uiBassOctActive.store(bassSnap.active, std::memory_order_relaxed);
         uiBassOctMidi.store(bassSnap.emittedMidiNote, std::memory_order_relaxed);
         uiBassOctChannel.store(bassSnap.channel, std::memory_order_relaxed);
     }
+    uiBleedErleDb.store(bleedCanceller.getLastEchoReductionDb(), std::memory_order_relaxed);
+    uiBleedDelayLocked.store(bleedCanceller.isDelayLocked(), std::memory_order_relaxed);
+    uiSynthActiveVoices.store(previewSynth.getActiveVoiceCount(), std::memory_order_relaxed);
     uiBrightness.store(engine.getLastBrightness(), std::memory_order_relaxed);
 
     const auto elapsedUs = std::chrono::duration<double, std::micro>(
@@ -939,6 +1217,18 @@ FretMIDIProcessor::getVoiceTelemetry() const {
         out[i].articulation = uiVoices[i].articulation.load(std::memory_order_relaxed);
     }
     return out;
+}
+
+int FretMIDIProcessor::getActiveHarmonyNotes(int* outNotes, int maxN) const {
+    if (!outNotes || maxN <= 0) return 0;
+    const int cnt = std::clamp(uiHarmCount.load(std::memory_order_acquire), 0,
+                               std::min(maxN, fretmidi::MidiHarmonizer::MAX_REPORTED_NOTES));
+    int written = 0;
+    for (int i = 0; i < cnt; ++i) {
+        const int n = uiHarmNotes[static_cast<size_t>(i)].load(std::memory_order_relaxed);
+        if (n >= 0 && n < 128) outNotes[written++] = n;
+    }
+    return written;
 }
 
 FretMIDIProcessor::TunerUI FretMIDIProcessor::getTunerTelemetry() const {
@@ -1006,10 +1296,10 @@ void FretMIDIProcessor::setStateInformation(const void* data, int sizeInBytes) {
             xml->removeChildElement(gp, true);
         }
         apvts.replaceState(juce::ValueTree::fromXml(*xml));
-        // Migrate legacy single-patch states cleanly onto the new multi-layer synth switches
+        // Migrate legacy single-patch states cleanly onto the v15 multi-layer synth switches
         bool anyLayer = false;
         static constexpr const char* kSynthIds[5] = {
-            "synthRhodes", "synthPad", "synthBass", "synthVangelis", "synthCat"
+            "synthMkgee", "synthSigur", "synthSubOrgan", "synthVangelis", "synthGlassChoir"
         };
         for (int i = 0; i < 5; ++i) {
             if (*apvts.getRawParameterValue(kSynthIds[i]) > 0.5f) anyLayer = true;

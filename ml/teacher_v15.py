@@ -815,8 +815,8 @@ def compute_v14_hard_losses(
         ohem_f = ((neg_f_scores >= thr_f) & (ftb < 0.5)).float()
         ohem_o = ((neg_o_scores >= thr_o) & (o_t_near < 0.05)).float()
 
-    extra_neg_f = 5.4 * up_oct_f + 4.0 * sub_oct_f + 2.9 * adj_neg_f + 1.15 * fif_neg_f + 0.88 * post_offset_tail_f + 1.45 * ohem_f
-    extra_neg_o = 4.8 * up_oct_o + 3.6 * sub_oct_o + 2.5 * adj_neg_o + 1.05 * fif_neg_o + 2.0 * sustain_non_onset + 2.6 * cross_str_neg + 1.50 * ohem_o
+    extra_neg_f = 5.4 * up_oct_f + 5.4 * sub_oct_f + 2.9 * adj_neg_f + 1.15 * fif_neg_f + 0.88 * post_offset_tail_f + 1.45 * ohem_f
+    extra_neg_o = 4.8 * up_oct_o + 4.8 * sub_oct_o + 2.5 * adj_neg_o + 1.05 * fif_neg_o + 2.0 * sustain_non_onset + 3.2 * cross_str_neg + 1.50 * ohem_o
 
     fl32, ol32, cl32, offl32 = fl.float(), ol.float(), cl.float(), offl.float()
     pre_fl32, pre_ol32, reatl32, agel32 = pre_fl.float(), pre_ol.float(), reatl.float(), agel.float()
@@ -858,7 +858,7 @@ def compute_v14_hard_losses(
             ohem_re = ((neg_scores_re >= thr_re) & is_neg_re).float()
     else:
         ohem_re = torch.zeros_like(retb)
-    pos_w_re = torch.where(is_pos_re, reatl32.new_full((), 8.0), 1.0 + 4.0 * cross_str_neg + 4.0 * ohem_re)
+    pos_w_re = torch.where(is_pos_re, reatl32.new_full((), 8.0), 1.0 + 9.0 * cross_str_neg + 4.0 * ohem_re)
     loss_reatt = (bce_re * ((1.0 - pt_re) ** 1.5) * pos_w_re * retmb).sum() / retmb.sum().clamp(min=1.0)
 
     am_sum = agemb.sum()
@@ -874,6 +874,7 @@ def compute_v14_hard_losses(
     masks = {
         "harm_neg_f": (up_oct_f > 0.5) | (sub_oct_f > 0.5) | (adj_neg_f > 0.5) | (fif_neg_f > 0.5),
         "harm_neg_o": (up_oct_o > 0.5) | (sub_oct_o > 0.5) | (adj_neg_o > 0.5) | (fif_neg_o > 0.5),
+        "cross_str_neg": (cross_str_neg > 0.5),
         "o_t_near": o_t_near,
         "loss_f": float(loss_f.item()),
         "loss_o": float(loss_o.item()),
