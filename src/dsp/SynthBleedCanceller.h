@@ -204,7 +204,7 @@ public:
     /** Residual post-canceller bleed gate floor (0.0 when no acoustic speaker coupling exists -> zero effect on DI!). */
     float getBleedGateFloorRms() const {
         if (!enabled || (!delayLocked && !couplingLearned)) return 0.0f;
-        return predictedBleedRms * (likelyBleedOnly ? 0.55f : 0.16f);
+        return predictedBleedRms * (likelyBleedOnly ? 0.62f : 0.45f);
     }
     float getEstimatedDelayMs() const {
         if (!enabled || !delayLocked) return 0.0f;

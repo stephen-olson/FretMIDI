@@ -654,31 +654,10 @@ void GraphicArtPad::syncXYFromParamIfExternal(float norm) {
     if (!hasUserXY || std::abs(norm - lastSetNorm) > 0.015f) {
         hasUserXY = false;
         lastSetNorm = norm;
-        switch (artKind) {
-            case ArtKind::Warp:
-                xNorm = norm;
-                yNorm = 0.50f;
-                break;
-            case ArtKind::Filter:
-                xNorm = norm;
-                if (!onSecondaryChanged) yNorm = 0.20f;
-                break;
-            case ArtKind::Shimmer:
-                xNorm = 0.54f;
-                yNorm = norm;
-                break;
-            case ArtKind::Drive:
-                xNorm = 0.50f;
-                yNorm = norm;
-                break;
-            case ArtKind::Delay:
-                xNorm = norm;
-                yNorm = 0.50f;
-                break;
-            case ArtKind::Reverb:
-                xNorm = 0.50f;
-                yNorm = norm;
-                break;
+        if (isPrimaryX()) {
+            xNorm = norm;
+        } else {
+            yNorm = norm;
         }
     }
 }
@@ -694,25 +673,13 @@ void GraphicArtPad::applyPointerToValue(const juce::MouseEvent& e) {
     yNorm = uy;
     hasUserXY = true;
 
-    // Consistent 1-to-1 literal drag gesture matching each FX graphic
-    float primaryNorm = ux;
-    switch (artKind) {
-        case ArtKind::Warp:
-        case ArtKind::Filter:
-        case ArtKind::Delay:
-            primaryNorm = ux;
-            break;
-        case ArtKind::Shimmer:
-        case ArtKind::Drive:
-        case ArtKind::Reverb:
-            primaryNorm = uy;
-            break;
-    }
+    const float primaryNorm   = isPrimaryX() ? ux : uy;
+    const float secondaryNorm = isPrimaryX() ? uy : ux;
 
     lastSetNorm = primaryNorm;
     setValue(proportionOfLengthToValue(static_cast<double>(primaryNorm)), juce::sendNotificationSync);
     if (onSecondaryChanged) {
-        onSecondaryChanged(artKind == ArtKind::Filter ? uy : ux);
+        onSecondaryChanged(secondaryNorm);
     }
     repaint();
 }
@@ -731,9 +698,10 @@ void GraphicArtPad::mouseDoubleClick(const juce::MouseEvent&) {
     if (isDoubleClickReturnEnabled()) {
         hasUserXY = false;
         setValue(getDoubleClickReturnValue(), juce::sendNotificationSync);
-        if (onSecondaryChanged && artKind == ArtKind::Filter) {
-            yNorm = 0.18f;
-            onSecondaryChanged(0.18f);
+        if (isPrimaryX()) yNorm = secondaryDefault;
+        else xNorm = secondaryDefault;
+        if (onSecondaryChanged) {
+            onSecondaryChanged(secondaryDefault);
         }
         repaint();
     }
@@ -769,7 +737,7 @@ void GraphicArtPad::paint(juce::Graphics& g) {
     g.setFont(teMono(8.8f, false));
     g.drawText(valStr, getWidth() / 2 - 4, 0, getWidth() / 2 + 4, 15, juce::Justification::centredRight, false);
 
-    // Recessed TE micro-instrument white/OLED screen
+    // Recessed TE micro-instrument screen
     g.setColour(theme.panel);
     g.fillRect(art);
 
@@ -781,6 +749,13 @@ void GraphicArtPad::paint(juce::Graphics& g) {
         g.drawEllipse(rx - 4.4f, ry - 4.4f, 8.8f, 8.8f, 1.25f);
         g.setColour(col);
         g.fillEllipse(rx - 1.9f, ry - 1.9f, 3.8f, 3.8f);
+    };
+
+    // Helper: faint 2-axis XY crosshair hairlines through active reticle
+    auto drawXYGuides = [&](float rx, float ry, juce::Colour col) {
+        g.setColour(col.withAlpha(hover ? 0.24f : 0.13f));
+        g.drawLine(art.getX() + 1.0f, ry, art.getRight() - 1.0f, ry, 0.7f);
+        g.drawLine(rx, art.getY() + 1.0f, rx, art.getBottom() - 1.0f, 0.7f);
     };
 
     {
@@ -797,35 +772,34 @@ void GraphicArtPad::paint(juce::Graphics& g) {
         const float dotX = x0 + xNorm * w;
         const float dotY = y0 + (1.0f - yNorm) * h;
 
-        // Subtle TE precision corner crosshairs (+) inside every micro-screen
+        // Subtle TE 2-axis border midpoint tick marks (N / S / E / W) signaling true XY pad
         g.setColour(theme.grid);
-        auto drawCross = [&](float px, float py) {
-            g.drawLine(px - 2.5f, py, px + 2.5f, py, 0.7f);
-            g.drawLine(px, py - 2.5f, px, py + 2.5f, 0.7f);
-        };
-        drawCross(art.getX() + 6.0f, art.getY() + 6.0f);
-        drawCross(art.getRight() - 6.0f, art.getY() + 6.0f);
+        g.drawLine(cx, art.getY() + 1.0f, cx, art.getY() + 3.5f, 0.8f);
+        g.drawLine(cx, art.getBottom() - 3.5f, cx, art.getBottom() - 1.0f, 0.8f);
+        g.drawLine(art.getX() + 1.0f, cy, art.getX() + 3.5f, cy, 0.8f);
+        g.drawLine(art.getRight() - 3.5f, cy, art.getRight() - 1.0f, cy, 0.8f);
 
         if (artKind == ArtKind::Warp) {
-            // LITERAL STEREO CHORUS / TAPE DETUNE: twin L/R sine waves!
-            // At 0%: 100% locked as ONE single wave. As warp climbs: twin wave splits in phase, pitch & gentle warble!
+            // TRUE 2-AXIS WARP: X = stereo chorus width/drift, Y = modulation/tape LFO rate (0.35x..3.8x)
+            const float width = xNorm;
+            const float rate  = yNorm;
             g.setColour(theme.gridLight);
             g.drawLine(art.getX() + 4.0f, cy, art.getRight() - 4.0f, cy, 0.75f);
 
-            const float amp = h * 0.27f;
-            const float phaseSplit = norm * 1.45f;           // 0 at 0% -> clear stereo phase spread at 100%
-            const float detuneMul  = 1.0f + norm * 0.14f;    // subtle pitch detune
-            const float vertSpread = (yNorm - 0.5f) * 14.0f * (0.35f + 0.65f * norm);
+            const float amp = h * 0.28f;
+            const float cycles = 1.25f + 2.25f * rate;       // Y directly scales visible wave speed/cycles!
+            const float phaseSplit = width * 1.65f;          // X directly widens L/R phase split!
+            const float detuneMul  = 1.0f + width * 0.16f;
 
             juce::Path waveL, waveR;
-            const int segs = 64;
+            const int segs = 68;
             for (int s = 0; s <= segs; ++s) {
                 const float u  = static_cast<float>(s) / static_cast<float>(segs);
                 const float px = x0 + u * w;
-                const float t  = u * juce::MathConstants<float>::twoPi * 2.0f;
-                const float wobbleL = norm * 0.28f * std::sin(u * juce::MathConstants<float>::pi);
+                const float t  = u * juce::MathConstants<float>::twoPi * cycles;
+                const float wobbleL = width * 0.28f * std::sin(u * juce::MathConstants<float>::pi);
                 const float yL = cy - amp * std::sin(t + wobbleL);
-                const float yR = cy + vertSpread - amp * std::sin(t * detuneMul + phaseSplit);
+                const float yR = cy - amp * std::sin(t * detuneMul + phaseSplit);
                 if (s == 0) {
                     waveL.startNewSubPath(px, yL);
                     waveR.startNewSubPath(px, yR);
@@ -835,46 +809,41 @@ void GraphicArtPad::paint(juce::Graphics& g) {
                 }
             }
 
-            // Right stereo ghost wave (translucent sage) behind primary wave
-            if (norm > 0.01f) {
-                g.setColour(theme.sage.withAlpha(theme.dark ? 0.55f : 0.45f));
+            if (width > 0.01f) {
+                g.setColour(theme.sage.withAlpha(theme.dark ? 0.56f : 0.46f));
                 g.strokePath(waveR, juce::PathStrokeType(1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             }
-            // Primary Left wave
             g.setColour(theme.sage);
-            g.strokePath(waveL, juce::PathStrokeType(1.75f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath(waveL, juce::PathStrokeType(1.70f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-            // Crisp micro-axis labels: MONO vs WIDE / L+R
-            g.setColour(theme.inkMuted.withAlpha(0.70f));
-            g.setFont(teMono(6.8f, false));
-            g.drawText("L", static_cast<int>(x0), static_cast<int>(art.getBottom() - 13.0f), 14, 9, juce::Justification::centredLeft);
-            g.drawText(norm < 0.05f ? "MONO" : "WIDE", static_cast<int>(art.getRight() - 36.0f),
-                       static_cast<int>(art.getBottom() - 13.0f), 30, 9, juce::Justification::centredRight);
+            g.setColour(theme.inkMuted.withAlpha(0.72f));
+            g.setFont(teMono(6.6f, false));
+            g.drawText(rate > 0.55f ? "FAST" : "SLOW", static_cast<int>(x0), static_cast<int>(art.getY() + 2.0f),
+                       26, 9, juce::Justification::centredLeft);
+            g.drawText(width < 0.08f ? "MONO" : "WIDE", static_cast<int>(art.getRight() - 34.0f),
+                       static_cast<int>(art.getBottom() - 12.0f), 28, 9, juce::Justification::centredRight);
 
-            // Reticle rides directly on the stereo ghost wave at X = dotX
-            const float rt = xNorm * juce::MathConstants<float>::twoPi * 2.0f;
-            const float retY = cy + vertSpread - amp * std::sin(rt * detuneMul + phaseSplit);
-            drawReticle(dotX, std::clamp(retY, y0 + 4.0f, y0 + h - 14.0f), theme.sage);
+            drawXYGuides(dotX, dotY, theme.sage);
+            drawReticle(dotX, dotY, theme.sage);
 
         } else if (artKind == ArtKind::Filter) {
-            // REAL 2-POLE ZDF RESONANT LOWPASS SVF CURVE: X = Cutoff (120Hz..18kHz), Y = Resonance (Q 0.71..5.2)
+            // TRUE 2-AXIS FILTER: X = Cutoff (120Hz..18kHz), Y = Resonance (Q 0.71..5.2)
             const float cutX    = x0 + (0.08f + 0.84f * xNorm) * w;
-            const float baseY   = art.getBottom() - 14.0f;
-            const float passY   = art.getY() + art.getHeight() * 0.48f;
-            const float resPeak = yNorm * (passY - (art.getY() + 10.0f));
+            const float baseY   = art.getBottom() - 13.0f;
+            const float passY   = art.getY() + art.getHeight() * 0.52f;
+            const float resPeak = yNorm * (passY - (art.getY() + 9.0f));
 
-            // Faint vertical frequency grid ticks
             g.setColour(theme.gridLight);
             for (int q = 1; q <= 3; ++q) {
                 const float gx = x0 + (static_cast<float>(q) * 0.25f) * w;
-                g.drawLine(gx, art.getY() + 8.0f, gx, baseY, 0.7f);
+                g.drawLine(gx, art.getY() + 7.0f, gx, baseY, 0.7f);
             }
             g.setColour(theme.grid);
             g.drawLine(art.getX() + 4.0f, baseY, art.getRight() - 4.0f, baseY, 0.85f);
 
             juce::Path curve;
             const int segs = 48;
-            const float peakY = std::clamp(passY - resPeak, art.getY() + 9.0f, baseY - 6.0f);
+            const float peakY = std::clamp(passY - resPeak, art.getY() + 8.0f, baseY - 6.0f);
             for (int s = 0; s <= segs; ++s) {
                 const float u  = static_cast<float>(s) / static_cast<float>(segs);
                 const float px = art.getX() + 1.0f + u * (art.getWidth() - 2.0f);
@@ -882,7 +851,7 @@ void GraphicArtPad::paint(juce::Graphics& g) {
                 float py = passY;
                 if (dx < 0.0f) {
                     const float res = std::exp(-dx * dx * 2.2f) * resPeak;
-                    py = std::clamp(passY - res, art.getY() + 9.0f, baseY - 6.0f);
+                    py = std::clamp(passY - res, art.getY() + 8.0f, baseY - 6.0f);
                 } else {
                     const float drop = 1.0f - 1.0f / (1.0f + dx * dx * 2.1f);
                     py = peakY + drop * (baseY - peakY);
@@ -905,45 +874,44 @@ void GraphicArtPad::paint(juce::Graphics& g) {
             g.setColour(theme.cobalt.withAlpha(0.32f));
             g.drawLine(cutX, peakY, cutX, baseY, 0.8f);
 
-            // Clean LO / HI frequency labels along bottom axis
             g.setColour(theme.inkMuted.withAlpha(0.75f));
-            g.setFont(teMono(6.8f, false));
+            g.setFont(teMono(6.6f, false));
+            g.drawText("Q", static_cast<int>(x0), static_cast<int>(art.getY() + 2.0f), 14, 9, juce::Justification::centredLeft);
             g.drawText("LO", static_cast<int>(x0), static_cast<int>(baseY + 2.0f), 18, 10, juce::Justification::centredLeft);
             g.drawText("HI", static_cast<int>(art.getRight() - 24.0f), static_cast<int>(baseY + 2.0f), 18, 10, juce::Justification::centredRight);
 
             drawReticle(cutX, peakY, theme.cobalt);
 
         } else if (artKind == ArtKind::Shimmer) {
-            // LITERAL OCTAVE SHIMMER LADDER: DRY note radiating upward into +1 OCT and +2 OCT crystal harmonics!
-            const float yDry = art.getBottom() - 13.0f;
+            // TRUE 2-AXIS SHIMMER: Y = shimmer level/feedback, X = octave color (+1 warm left -> +2 bright crystal right)
+            const float amt   = yNorm;
+            const float color = xNorm;
+            const float yDry  = art.getBottom() - 13.0f;
             const float yOct1 = art.getCentreY();
-            const float yOct2 = art.getY() + 14.0f;
-            const float lineL = x0 + 26.0f;
+            const float yOct2 = art.getY() + 13.0f;
+            const float lineL = x0 + 22.0f;
             const float lineR = art.getRight() - 6.0f;
-            const float midX  = 0.5f * (lineL + lineR);
+            const float starX = lineL + 6.0f + color * std::max(8.0f, (lineR - lineL) - 12.0f);
+            const float reachY = yDry - amt * (yDry - yOct2);
 
-            // 3 crisp horizontal octave staves: DRY, +1, +2
             const float staveY[3] = {yDry, yOct1, yOct2};
             static constexpr const char* kStaveNames[3] = {"DRY", "+1", "+2"};
             for (int i = 0; i < 3; ++i) {
                 g.setColour(i == 0 ? theme.grid : theme.gridLight);
                 g.drawLine(lineL, staveY[i], lineR, staveY[i], i == 0 ? 1.0f : 0.8f);
-                const bool lit = (i == 0) || (i == 1 && norm > 0.04f) || (i == 2 && norm > 0.20f);
+                const bool lit = (i == 0) || (i == 1 && amt > 0.04f) || (i == 2 && amt > 0.14f && color > 0.25f);
                 g.setColour(i == 0 ? theme.ink : (lit ? theme.ochre : theme.inkMuted.withAlpha(0.55f)));
-                g.setFont(teMono(7.0f, lit));
+                g.setFont(teMono(6.8f, lit));
                 g.drawText(kStaveNames[i], static_cast<int>(x0), static_cast<int>(staveY[i]) - 5,
-                           24, 10, juce::Justification::centredLeft);
+                           21, 10, juce::Justification::centredLeft);
             }
 
-            // Upward octave-shift stem from DRY -> +1 -> +2 proportional to shimmer
-            const float reachY = yDry - norm * (yDry - yOct2);
-            if (norm > 0.02f) {
-                g.setColour(theme.ochre.withAlpha(0.55f));
+            if (amt > 0.02f) {
+                g.setColour(theme.ochre.withAlpha(0.52f));
                 const float dash[2] = {2.5f, 2.5f};
-                g.drawDashedLine(juce::Line<float>(midX, yDry - 4.0f, midX, reachY), dash, 2, 1.1f);
+                g.drawDashedLine(juce::Line<float>(starX, yDry - 3.5f, starX, reachY), dash, 2, 1.05f);
             }
 
-            // Helper: crisp 4-point Teenage Engineering crystal star glint
             auto drawStar = [&](float sx, float sy, float r, float alpha) {
                 if (r < 1.2f || alpha <= 0.02f) return;
                 juce::Path st;
@@ -961,40 +929,45 @@ void GraphicArtPad::paint(juce::Graphics& g) {
                 g.fillPath(st);
             };
 
-            // DRY solid root note dot on bottom stave
+            // DRY root anchor moves horizontally with shimmer voice placement
             g.setColour(theme.ink);
-            g.fillEllipse(midX - 3.2f, yDry - 3.2f, 6.4f, 6.4f);
+            g.fillEllipse(starX - 2.8f, yDry - 2.8f, 5.6f, 5.6f);
 
-            // +1 OCT golden crystal glints (scale cleanly with shimmer)
-            if (norm > 0.03f) {
-                const float a1 = std::clamp(norm * 1.15f, 0.0f, 1.0f);
-                drawStar(midX, yOct1, 3.0f + 5.5f * norm, a1);
-                drawStar(midX - 18.0f, yOct1, 2.0f + 3.2f * norm, a1 * 0.65f);
-                drawStar(midX + 18.0f, yOct1, 2.0f + 3.2f * norm, a1 * 0.65f);
+            // +1 OCT warm stars (stronger on left/center)
+            if (amt > 0.03f) {
+                const float warmW = 1.10f - 0.35f * color;
+                const float a1 = std::clamp(amt * warmW, 0.0f, 1.0f);
+                drawStar(starX, yOct1, 2.8f + 4.8f * amt * warmW, a1);
+                drawStar(std::max(lineL + 3.0f, starX - 16.0f), yOct1, 1.8f + 2.8f * amt * warmW, a1 * 0.60f);
             }
-            // +2 OCT upper-air crystal glints (emerge smoothly as shimmer rises)
-            if (norm > 0.16f) {
-                const float s2 = std::clamp((norm - 0.16f) / 0.84f, 0.0f, 1.0f);
-                drawStar(midX, yOct2, 2.5f + 5.0f * s2, s2);
-                drawStar(midX - 14.0f, yOct2, 1.6f + 2.6f * s2, s2 * 0.60f);
-                drawStar(midX + 14.0f, yOct2, 1.6f + 2.6f * s2, s2 * 0.60f);
+            // +2 OCT crystalline air stars (bloom dramatically as X moves right!)
+            if (amt > 0.06f) {
+                const float airW = 0.22f + 0.95f * color;
+                const float a2 = std::clamp(amt * airW, 0.0f, 1.0f);
+                drawStar(starX, yOct2, 2.0f + 5.6f * amt * airW, a2);
+                drawStar(std::min(lineR - 3.0f, starX + 15.0f), yOct2, 1.5f + 3.2f * amt * airW, a2 * 0.70f);
             }
 
-            // Reticle glides cleanly vertically along the octave-shimmer stem!
-            drawReticle(midX, std::clamp(reachY, yOct2, yDry), theme.ochre);
+            g.setColour(theme.inkMuted.withAlpha(0.72f));
+            g.setFont(teMono(6.6f, false));
+            g.drawText(color < 0.45f ? "WARM" : "AIR", static_cast<int>(art.getRight() - 32.0f),
+                       static_cast<int>(art.getBottom() - 12.0f), 26, 9, juce::Justification::centredRight);
+
+            drawXYGuides(starX, reachY, theme.ochre);
+            drawReticle(starX, std::clamp(reachY, yOct2, yDry), theme.ochre);
 
         } else if (artKind == ArtKind::Drive) {
-            // LITERAL OVERDRIVE / SOFT-CLIP WAVE: 2 cycles of sine wave clipping warmly against top/bottom Vermilion rails!
-            const float railHalf = h * 0.26f;
+            // TRUE 2-AXIS DRIVE: Y = saturation gain, X = character (0 = warm asymmetric TUBE -> 1 = tight symmetric CRISP)
+            const float amt  = yNorm;
+            const float bias = xNorm;
+            const float railHalf = h * 0.27f;
             const float topRailY = cy - railHalf;
             const float botRailY = cy + railHalf;
 
-            // Faint zero axis
             g.setColour(theme.gridLight);
             g.drawLine(art.getX() + 4.0f, cy, art.getRight() - 4.0f, cy, 0.7f);
 
-            // Horizontal dashed Vermilion soft-clip ceiling & floor rails
-            g.setColour(theme.vermilion.withAlpha(0.68f));
+            g.setColour(theme.vermilion.withAlpha(0.66f));
             const float dashLen = 4.0f;
             for (float dx = x0; dx < x0 + w; dx += dashLen * 2.0f) {
                 const float xEnd = std::min(x0 + w, dx + dashLen);
@@ -1002,9 +975,9 @@ void GraphicArtPad::paint(juce::Graphics& g) {
                 g.drawLine(dx, botRailY, xEnd, botRailY, 0.95f);
             }
 
-            // 2 cycles of wave: clean unclipped sine at 0% -> hot clipped overdrive saturation at 100%!
-            const float preGain = 0.62f + 4.8f * std::pow(norm, 1.15f);
-            const float asym    = (xNorm - 0.5f) * 0.35f * norm;
+            // Mirrors exact PreviewSynth DSP: left = even-harmonic asymmetric tube curve, right = tight symmetric crunch!
+            const float preGain = 0.60f + (2.4f + 3.2f * bias) * std::pow(amt, 1.05f);
+            const float asym    = (1.0f - bias) * 0.42f * amt;
 
             juce::Path wave;
             juce::Path clipFill;
@@ -1012,9 +985,10 @@ void GraphicArtPad::paint(juce::Graphics& g) {
             for (int s = 0; s <= segs; ++s) {
                 const float u  = static_cast<float>(s) / static_cast<float>(segs);
                 const float px = x0 + u * w;
-                const float raw = std::sin(u * juce::MathConstants<float>::twoPi * 2.0f) * preGain + asym;
-                const float sat = (norm < 0.01f) ? raw : std::tanh(raw);
-                const float py  = cy - sat * railHalf;
+                const float raw = std::sin(u * juce::MathConstants<float>::twoPi * 2.0f) * preGain;
+                const float shaped = raw + asym * (raw * raw) - asym * 0.35f;
+                const float sat = (amt < 0.01f) ? raw : std::tanh(shaped);
+                const float py  = cy - std::clamp(sat, -1.0f, 1.0f) * railHalf;
                 if (s == 0) {
                     wave.startNewSubPath(px, py);
                     clipFill.startNewSubPath(px, cy);
@@ -1027,55 +1001,60 @@ void GraphicArtPad::paint(juce::Graphics& g) {
             clipFill.lineTo(x0 + w, cy);
             clipFill.closeSubPath();
 
-            if (norm > 0.03f) {
-                g.setColour(theme.vermilionWash.withAlpha(theme.dark ? (0.30f + 0.35f * norm) : (0.45f + 0.42f * norm)));
+            if (amt > 0.03f) {
+                g.setColour(theme.vermilionWash.withAlpha(theme.dark ? (0.30f + 0.35f * amt) : (0.45f + 0.42f * amt)));
                 g.fillPath(clipFill);
             }
-            g.setColour(norm < 0.05f ? theme.ink : theme.vermilion);
+            g.setColour(amt < 0.05f ? theme.ink : theme.vermilion);
             g.strokePath(wave, juce::PathStrokeType(1.75f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-            // Micro-label CLEAN vs SAT
-            g.setColour(theme.inkMuted.withAlpha(0.75f));
-            g.setFont(teMono(6.8f, false));
-            g.drawText(norm < 0.08f ? "CLEAN" : "CLIP", static_cast<int>(x0), static_cast<int>(art.getBottom() - 13.0f),
-                       34, 9, juce::Justification::centredLeft);
+            g.setColour(theme.inkMuted.withAlpha(bias < 0.5f ? 0.90f : 0.52f));
+            g.setFont(teMono(6.6f, false));
+            g.drawText("TUBE", static_cast<int>(x0), static_cast<int>(art.getBottom() - 12.0f),
+                       26, 9, juce::Justification::centredLeft);
+            g.setColour(theme.inkMuted.withAlpha(bias >= 0.5f ? 0.90f : 0.52f));
+            g.drawText("CRISP", static_cast<int>(art.getRight() - 34.0f), static_cast<int>(art.getBottom() - 12.0f),
+                       28, 9, juce::Justification::centredRight);
 
-            // Reticle sits cleanly on the wave peak height controlled by Y drag
-            const float peakY = cy - std::clamp((norm < 0.01f ? preGain : std::tanh(preGain)) * railHalf, 2.0f, railHalf);
-            drawReticle(cx, peakY, theme.vermilion);
+            drawXYGuides(dotX, dotY, theme.vermilion);
+            drawReticle(dotX, dotY, theme.vermilion);
 
         } else if (artKind == ArtKind::Delay) {
-            // LITERAL REPEATING ECHO TAPS: dark DRY impulse + decaying Ochre ECHO bars + dashed decay envelope!
-            const float baseY   = art.getBottom() - 15.0f;
-            const float topY    = art.getY() + 10.0f;
+            // TRUE 2-AXIS DELAY: Y = echo level & feedback, X = echo time (90 ms slapback -> 420 ms L / 630 ms R!)
+            const float amt     = yNorm;
+            const float timeN   = xNorm;
+            const float baseY   = art.getBottom() - 14.0f;
+            const float topY    = art.getY() + 9.0f;
             const float maxBarH = baseY - topY;
 
             g.setColour(theme.grid);
             g.drawLine(x0, baseY, x0 + w, baseY, 0.9f);
 
             // Tap 0: DRY reference impulse on far left
-            const float dryX = x0 + 6.0f;
-            const float dryH = maxBarH * 0.88f;
+            const float dryX = x0 + 5.0f;
+            const float dryH = maxBarH * 0.86f;
             g.setColour(theme.ink);
-            g.drawLine(dryX, baseY, dryX, baseY - dryH, 2.2f);
+            g.drawLine(dryX, baseY, dryX, baseY - dryH, 2.1f);
             g.fillEllipse(dryX - 2.0f, baseY - dryH - 2.0f, 4.0f, 4.0f);
 
             g.setColour(theme.ink);
-            g.setFont(teMono(6.8f, true));
-            g.drawText("DRY", static_cast<int>(dryX - 4.0f), static_cast<int>(baseY + 2.0f), 22, 10, juce::Justification::centredLeft);
+            g.setFont(teMono(6.6f, true));
+            g.drawText("DRY", static_cast<int>(dryX - 3.0f), static_cast<int>(baseY + 2.0f), 22, 10, juce::Justification::centredLeft);
 
-            // Decaying Ochre ECHO repeats + faint decay envelope curve
-            const int nTaps = (norm < 0.02f) ? 0 : std::clamp(2 + static_cast<int>(std::round(xNorm * 4.0f)), 2, 6);
-            const float spanW = (w - 14.0f) * (0.48f + 0.52f * xNorm);
+            // X physically spreads echo bars apart across time; Y physically scales bar height & decay tail!
+            const float availW = std::max(24.0f, (x0 + w - 4.0f) - dryX);
+            const float tapStep = availW * (0.11f + 0.17f * timeN);
+            const int nTaps = (amt < 0.02f) ? 0 : std::clamp(static_cast<int>(std::floor(availW / tapStep)), 2, 6);
 
             if (nTaps > 0) {
                 juce::Path envCurve;
+                const float spanW = std::min(availW, static_cast<float>(nTaps) * tapStep);
                 for (int s = 0; s <= 28; ++s) {
                     const float u  = static_cast<float>(s) / 28.0f;
                     const float ex = dryX + u * spanW;
                     const float tVal = u * static_cast<float>(nTaps);
-                    const float dec  = std::pow(0.46f + 0.44f * norm, tVal);
-                    const float eh   = maxBarH * (0.14f + 0.78f * norm) * dec;
+                    const float dec  = std::pow(0.46f + 0.44f * amt, tVal);
+                    const float eh   = maxBarH * (0.14f + 0.78f * amt) * dec;
                     const float ey   = baseY - eh;
                     if (s == 0) envCurve.startNewSubPath(ex, ey);
                     else envCurve.lineTo(ex, ey);
@@ -1087,29 +1066,35 @@ void GraphicArtPad::paint(juce::Graphics& g) {
                 g.fillPath(dashedEnv);
 
                 for (int t = 1; t <= nTaps; ++t) {
+                    const float bx    = dryX + static_cast<float>(t) * tapStep;
+                    if (bx > x0 + w - 2.0f) break;
                     const float tf    = static_cast<float>(t) / static_cast<float>(nTaps);
-                    const float bx    = dryX + tf * spanW;
-                    const float decay = std::pow(0.46f + 0.44f * norm, static_cast<float>(t));
-                    const float bh    = std::max(3.0f, maxBarH * (0.14f + 0.78f * norm) * decay);
-                    g.setColour(theme.ochre.withAlpha(0.38f + 0.62f * (1.0f - tf * 0.42f)));
+                    const float decay = std::pow(0.46f + 0.44f * amt, static_cast<float>(t));
+                    const float bh    = std::max(3.0f, maxBarH * (0.14f + 0.78f * amt) * decay);
+                    g.setColour(theme.ochre.withAlpha(0.40f + 0.60f * (1.0f - tf * 0.42f)));
                     g.drawLine(bx, baseY, bx, baseY - bh, 1.9f);
                     g.fillEllipse(bx - 2.0f, baseY - bh - 2.0f, 4.0f, 4.0f);
                 }
-
-                g.setColour(theme.ochre);
-                g.setFont(teMono(6.8f, false));
-                g.drawText("ECHO", static_cast<int>(art.getRight() - 32.0f), static_cast<int>(baseY + 2.0f),
-                           26, 10, juce::Justification::centredRight);
             }
-            // Reticle stretches cleanly along the echo time axis (X = delay amount)
-            const float retX = dryX + norm * (w - 14.0f);
-            const float retH = (nTaps > 0) ? (maxBarH * (0.14f + 0.78f * norm) * std::pow(0.46f + 0.44f * norm, 1.5f)) : 0.0f;
-            drawReticle(std::clamp(retX, dryX, x0 + w - 4.0f), std::clamp(baseY - retH, topY, baseY - 2.0f), theme.ochre);
+
+            // Live real millisecond readout for X-axis delay time (90ms..420ms)
+            const int delayMs = static_cast<int>(std::lround(90.0f + 330.0f * timeN));
+            g.setColour(theme.ochre);
+            g.setFont(teMono(6.6f, false));
+            g.drawText(juce::String(delayMs) + "ms", static_cast<int>(art.getRight() - 38.0f),
+                       static_cast<int>(baseY + 2.0f), 32, 10, juce::Justification::centredRight);
+
+            const float retX = std::clamp(dryX + 6.0f + timeN * (availW - 8.0f), dryX + 4.0f, x0 + w - 3.0f);
+            const float retY = std::clamp(baseY - amt * maxBarH, topY, baseY - 2.0f);
+            drawXYGuides(retX, retY, theme.ochre);
+            drawReticle(retX, retY, theme.ochre);
 
         } else if (artKind == ArtKind::Reverb) {
-            // TRUE 3D PERSPECTIVE ROOM CORRIDOR: vanishing point (vx, vy) tracks dragged (dotX, dotY) in 2D!
+            // TRUE 2-AXIS REVERB: Y = room size/depth (ROOM -> HALL), X = FDN tone damping (DARK 1.2kHz -> BRIGHT 9.8kHz)
+            const float depth = yNorm;
+            const float tone  = xNorm;
             const auto outer = art.reduced(5.0f);
-            const float innerScale = 0.78f - 0.64f * norm;  // stronger contrast: 0% tight ROOM -> 100% deep HALL!
+            const float innerScale = 0.78f - 0.64f * depth;
             const float innerW = outer.getWidth() * innerScale;
             const float innerH = outer.getHeight() * innerScale;
 
@@ -1122,11 +1107,12 @@ void GraphicArtPad::paint(juce::Graphics& g) {
 
             const juce::Rectangle<float> backWall(vx - innerW * 0.5f, vy - innerH * 0.5f, innerW, innerH);
 
-            g.setColour(theme.irisWash.withAlpha(theme.dark ? 0.68f : 0.90f));
+            // Back wall luminance reflects real FDN damping brightness (X-axis: DARK felt -> BRIGHT glass)
+            const float wallAlpha = theme.dark ? (0.35f + 0.55f * tone) : (0.40f + 0.55f * tone);
+            g.setColour(theme.irisWash.withAlpha(wallAlpha));
             g.fillRect(backWall);
 
-            // 4 crisp 3D perspective corner depth rays
-            g.setColour(theme.iris.withAlpha(0.45f));
+            g.setColour(theme.iris.withAlpha(0.32f + 0.35f * tone));
             g.drawLine(outer.getX(),     outer.getY(),      backWall.getX(),     backWall.getY(),      0.8f);
             g.drawLine(outer.getRight(), outer.getY(),      backWall.getRight(), backWall.getY(),      0.8f);
             g.drawLine(outer.getX(),     outer.getBottom(), backWall.getX(),     backWall.getBottom(), 0.8f);
@@ -1139,15 +1125,17 @@ void GraphicArtPad::paint(juce::Graphics& g) {
                 const float ly = outer.getY()      + t * (backWall.getY()      - outer.getY());
                 const float lw = outer.getWidth()  + t * (backWall.getWidth()  - outer.getWidth());
                 const float lh = outer.getHeight() + t * (backWall.getHeight() - outer.getHeight());
-                g.setColour(theme.iris.withAlpha(0.28f + 0.70f * t));
-                g.drawRect(lx, ly, lw, lh, (i == layers - 1) ? 1.25f : 0.85f);
+                const float frameAlpha = (0.22f + 0.68f * t) * (0.65f + 0.35f * tone);
+                g.setColour(theme.iris.withAlpha(std::min(1.0f, frameAlpha)));
+                g.drawRect(lx, ly, lw, lh, (i == layers - 1) ? (1.15f + 0.55f * tone) : 0.85f);
             }
 
-            // Crisp bottom-left ROOM / HALL architectural scale tag
             g.setColour(theme.inkMuted.withAlpha(0.75f));
-            g.setFont(teMono(6.8f, false));
-            g.drawText(norm < 0.45f ? "ROOM" : "HALL", static_cast<int>(outer.getX() + 2.0f),
+            g.setFont(teMono(6.6f, false));
+            g.drawText(depth < 0.45f ? "ROOM" : "HALL", static_cast<int>(outer.getX() + 2.0f),
                        static_cast<int>(outer.getBottom() - 10.0f), 28, 9, juce::Justification::centredLeft);
+            g.drawText(tone < 0.45f ? "DARK" : "BRIGHT", static_cast<int>(outer.getRight() - 34.0f),
+                       static_cast<int>(outer.getBottom() - 10.0f), 32, 9, juce::Justification::centredRight);
 
             drawReticle(vx, vy, theme.iris);
         }
@@ -1675,25 +1663,42 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
         addAndMakeVisible(cell);
     }
 
-    // Lower Right: 2x3 Square 2D XY Generative TE FX Pads (100% still at rest)
-    warpPad.setDoubleClickReturnValue(true, 0.45);
-    warpPad.setTooltip("WARP (Chorus & Drift): drag in 2D to shape stereo chorus depth and cassette tape pitch drift.");
-    filterPad.setDoubleClickReturnValue(true, 0.72);
-    filterPad.setSecondaryNorm(*apvts.getRawParameterValue("synthRes"));
-    filterPad.onSecondaryChanged = [this](float res) {
-        if (auto* pRes = apvts.getParameter("synthRes")) {
-            pRes->setValueNotifyingHost(pRes->convertTo0to1(std::clamp(res, 0.0f, 1.0f)));
+    // Lower Right: 2x3 True 2-Axis (X + Y) Real-DSP TE FX Screens (100% still at rest)
+    auto bindSecondary = [this](GraphicArtPad& pad, const char* paramId, float defaultVal) {
+        pad.setSecondaryDefault(defaultVal);
+        if (auto* raw = apvts.getRawParameterValue(paramId)) {
+            pad.setSecondaryNorm(raw->load(std::memory_order_relaxed));
         }
+        pad.onSecondaryChanged = [this, paramId](float v) {
+            if (auto* param = apvts.getParameter(paramId)) {
+                param->setValueNotifyingHost(param->convertTo0to1(std::clamp(v, 0.0f, 1.0f)));
+            }
+        };
     };
-    filterPad.setTooltip("FILTER (Resonant SVF Lowpass): drag left/right for cutoff (120Hz-18kHz), up/down for real resonance.");
+
+    warpPad.setDoubleClickReturnValue(true, 0.45);
+    bindSecondary(warpPad, "synthWarpRate", 0.42f);
+    warpPad.setTooltip("WARP (2D XY): X = stereo chorus width & drift, Y = chorus & tape wobble rate.");
+
+    filterPad.setDoubleClickReturnValue(true, 0.72);
+    bindSecondary(filterPad, "synthRes", 0.18f);
+    filterPad.setTooltip("FILTER (2D XY): X = lowpass cutoff (120Hz-18kHz), Y = resonant peak (Q).");
+
     shimmerPad.setDoubleClickReturnValue(true, 0.45);
-    shimmerPad.setTooltip("SHIMMER (Octave Halo): drag up to bloom crystalline octave-up feedback shimmer.");
+    bindSecondary(shimmerPad, "synthShimmerColor", 0.55f);
+    shimmerPad.setTooltip("SHIMMER (2D XY): Y = octave halo amount, X = +1 warm to +2 crystal air.");
+
     drivePad.setDoubleClickReturnValue(true, 0.30);
-    drivePad.setTooltip("DRIVE (Saturation): drag up to push warm asymmetric analog tape saturation.");
+    bindSecondary(drivePad, "synthDriveBias", 0.35f);
+    drivePad.setTooltip("DRIVE (2D XY): Y = saturation gain, X = asymmetric tube warmth to crisp crunch.");
+
     delayPad.setDoubleClickReturnValue(true, 0.32);
-    delayPad.setTooltip("DELAY (Stereo Echo): drag up for dotted-eighth tape echo mix and X for echo spread.");
+    bindSecondary(delayPad, "synthDelayTime", 0.45f);
+    delayPad.setTooltip("DELAY (2D XY): Y = echo level & feedback, X = tape echo time (90ms-420ms).");
+
     reverbPad.setDoubleClickReturnValue(true, 0.58);
-    reverbPad.setTooltip("REVERB (3D Chamber): drag in 2D to steer room depth and perspective vanishing point.");
+    bindSecondary(reverbPad, "synthReverbTone", 0.52f);
+    reverbPad.setTooltip("REVERB (2D XY): Y = room depth & size, X = dark felt to bright glass damping.");
 
     addAndMakeVisible(warpPad);
     addAndMakeVisible(filterPad);
@@ -2341,6 +2346,22 @@ void FretMIDIEditor::timerCallback() {
         activePresetIdx = curProg;
         presetBar.setPresetIndex(curProg);
     }
+
+    // Keep all 6 FX pads' secondary 2D axis synced with preset changes & DAW automation
+    auto syncPadSec = [this](GraphicArtPad& pad, const char* paramId) {
+        if (auto* raw = apvts.getRawParameterValue(paramId)) {
+            const float v = raw->load(std::memory_order_relaxed);
+            if (std::abs(pad.getSecondaryNorm() - v) > 0.005f) {
+                pad.setSecondaryNorm(v);
+            }
+        }
+    };
+    syncPadSec(warpPad,    "synthWarpRate");
+    syncPadSec(filterPad,  "synthRes");
+    syncPadSec(shimmerPad, "synthShimmerColor");
+    syncPadSec(drivePad,   "synthDriveBias");
+    syncPadSec(delayPad,   "synthDelayTime");
+    syncPadSec(reverbPad,  "synthReverbTone");
 
     const bool tunerOn = proc.isTunerMode();
     if (tunerOn != cachedTunerMode) {

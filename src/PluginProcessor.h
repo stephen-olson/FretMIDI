@@ -155,12 +155,17 @@ private:
         std::atomic<float>* previewSynthPatch{nullptr};
         std::array<std::atomic<float>*, 5> synthLayer{};
         std::atomic<float>* synthSpace{nullptr};
+        std::atomic<float>* synthReverbTone{nullptr};
         std::atomic<float>* synthShimmer{nullptr};
+        std::atomic<float>* synthShimmerColor{nullptr};
         std::atomic<float>* synthTone{nullptr};
         std::atomic<float>* synthRes{nullptr};
         std::atomic<float>* synthDrive{nullptr};
+        std::atomic<float>* synthDriveBias{nullptr};
         std::atomic<float>* synthWarp{nullptr};
+        std::atomic<float>* synthWarpRate{nullptr};
         std::atomic<float>* synthDelay{nullptr};
+        std::atomic<float>* synthDelayTime{nullptr};
         std::atomic<float>* synthMix{nullptr};
         std::atomic<float>* harmMode{nullptr};
         std::atomic<float>* harmKey{nullptr};

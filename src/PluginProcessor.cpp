@@ -143,14 +143,19 @@ FretMIDIProcessor::FretMIDIProcessor()
     for (int i = 0; i < 5; ++i) {
         params.synthLayer[static_cast<size_t>(i)] = apvts.getRawParameterValue(kSynthLayerIds[i]);
     }
-    params.synthSpace    = apvts.getRawParameterValue("synthSpace");
-    params.synthShimmer  = apvts.getRawParameterValue("synthShimmer");
-    params.synthTone     = apvts.getRawParameterValue("synthTone");
-    params.synthRes      = apvts.getRawParameterValue("synthRes");
-    params.synthDrive    = apvts.getRawParameterValue("synthDrive");
-    params.synthWarp     = apvts.getRawParameterValue("synthWarp");
-    params.synthDelay    = apvts.getRawParameterValue("synthDelay");
-    params.synthMix      = apvts.getRawParameterValue("synthMix");
+    params.synthSpace        = apvts.getRawParameterValue("synthSpace");
+    params.synthReverbTone   = apvts.getRawParameterValue("synthReverbTone");
+    params.synthShimmer      = apvts.getRawParameterValue("synthShimmer");
+    params.synthShimmerColor = apvts.getRawParameterValue("synthShimmerColor");
+    params.synthTone         = apvts.getRawParameterValue("synthTone");
+    params.synthRes          = apvts.getRawParameterValue("synthRes");
+    params.synthDrive        = apvts.getRawParameterValue("synthDrive");
+    params.synthDriveBias    = apvts.getRawParameterValue("synthDriveBias");
+    params.synthWarp         = apvts.getRawParameterValue("synthWarp");
+    params.synthWarpRate     = apvts.getRawParameterValue("synthWarpRate");
+    params.synthDelay        = apvts.getRawParameterValue("synthDelay");
+    params.synthDelayTime    = apvts.getRawParameterValue("synthDelayTime");
+    params.synthMix          = apvts.getRawParameterValue("synthMix");
     params.harmMode      = apvts.getRawParameterValue("harmMode");
     params.harmKey       = apvts.getRawParameterValue("harmKey");
     params.harmScale     = apvts.getRawParameterValue("harmScale");
@@ -416,22 +421,29 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
 
     auto setSoundscape = [&](bool mkgee, bool sigur, bool subOrg, bool vang, bool glass,
                              float space, float shimmer, float tone, float drive, float warp, float delay, float mix,
+                             float warpRate, float res, float shimmerColor, float driveBias, float delayTime, float reverbTone,
                              int hMode, int hKey, int hScale, int hIntervals, bool hSnap, float hMix,
                              bool spkSafe, int inProf,
                              int velMode, int pressMode, float gateDb, float sens) {
-        // Synth layers & studio macros
-        setParam("synthMkgee",      mkgee ? 1.0f : 0.0f);
-        setParam("synthSigur",      sigur ? 1.0f : 0.0f);
-        setParam("synthSubOrgan",   subOrg ? 1.0f : 0.0f);
-        setParam("synthVangelis",   vang ? 1.0f : 0.0f);
-        setParam("synthGlassChoir", glass ? 1.0f : 0.0f);
-        setParam("synthSpace",      space);
-        setParam("synthShimmer",    shimmer);
-        setParam("synthTone",       tone);
-        setParam("synthDrive",      drive);
-        setParam("synthWarp",       warp);
-        setParam("synthDelay",      delay);
-        setParam("synthMix",        mix);
+        // Synth layers & studio macros (all 6 FX pads have true X+Y real DSP axes)
+        setParam("synthMkgee",        mkgee ? 1.0f : 0.0f);
+        setParam("synthSigur",        sigur ? 1.0f : 0.0f);
+        setParam("synthSubOrgan",     subOrg ? 1.0f : 0.0f);
+        setParam("synthVangelis",     vang ? 1.0f : 0.0f);
+        setParam("synthGlassChoir",   glass ? 1.0f : 0.0f);
+        setParam("synthSpace",        space);
+        setParam("synthReverbTone",   reverbTone);
+        setParam("synthShimmer",      shimmer);
+        setParam("synthShimmerColor", shimmerColor);
+        setParam("synthTone",         tone);
+        setParam("synthRes",          res);
+        setParam("synthDrive",        drive);
+        setParam("synthDriveBias",    driveBias);
+        setParam("synthWarp",         warp);
+        setParam("synthWarpRate",     warpRate);
+        setParam("synthDelay",        delay);
+        setParam("synthDelayTime",    delayTime);
+        setParam("synthMix",          mix);
 
         // Polyphonic in-key MPE Harmonizer
         setParam("harmMode",      static_cast<float>(hMode));
@@ -462,6 +474,7 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
         case 0:  // tape deck tone - warm woody cassette-deck baritone tape synth (DEFAULT!)
             setSoundscape(true, false, false, false, false,
                           0.44f, 0.14f, 0.64f, 0.56f, 0.58f, 0.30f, 1.00f,
+                          0.38f, 0.20f, 0.42f, 0.25f, 0.45f, 0.44f,
                           0, 4, 0, 0, true, 0.72f,
                           true, 0,
                           0, 1, -64.0f, 0.50f);
@@ -469,6 +482,7 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
         case 1:  // still water - soft bowed cello-guitar strings + wide calm space
             setSoundscape(false, true, false, false, false,
                           0.72f, 0.36f, 0.72f, 0.18f, 0.44f, 0.38f, 1.00f,
+                          0.26f, 0.15f, 0.50f, 0.20f, 0.58f, 0.54f,
                           0, 4, 0, 0, true, 0.72f,
                           true, 0,
                           0, 2, -64.0f, 0.50f);
@@ -476,6 +490,7 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
         case 2:  // glass cathedral - bowed + crystalline glass + open -12/+7/+12 shimmer
             setSoundscape(false, true, false, false, true,
                           0.86f, 0.78f, 0.76f, 0.18f, 0.42f, 0.46f, 1.00f,
+                          0.32f, 0.22f, 0.82f, 0.35f, 0.65f, 0.82f,
                           6, 4, 0, 97, true, 0.78f,
                           true, 0,
                           0, 2, -64.0f, 0.50f);
@@ -483,6 +498,7 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
         case 3:  // velvet ninth - warm tape + crystalline glass + diatonic +5th/+9th extensions
             setSoundscape(true, false, false, false, true,
                           0.72f, 0.62f, 0.70f, 0.42f, 0.52f, 0.42f, 1.00f,
+                          0.44f, 0.24f, 0.64f, 0.30f, 0.50f, 0.56f,
                           7, 4, 0, 160, true, 0.74f,
                           true, 0,
                           1, 1, -64.0f, 0.50f);
@@ -490,6 +506,7 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
         case 4:  // open air - speaker-safe anti-feedback + acoustic profile + tape/bowed octave halo
             setSoundscape(true, true, false, false, false,
                           0.56f, 0.42f, 0.66f, 0.24f, 0.30f, 0.24f, 0.85f,
+                          0.30f, 0.14f, 0.48f, 0.32f, 0.38f, 0.52f,
                           3, 4, 0, 64, true, 0.58f,
                           true, 2,
                           1, 1, -58.0f, 0.50f);
@@ -562,13 +579,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretMIDIProcessor::createPar
     p.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{"synthGlassChoir", 1}, "Voice: Glass", false));
 
-    // FretMIDI v15 Ethereal Synth Macros
+    // FretMIDI v15 Ethereal Synth Macros (all 6 FX screens carry true X+Y DSP parameters)
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"synthSpace", 1}, "Synth Space",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.58f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthReverbTone", 1}, "Synth Reverb Tone",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.52f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"synthShimmer", 1}, "Synth Shimmer",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.45f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthShimmerColor", 1}, "Synth Shimmer Color",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.55f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"synthTone", 1}, "Synth Tone",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.72f));
@@ -579,11 +602,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretMIDIProcessor::createPar
         juce::ParameterID{"synthDrive", 1}, "Synth Drive",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.30f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthDriveBias", 1}, "Synth Drive Character",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.35f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"synthWarp", 1}, "Synth: Warp",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.45f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthWarpRate", 1}, "Synth: Warp Rate",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.42f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"synthDelay", 1}, "Synth: Delay",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.32f));
+    p.push_back(std::make_unique<juce::AudioParameterFloat>(
+        juce::ParameterID{"synthDelayTime", 1}, "Synth: Delay Time",
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.45f));
     p.push_back(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"synthMix", 1}, "Synth Mix",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 1.00f));
@@ -676,7 +708,7 @@ void FretMIDIProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     harmonizer.reset();
     previewSynth.prepare(sampleRate);
     bleedCanceller.prepare(sampleRate);
-    bleedCanceller.setAggressiveness(0.45f);
+    bleedCanceller.setAggressiveness(0.92f);
     calibrator.reset();
     smoothedInputGain = juce::Decibels::decibelsToGain(apvts.getRawParameterValue("inputGainDb")->load());
     midiSustainPedalDown = false;
@@ -759,7 +791,7 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.legatoConfirmFrames = 2;
     cfg.legatoHopoFrameThresh = 0.56f;
     cfg.stepSettledBend = true;
-    cfg.stepBendHoldFrames = 2;
+    cfg.stepBendHoldFrames = 3;
     cfg.vocalMelodicAssist = true;
     cfg.reattackThresh = std::clamp(0.48f + delta * 0.8f, 0.28f, 0.86f);
     cfg.reattackProbThresh = std::clamp(0.38f + delta * 0.8f, 0.20f, 0.82f);
@@ -896,14 +928,19 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     }
     previewSynth.setPatchMask(synthMask);
     previewSynth.setPitchBendRange(cfg.pitchBendRange);
-    if (params.synthSpace != nullptr)   previewSynth.setSpaceAmount(params.synthSpace->load(std::memory_order_relaxed));
-    if (params.synthShimmer != nullptr) previewSynth.setShimmerAmount(params.synthShimmer->load(std::memory_order_relaxed));
-    if (params.synthTone != nullptr)    previewSynth.setToneCutoff(params.synthTone->load(std::memory_order_relaxed));
-    if (params.synthRes != nullptr)     previewSynth.setToneResonance(params.synthRes->load(std::memory_order_relaxed));
-    if (params.synthDrive != nullptr)   previewSynth.setDriveAmount(params.synthDrive->load(std::memory_order_relaxed));
-    if (params.synthWarp != nullptr)    previewSynth.setWarpAmount(params.synthWarp->load(std::memory_order_relaxed));
-    if (params.synthDelay != nullptr)   previewSynth.setDelayAmount(params.synthDelay->load(std::memory_order_relaxed));
-    if (params.synthMix != nullptr)     previewSynth.setMasterMix(params.synthMix->load(std::memory_order_relaxed));
+    if (params.synthSpace != nullptr)        previewSynth.setSpaceAmount(params.synthSpace->load(std::memory_order_relaxed));
+    if (params.synthReverbTone != nullptr)   previewSynth.setReverbTone(params.synthReverbTone->load(std::memory_order_relaxed));
+    if (params.synthShimmer != nullptr)      previewSynth.setShimmerAmount(params.synthShimmer->load(std::memory_order_relaxed));
+    if (params.synthShimmerColor != nullptr) previewSynth.setShimmerColor(params.synthShimmerColor->load(std::memory_order_relaxed));
+    if (params.synthTone != nullptr)         previewSynth.setToneCutoff(params.synthTone->load(std::memory_order_relaxed));
+    if (params.synthRes != nullptr)          previewSynth.setToneResonance(params.synthRes->load(std::memory_order_relaxed));
+    if (params.synthDrive != nullptr)        previewSynth.setDriveAmount(params.synthDrive->load(std::memory_order_relaxed));
+    if (params.synthDriveBias != nullptr)    previewSynth.setDriveBias(params.synthDriveBias->load(std::memory_order_relaxed));
+    if (params.synthWarp != nullptr)         previewSynth.setWarpAmount(params.synthWarp->load(std::memory_order_relaxed));
+    if (params.synthWarpRate != nullptr)     previewSynth.setWarpRate(params.synthWarpRate->load(std::memory_order_relaxed));
+    if (params.synthDelay != nullptr)        previewSynth.setDelayAmount(params.synthDelay->load(std::memory_order_relaxed));
+    if (params.synthDelayTime != nullptr)    previewSynth.setDelayTime(params.synthDelayTime->load(std::memory_order_relaxed));
+    if (params.synthMix != nullptr)          previewSynth.setMasterMix(params.synthMix->load(std::memory_order_relaxed));
 
     // FretMIDI v15 Polyphonic In-Key MPE Harmonizer
     const int hMode = params.harmMode ? std::clamp(static_cast<int>(params.harmMode->load(std::memory_order_relaxed)), 0, 8) : 0;

@@ -383,10 +383,12 @@ public:
                 curSupport = std::max({frameProb[sOnset], frameProb[sCur], fineVal});
 
                 // Smooth melodic/vocal/fret-slide pitch-step transition: when pitch moves >= 0.72 semitones away,
-                // old pitch fades (<0.35), and the new semitone holds steadily, step cleanly to the new note & fret!
+                // settles near the new semitone center, old pitch fades (<0.35), and new pitch holds steadily, step cleanly!
+                const float distToNewCenter = std::abs(v.curMidi - static_cast<float>(MIDI_MIN + sCur));
                 if (cfg.stepSettledBend && sCur != sOnset &&
                     std::abs(v.curMidi - static_cast<float>(v.midiOnset)) >= 0.72f &&
-                    frameProb[sOnset] < 0.35f && frameProb[sCur] >= 0.42f) {
+                    distToNewCenter <= 0.36f &&
+                    frameProb[sOnset] < 0.35f && frameProb[sCur] >= 0.44f) {
                     if (++v.bendStepCount >= cfg.stepBendHoldFrames) {
                         const int newMidi = std::clamp(MIDI_MIN + sCur, cfg.minMidiNote, cfg.maxMidiNote);
                         const int newS = newMidi - MIDI_MIN;

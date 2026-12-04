@@ -255,17 +255,29 @@ public:
         bendRangeSemis = static_cast<float>(std::clamp(semitones, 1, 96));
     }
 
-    /** Macro 1: Reverb space size, tape echo depth & wetness (0..1, default 0.58). */
+    /** Macro 1: Reverb space size & wetness (0..1, default 0.58). */
     void setSpaceAmount(float amt) {
         spaceAmount = std::clamp(amt, 0.0f, 1.0f);
     }
     float getSpaceAmount() const { return spaceAmount; }
+
+    /** Macro 1b: Reverb damping / room brightness (0..1 -> 1.2 kHz felt dark .. 9.8 kHz bright glass, default 0.52). */
+    void setReverbTone(float amt) {
+        reverbTone = std::clamp(amt, 0.0f, 1.0f);
+    }
+    float getReverbTone() const { return reverbTone; }
 
     /** Macro 2: Octave-up (+12/+24) stereo shimmer halo feedback & blend (0..1, default 0.45). */
     void setShimmerAmount(float amt) {
         shimmerAmount = std::clamp(amt, 0.0f, 1.0f);
     }
     float getShimmerAmount() const { return shimmerAmount; }
+
+    /** Macro 2b: Shimmer octave color / +24 harmonic air & brightness (0..1, default 0.55). */
+    void setShimmerColor(float amt) {
+        shimmerColor = std::clamp(amt, 0.0f, 1.0f);
+    }
+    float getShimmerColor() const { return shimmerColor; }
 
     /** Macro 3: Global resonant 2-pole ZDF SVF lowpass cutoff (0..1 -> 120 Hz .. 18 kHz, default 0.72). */
     void setToneCutoff(float amt) {
@@ -287,17 +299,35 @@ public:
     }
     float getDriveAmount() const { return driveAmount; }
 
+    /** Macro 4b: Drive character — 0 = warm asymmetric even-harmonic tube/tape, 1 = tight crisp symmetric crunch. */
+    void setDriveBias(float amt) {
+        driveBias = std::clamp(amt, 0.0f, 1.0f);
+    }
+    float getDriveBias() const { return driveBias; }
+
     /** Macro 5: Stereo chorus width & analog tape pitch drift/warp (0..1, default 0.45). */
     void setWarpAmount(float amt) {
         warpAmount = std::clamp(amt, 0.0f, 1.0f);
     }
     float getWarpAmount() const { return warpAmount; }
 
+    /** Macro 5b: Stereo chorus & tape wobble modulation rate (0..1 -> 0.35x .. 3.8x speed, default 0.42). */
+    void setWarpRate(float amt) {
+        warpRate = std::clamp(amt, 0.0f, 1.0f);
+    }
+    float getWarpRate() const { return warpRate; }
+
     /** Macro 6: Independent stereo dotted-eighth tape echo mix & feedback (0..1, default 0.32). */
     void setDelayAmount(float amt) {
         delayAmount = std::clamp(amt, 0.0f, 1.0f);
     }
     float getDelayAmount() const { return delayAmount; }
+
+    /** Macro 6b: Stereo tape echo time (0..1 -> 90 ms slapback .. 420 ms L / 630 ms R dotted-eighth, default 0.45). */
+    void setDelayTime(float amt) {
+        delayTime = std::clamp(amt, 0.0f, 1.0f);
+    }
+    float getDelayTime() const { return delayTime; }
 
     /** Synth wet output level (0..1, default 1.0). */
     void setMasterMix(float mix) {
@@ -423,11 +453,12 @@ public:
         const float nyqClamp = srF * 0.37f;
         constexpr float kTwoPi = 6.283185307179586f;
 
-        const float driftInc    = 0.33f * invSr;
-        const float wowInc      = 0.54f * invSr;
-        const float flutterInc  = 5.65f * invSr;
-        const float chLfo1Inc   = 0.43f * invSr;
-        const float chLfo2Inc   = 0.69f * invSr;
+        const float rateScale   = 0.35f + 3.45f * warpRate;
+        const float driftInc    = 0.33f * rateScale * invSr;
+        const float wowInc      = 0.54f * rateScale * invSr;
+        const float flutterInc  = 5.65f * (0.70f + 0.85f * warpRate) * invSr;
+        const float chLfo1Inc   = 0.43f * rateScale * invSr;
+        const float chLfo2Inc   = 0.69f * rateScale * invSr;
         const float echoLfoInc  = 0.47f * (2.0f * invSr);
         const float shimPhIncL  = 1.0f / std::max(128.0f, shimGrainL);
         const float shimPhIncR  = 1.0f / std::max(128.0f, shimGrainR);
@@ -438,20 +469,30 @@ public:
         for (int c = 0; c < 4; ++c) revModInc[c] = kRevModHz[c] * invSr;
         const float revModDepth = std::clamp(0.00042f * srF, 2.0f, 24.0f);
 
-        // Dynamic FDN damping: warm silk at low shimmer, opens to 7.8 kHz so +12/+24 shimmer glows!
-        const float revDampHz = 4400.0f + 3400.0f * shimmerAmount;
-        const float revDampCoeff = std::clamp(1.0f - std::exp(-kTwoPi * revDampHz * invSr), 0.05f, 0.84f);
+        // Dynamic FDN damping controlled directly by REVERB X-axis (reverbTone: 650 Hz warm dark felt -> 11.1 kHz bright hall!)
+        const float revDampHz = std::min(srF * 0.40f, 650.0f + 10500.0f * (reverbTone * reverbTone) + 1200.0f * shimmerAmount);
+        const float revDampCoeff = std::clamp(1.0f - std::exp(-kTwoPi * revDampHz * invSr), 0.04f, 0.90f);
+
+        // Dynamic Shimmer LP brightness controlled directly by SHIMMER X-axis (shimmerColor: 2.2 kHz warm -> 8.8 kHz air!)
+        const float shimCutHz = std::min(srF * 0.40f, 2200.0f + 6600.0f * shimmerColor);
+        const float effShimPostLp = std::clamp(1.0f - std::exp(-kTwoPi * shimCutHz * invSr), 0.04f, 0.88f);
+
+        // Dynamic Delay Time controlled directly by DELAY X-axis (delayTime: 90 ms slapback -> 420 ms L / 630 ms R!)
+        const float halfSr = srF * 0.5f;
+        const float targetTapSecL = 0.090f + 0.330f * delayTime;
+        const float targetTapL = std::clamp(targetTapSecL * halfSr, 32.0f, static_cast<float>(kEchoBufSize - 64));
+        const float targetTapR = std::clamp(targetTapSecL * 1.50f * halfSr, 48.0f, static_cast<float>(kEchoBufSize - 64));
 
         // BIBO-stable target reverb, cascading shimmer & tape echo parameters
         const float targetFb = anyActive
-            ? (0.45f + 0.40f * spaceAmount)
-            : (0.24f + 0.24f * spaceAmount);
+            ? (0.42f + 0.43f * spaceAmount)
+            : (0.22f + 0.26f * spaceAmount);
         const float targetEchoFb = delayAmount * (anyActive ? 0.58f : 0.34f);
 
         const float wetMixScale = 0.72f * spaceAmount;
         const float shimCascadeFb = (anyActive ? 0.52f : 0.16f) * shimmerAmount;
         const float shimFbWeight  = 0.54f * shimmerAmount;
-        const float shimOct2Blend = 0.50f * shimmerAmount; // ethereal +24 upper-octave liquid-glass halo!
+        const float shimOct2Blend = (0.10f + 0.90f * shimmerColor) * shimmerAmount; // X controls +1 warm vs +2 crystal!
         const float shimDirectGain = (0.50f + 0.50f * spaceAmount)
                                    * (1.08f * shimmerAmount + 0.96f * shimmerAmount * shimmerAmount);
         const float echoWet = (0.44f * delayAmount) * (0.86f + 0.28f * driveAmount);
@@ -459,8 +500,9 @@ public:
         const float driftScale = 0.06f + 2.35f * warpAmount;
         const float effChorusDepth = chorusDepth * (0.20f + 1.25f * warpAmount);
         const float chWetScale = 1.45f * warpAmount;
-        const float masterDrive = 1.0f + 1.40f * driveAmount;
-        const float masterDriveComp = 1.0f / (1.0f + 0.46f * driveAmount);
+        const float masterDrive = 1.0f + (1.35f + 0.95f * driveBias) * driveAmount;
+        const float masterAsym  = (0.22f * (1.0f - driveBias) + 0.02f) * driveAmount;
+        const float masterDriveComp = 1.0f / (1.0f + (0.42f + 0.22f * driveBias) * driveAmount);
         const float baseOutLevel = layerNorm * masterGain * masterMix;
         const bool applyMasterLp = (toneCutoff < 0.992f) || (toneResonance > 0.05f);
         const bool runShimmer = (shimmerAmount > 0.002f) || (shimEnergy > 1e-7f);
@@ -1196,11 +1238,13 @@ public:
                     const float inR = 0.5f * echoAccR;
                     echoAccL = 0.0f; echoAccR = 0.0f;
 
+                    echoTapL += 0.004f * (targetTapL - echoTapL);
+                    echoTapR += 0.004f * (targetTapR - echoTapR);
                     echoLfoPhase += echoLfoInc; if (echoLfoPhase >= 1.0f) echoLfoPhase -= 1.0f;
                     const float mod = echoModDepth * (0.55f + 0.75f * driveAmount) * fastSinUnit(echoLfoPhase);
 
-                    const float rawTapL = readRing<kEchoBufSize>(echoBufL, echoWrite, echoTapL + mod);
-                    const float rawTapR = readRing<kEchoBufSize>(echoBufR, echoWrite, echoTapR - mod);
+                    const float rawTapL = readRing<kEchoBufSize>(echoBufL, echoWrite, std::clamp(echoTapL + mod, 16.0f, static_cast<float>(kEchoBufSize - 32)));
+                    const float rawTapR = readRing<kEchoBufSize>(echoBufR, echoWrite, std::clamp(echoTapR - mod, 16.0f, static_cast<float>(kEchoBufSize - 32)));
 
                     echoLpL += echoLpCoeff * (rawTapL - echoLpL);
                     echoHpL += echoHpCoeff * (echoLpL - echoHpL);
@@ -1275,11 +1319,11 @@ public:
 
                     shimHpL += shimHpCoeff * (rawShimL - shimHpL);
                     shimLp1L += shimLpCoeff * ((rawShimL - shimHpL) - shimLp1L);
-                    shimLp2L += shimPostLpCoeff * (shimLp1L - shimLp2L);
+                    shimLp2L += effShimPostLp * (shimLp1L - shimLp2L);
 
                     shimHpR += shimHpCoeff * (rawShimR - shimHpR);
                     shimLp1R += shimLpCoeff * ((rawShimR - shimHpR) - shimLp1R);
-                    shimLp2R += shimPostLpCoeff * (shimLp1R - shimLp2R);
+                    shimLp2R += effShimPostLp * (shimLp1R - shimLp2R);
 
                     shimSilkPrevL = 0.82f * fastSoftSat(shimLp1L * (1.0f / 0.82f));
                     shimSilkPrevR = 0.82f * fastSoftSat(shimLp1R * (1.0f / 0.82f));
@@ -1347,12 +1391,12 @@ public:
                     sigR = v2R * svfResComp;
                 }
 
-                // Macro 4: Warm Mk.gee tape/tube saturation + smooth bounded 0.89 master ceiling
+                // Macro 4: Real 2-Axis Analog Saturation (Y = drive gain, X = warm asymmetric tube vs crisp symmetric crunch)
                 if (driveAmount > 0.001f) {
                     const float pL = sigL * masterDrive;
                     const float pR = sigR * masterDrive;
-                    const float sL = fastSoftSat(pL + 0.08f * driveAmount * pL * pL) * masterDriveComp;
-                    const float sR = fastSoftSat(pR + 0.08f * driveAmount * pR * pR) * masterDriveComp;
+                    const float sL = fastSoftSat(pL + masterAsym * pL * pL) * masterDriveComp;
+                    const float sR = fastSoftSat(pR + masterAsym * pR * pR) * masterDriveComp;
                     masterDcL += 0.0012f * (sL - masterDcL);
                     masterDcR += 0.0012f * (sR - masterDcR);
                     sigL = 0.89f * fastSoftSat((sL - masterDcL) * (1.0f / 0.89f));
@@ -1556,12 +1600,17 @@ private:
     uint32_t patchMask{MaskNone};
     float bendRangeSemis{48.0f};
     float spaceAmount{0.58f};
+    float reverbTone{0.52f};
     float shimmerAmount{0.45f};
+    float shimmerColor{0.55f};
     float toneCutoff{0.72f};
     float toneResonance{0.18f};
     float driveAmount{0.30f};
+    float driveBias{0.35f};
     float warpAmount{0.45f};
+    float warpRate{0.42f};
     float delayAmount{0.32f};
+    float delayTime{0.45f};
     float masterMix{1.0f};
     float masterGain{1.0f};
 

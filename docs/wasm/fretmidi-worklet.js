@@ -1,7 +1,7 @@
 // FretMIDI v15 Live WebAssembly AudioWorkletProcessor
 // Runs the exact C++ SynthBleedCanceller + GuitarMidiEngine + MidiHarmonizer + PreviewSynth
 // in real time at 128-sample Web Audio quanta (zero audio-thread heap allocations in WASM).
-import createFretMIDIWasm from './fretmidi_wasm.js';
+import createFretMIDIWasm from './fretmidi_wasm.js?v=15.3';
 
 const TELEMETRY_FLOATS = 56;
 
@@ -103,7 +103,16 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
             Number(msg.delay ?? 0.32)
           );
         }
-        if (this.mod._fm_set_synth_res && msg.res !== undefined) {
+        if (this.mod._fm_set_synth_xy2) {
+          this.mod._fm_set_synth_xy2(
+            Number(msg.warpRate ?? 0.42),
+            Number(msg.res ?? 0.18),
+            Number(msg.shimmerColor ?? 0.55),
+            Number(msg.driveBias ?? 0.35),
+            Number(msg.delayTime ?? 0.45),
+            Number(msg.reverbTone ?? 0.52)
+          );
+        } else if (this.mod._fm_set_synth_res && msg.res !== undefined) {
           this.mod._fm_set_synth_res(Number(msg.res ?? 0.18));
         }
         break;

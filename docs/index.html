@@ -598,6 +598,9 @@
     background-repeat: no-repeat;
   }
   .micro-select:focus { outline: none; }
+  .micro-select::picker-icon,
+  .inline-sel::picker-icon,
+  .s-select::picker-icon { display: none; }
 
   /* Center: 01 / PITCH Screen */
   .stage-center {
@@ -1105,8 +1108,6 @@
     overflow: hidden;
     outline: none;
   }
-  .art-box.axis-x { cursor: ew-resize; }
-  .art-box.axis-y { cursor: ns-resize; }
   .art-box:focus-visible { box-shadow: 0 0 0 2px var(--vermilion); }
   .art-box canvas { width: 100%; height: 100%; display: block; }
 
@@ -1613,7 +1614,7 @@
         </section>
       </div>
 
-      <!-- Lower-Right: 3x2 Literal TE Instrument FX Screens (Zero Idle Animation!) -->
+      <!-- Lower-Right: 3x2 True 2-Axis (X + Y) Real-DSP TE FX Screens (Zero Idle Animation!) -->
       <section class="lower-right" aria-label="Stereo Effects">
         <div class="art-grid">
           <div class="art-tile">
@@ -1621,7 +1622,7 @@
               <span class="art-lbl">warp</span>
               <span id="valWarp" class="art-val">58%</span>
             </div>
-            <div id="padWarp" class="art-box axis-x" role="slider" tabindex="0" aria-label="Stereo chorus and tape warp" aria-valuemin="0" aria-valuemax="100" aria-valuenow="58" title="Drag left/right to split stereo warp (double-click resets)">
+            <div id="padWarp" class="art-box" role="slider" tabindex="0" aria-label="Stereo chorus width and rate" aria-valuemin="0" aria-valuemax="100" aria-valuenow="58" title="X = stereo chorus width &amp; drift, Y = chorus &amp; tape wobble rate (double-click resets)">
               <canvas id="artWarp"></canvas>
             </div>
           </div>
@@ -1631,7 +1632,7 @@
               <span class="art-lbl">filter</span>
               <span id="valTone" class="art-val">64%</span>
             </div>
-            <div id="padTone" class="art-box axis-x" role="slider" tabindex="0" aria-label="Lowpass filter cutoff" aria-valuemin="0" aria-valuemax="100" aria-valuenow="64" title="Drag left/right to slide LO-HI filter cutoff (double-click resets)">
+            <div id="padTone" class="art-box" role="slider" tabindex="0" aria-label="Resonant lowpass filter cutoff and Q" aria-valuemin="0" aria-valuemax="100" aria-valuenow="64" title="X = lowpass cutoff (120Hz-18kHz), Y = resonant peak Q (double-click resets)">
               <canvas id="artTone"></canvas>
             </div>
           </div>
@@ -1641,7 +1642,7 @@
               <span class="art-lbl">shimmer</span>
               <span id="valShimmer" class="art-val">14%</span>
             </div>
-            <div id="padShimmer" class="art-box axis-y" role="slider" tabindex="0" aria-label="Octave shimmer" aria-valuemin="0" aria-valuemax="100" aria-valuenow="14" title="Drag up/down to lift +1 and +2 octave shimmer bars (double-click resets)">
+            <div id="padShimmer" class="art-box" role="slider" tabindex="0" aria-label="Octave shimmer amount and color" aria-valuemin="0" aria-valuemax="100" aria-valuenow="14" title="Y = octave shimmer amount, X = +1 warm to +2 crystal air (double-click resets)">
               <canvas id="artShimmer"></canvas>
             </div>
           </div>
@@ -1651,7 +1652,7 @@
               <span class="art-lbl">drive</span>
               <span id="valDrive" class="art-val">56%</span>
             </div>
-            <div id="padDrive" class="art-box axis-y" role="slider" tabindex="0" aria-label="Overdrive saturation" aria-valuemin="0" aria-valuemax="100" aria-valuenow="56" title="Drag up/down to drive waveform into clipping rails (double-click resets)">
+            <div id="padDrive" class="art-box" role="slider" tabindex="0" aria-label="Overdrive gain and character" aria-valuemin="0" aria-valuemax="100" aria-valuenow="56" title="Y = saturation gain, X = warm asymmetric tube to crisp crunch (double-click resets)">
               <canvas id="artDrive"></canvas>
             </div>
           </div>
@@ -1661,7 +1662,7 @@
               <span class="art-lbl">delay</span>
               <span id="valDelay" class="art-val">30%</span>
             </div>
-            <div id="padDelay" class="art-box axis-x" role="slider" tabindex="0" aria-label="Stereo tape delay" aria-valuemin="0" aria-valuemax="100" aria-valuenow="30" title="Drag left/right to stretch fading echo taps (double-click resets)">
+            <div id="padDelay" class="art-box" role="slider" tabindex="0" aria-label="Stereo tape delay level and time" aria-valuemin="0" aria-valuemax="100" aria-valuenow="30" title="Y = echo level &amp; feedback, X = tape delay time 90ms-420ms (double-click resets)">
               <canvas id="artDelay"></canvas>
             </div>
           </div>
@@ -1671,7 +1672,7 @@
               <span class="art-lbl">reverb</span>
               <span id="valSpace" class="art-val">44%</span>
             </div>
-            <div id="padSpace" class="art-box" role="slider" tabindex="0" aria-label="3D stereo reverb space" aria-valuemin="0" aria-valuemax="100" aria-valuenow="44" title="Drag up/down for room size, left/right to steer 3D room (double-click resets)">
+            <div id="padSpace" class="art-box" role="slider" tabindex="0" aria-label="3D stereo reverb depth and tone" aria-valuemin="0" aria-valuemax="100" aria-valuenow="44" title="Y = room size &amp; depth, X = dark felt to bright glass damping (double-click resets)">
               <canvas id="artSpace"></canvas>
             </div>
           </div>
@@ -1816,7 +1817,11 @@
       label: 'tape deck tone',
       sub: 'warm vintage cassette',
       patchMask: 1, // tape
-      macros: { space: 0.44, shimmer: 0.14, tone: 0.64, drive: 0.56, mix: 1.00, warp: 0.58, delay: 0.30 },
+      macros: {
+        space: 0.44, reverbTone: 0.44, shimmer: 0.14, shimmerColor: 0.42,
+        tone: 0.64, res: 0.20, drive: 0.56, driveBias: 0.25,
+        mix: 1.00, warp: 0.58, warpRate: 0.38, delay: 0.30, delayTime: 0.45,
+      },
       harm: { mode: 0, key: 4, scale: 0, customMask: 0, snapToScale: true, mix: 0.72 },
       speakerSafe: true,
       acousticProfile: false,
@@ -1824,8 +1829,12 @@
     {
       label: 'still water',
       sub: 'clean ambient room',
-      patchMask: 1, // tape
-      macros: { space: 0.52, shimmer: 0.22, tone: 0.60, drive: 0.28, mix: 1.00, warp: 0.42, delay: 0.34 },
+      patchMask: 2, // bowed
+      macros: {
+        space: 0.72, reverbTone: 0.54, shimmer: 0.36, shimmerColor: 0.50,
+        tone: 0.72, res: 0.15, drive: 0.18, driveBias: 0.20,
+        mix: 1.00, warp: 0.44, warpRate: 0.26, delay: 0.38, delayTime: 0.58,
+      },
       harm: { mode: 0, key: 4, scale: 0, customMask: 0, snapToScale: true, mix: 0.72 },
       speakerSafe: true,
       acousticProfile: false,
@@ -1834,7 +1843,11 @@
       label: 'glass cathedral',
       sub: 'bowed + glass fifths',
       patchMask: 18, // bowed | glass
-      macros: { space: 0.86, shimmer: 0.78, tone: 0.76, drive: 0.16, mix: 1.00, warp: 0.38, delay: 0.46 },
+      macros: {
+        space: 0.86, reverbTone: 0.82, shimmer: 0.78, shimmerColor: 0.82,
+        tone: 0.76, res: 0.22, drive: 0.18, driveBias: 0.35,
+        mix: 1.00, warp: 0.42, warpRate: 0.32, delay: 0.46, delayTime: 0.65,
+      },
       harm: { mode: 6, key: 4, scale: 0, customMask: 97, snapToScale: true, mix: 0.78 },
       speakerSafe: true,
       acousticProfile: false,
@@ -1843,7 +1856,11 @@
       label: 'velvet ninth',
       sub: 'tape + glass ninth',
       patchMask: 17, // tape | glass
-      macros: { space: 0.70, shimmer: 0.58, tone: 0.68, drive: 0.38, mix: 1.00, warp: 0.64, delay: 0.42 },
+      macros: {
+        space: 0.72, reverbTone: 0.56, shimmer: 0.62, shimmerColor: 0.64,
+        tone: 0.70, res: 0.24, drive: 0.42, driveBias: 0.30,
+        mix: 1.00, warp: 0.52, warpRate: 0.44, delay: 0.42, delayTime: 0.50,
+      },
       harm: { mode: 7, key: 4, scale: 0, customMask: 160, snapToScale: true, mix: 0.74 },
       speakerSafe: true,
       acousticProfile: false,
@@ -1852,7 +1869,11 @@
       label: 'open air',
       sub: 'speaker-safe acoustic',
       patchMask: 3, // tape | bowed
-      macros: { space: 0.52, shimmer: 0.38, tone: 0.68, drive: 0.22, mix: 0.85, warp: 0.32, delay: 0.28 },
+      macros: {
+        space: 0.56, reverbTone: 0.52, shimmer: 0.42, shimmerColor: 0.48,
+        tone: 0.66, res: 0.14, drive: 0.24, driveBias: 0.32,
+        mix: 0.85, warp: 0.30, warpRate: 0.30, delay: 0.24, delayTime: 0.38,
+      },
       harm: { mode: 3, key: 4, scale: 0, customMask: 64, snapToScale: true, mix: 0.58 },
       speakerSafe: true,
       acousticProfile: true,
@@ -2005,23 +2026,28 @@
 
   const synthMacros = {
     space: 0.44,
+    reverbTone: 0.44,
     shimmer: 0.14,
+    shimmerColor: 0.42,
     tone: 0.64,
-    res: 0.18,
+    res: 0.20,
     drive: 0.56,
+    driveBias: 0.25,
     mix: 1.00,
     warp: 0.58,
+    warpRate: 0.38,
     delay: 0.30,
+    delayTime: 0.45,
   };
 
   // True free 2D XY pad positions (x, y in [0..1]; y=0 bottom, y=1 top)
   const padXY = {
-    warp:    { x: 0.58, y: 0.52 },
-    tone:    { x: 0.64, y: 0.18 },
-    shimmer: { x: 0.50, y: 0.14 },
-    drive:   { x: 0.46, y: 0.56 },
-    delay:   { x: 0.55, y: 0.30 },
-    space:   { x: 0.50, y: 0.44 },
+    warp:    { x: 0.58, y: 0.38 },
+    tone:    { x: 0.64, y: 0.20 },
+    shimmer: { x: 0.42, y: 0.14 },
+    drive:   { x: 0.25, y: 0.56 },
+    delay:   { x: 0.45, y: 0.30 },
+    space:   { x: 0.44, y: 0.44 },
   };
 
   const harmState = {
@@ -2298,7 +2324,7 @@
     });
   }
 
-  // ---- Precision TE Screen Backdrop + Circular Reticle Helper ----
+  // ---- Precision TE 2-Axis XY Screen Backdrop + Guides + Reticle Helpers ----
   function drawPadGrid(ctx, w, h) {
     // Subtle dotted coordinate matrix
     ctx.fillStyle = palette.hair;
@@ -2307,17 +2333,28 @@
         ctx.fillRect(Math.round((w * gx) / 4), Math.round((h * gy) / 4), 1, 1);
       }
     }
-    // Precision corner crosshair ticks (+)
+    // 4-edge midpoint ticks (N / S / E / W) signaling true 2-axis XY surface
     ctx.strokeStyle = palette.hair;
-    ctx.lineWidth = 0.85;
-    const m = 6, t = 3;
-    const corners = [[m, m], [w - m, m], [m, h - m], [w - m, h - m]];
-    for (const [cx, cy] of corners) {
-      ctx.beginPath();
-      ctx.moveTo(cx - t, cy); ctx.lineTo(cx + t, cy);
-      ctx.moveTo(cx, cy - t); ctx.lineTo(cx, cy + t);
-      ctx.stroke();
-    }
+    ctx.lineWidth = 0.9;
+    const cx = Math.round(w * 0.5) + 0.5;
+    const cy = Math.round(h * 0.5) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(cx, 1); ctx.lineTo(cx, 4);
+    ctx.moveTo(cx, h - 4); ctx.lineTo(cx, h - 1);
+    ctx.moveTo(1, cy); ctx.lineTo(4, cy);
+    ctx.moveTo(w - 4, cy); ctx.lineTo(w - 1, cy);
+    ctx.stroke();
+  }
+
+  function drawXYGuides(ctx, x, y, w, h, accentColor) {
+    ctx.save();
+    ctx.strokeStyle = hexAlpha(accentColor, palette.dark ? 0.24 : 0.16);
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(1, y); ctx.lineTo(w - 1, y);
+    ctx.moveTo(x, 1); ctx.lineTo(x, h - 1);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawReticle(ctx, x, y, accentColor) {
@@ -2337,18 +2374,19 @@
     ctx.restore();
   }
 
-  function xyToCanvas(x, y, w, h, pad = 11) {
+  function xyToCanvas(x, y, w, h, pad = 10) {
     return [pad + x * (w - pad * 2), h - pad - y * (h - pad * 2)];
   }
 
-  // ---- 6 Literal, 1-to-1 Gesture-Matched TE Instrument FX Screens (Zero Idle Animation!) ----
-  // WARP (Drag Left <-> Right): Twin stereo detuned sine waves splitting cleanly apart as X increases
+  // ---- 6 True 2-Axis (X + Y) Real-DSP TE FX Screens (Zero Idle Animation!) ----
+  // 01 WARP: X = stereo chorus width & drift, Y = chorus & tape wobble rate (0.35x..3.8x)
   function drawArtWarp() {
     const { ctx, w, h } = artCanvases.warp;
     ctx.clearRect(0, 0, w, h);
     drawPadGrid(ctx, w, h);
 
-    const v = padXY.warp.x; // 0..1 horizontal drag
+    const width = padXY.warp.x;
+    const rate = padXY.warp.y;
     const pad = 8;
     const iw = w - pad * 2;
     const midY = h * 0.5;
@@ -2361,31 +2399,29 @@
     ctx.lineTo(w - pad, Math.round(midY) + 0.5);
     ctx.stroke();
 
-    const phaseSplit = v * 1.25;
-    const freqDetune = 1.0 + v * 0.16;
-    const drift = v * 0.65;
-    const steps = 64;
+    const cycles = 1.25 + 2.25 * rate;
+    const phaseSplit = width * 1.65;
+    const freqDetune = 1.0 + width * 0.16;
+    const steps = 68;
 
-    const evalPrimary = (t) => {
-      const env = 0.35 + 0.65 * Math.sin(t * Math.PI);
-      const warble = Math.sin(t * Math.PI * 1.5) * drift * 0.3;
-      return midY - Math.sin(t * Math.PI * 4 + warble) * amp * env;
+    const evalPrimary = (u) => {
+      const t = u * Math.PI * 2 * cycles;
+      const wobble = width * 0.28 * Math.sin(u * Math.PI);
+      return midY - Math.sin(t + wobble) * amp;
     };
-    const evalTwin = (t) => {
-      if (v < 0.005) return evalPrimary(t);
-      const env = 0.35 + 0.65 * Math.sin(t * Math.PI);
-      const warble = Math.cos(t * Math.PI * 2.2) * drift * 0.45;
-      return midY - Math.sin(t * Math.PI * 4 * freqDetune + phaseSplit + warble) * amp * env;
+    const evalTwin = (u) => {
+      if (width < 0.005) return evalPrimary(u);
+      const t = u * Math.PI * 2 * cycles;
+      return midY - Math.sin(t * freqDetune + phaseSplit) * amp;
     };
 
-    if (v > 0.01) {
+    if (width > 0.01) {
       ctx.beginPath();
       for (let i = 0; i <= steps; ++i) {
-        const t = i / steps;
-        const px = pad + t * iw;
-        const py = evalPrimary(t);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+        const u = i / steps;
+        const px = pad + u * iw;
+        const py = evalPrimary(u);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }
       for (let i = steps; i >= 0; --i) ctx.lineTo(pad + (i / steps) * iw, evalTwin(i / steps));
       ctx.closePath();
@@ -2394,61 +2430,67 @@
 
       ctx.beginPath();
       for (let i = 0; i <= steps; ++i) {
-        const t = i / steps;
-        const px = pad + t * iw;
-        const py = evalTwin(t);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+        const u = i / steps;
+        const px = pad + u * iw;
+        const py = evalTwin(u);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }
-      ctx.strokeStyle = hexAlpha(palette.sage, 0.74);
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = hexAlpha(palette.sage, 0.68);
+      ctx.lineWidth = 1.45;
       ctx.stroke();
     }
 
     ctx.beginPath();
     for (let i = 0; i <= steps; ++i) {
-      const t = i / steps;
-      const px = pad + t * iw;
-      const py = evalPrimary(t);
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+      const u = i / steps;
+      const px = pad + u * iw;
+      const py = evalPrimary(u);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
-    ctx.strokeStyle = v > 0.04 ? palette.ink : palette.sage;
+    ctx.strokeStyle = palette.sage;
     ctx.lineWidth = 1.75;
     ctx.stroke();
 
-    const rx = pad + 4 + v * (iw - 8);
-    drawReticle(ctx, rx, midY, palette.sage);
+    ctx.fillStyle = palette.muted;
+    ctx.font = '600 7.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText(rate > 0.55 ? 'FAST' : 'SLOW', pad, 5);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'right';
+    ctx.fillText(width < 0.08 ? 'MONO' : 'WIDE', w - pad, h - 5);
+
+    const [rx, ry] = xyToCanvas(width, rate, w, h, 9);
+    drawXYGuides(ctx, rx, ry, w, h, palette.sage);
+    drawReticle(ctx, rx, ry, palette.sage);
   }
 
-  // FILTER (Drag Left <-> Right): Cobalt LO -> HI lowpass cutoff wall sliding directly under X cursor
+  // 02 FILTER: X = lowpass cutoff (120Hz..18kHz), Y = real ZDF SVF resonance Q (0.71..5.2)
   function drawArtTone() {
     const { ctx, w, h } = artCanvases.tone;
     ctx.clearRect(0, 0, w, h);
     drawPadGrid(ctx, w, h);
 
-    const v = padXY.tone.x; // 0..1 horizontal cutoff
+    const v = padXY.tone.x;
+    const res = padXY.tone.y;
     const pad = 8;
-    const floorY = h - 18;
-    const rx = pad + v * (w - pad * 2);
-    const passY = Math.round(floorY * 0.44);
+    const floorY = h - 16;
+    const rx = pad + (0.06 + 0.88 * v) * (w - pad * 2);
+    const passY = Math.round(floorY * 0.50);
     const slopeEnd = Math.min(w - pad, rx + Math.max(14, (w - pad * 2) * 0.22));
+    const peakY = Math.max(9, passY - res * (passY - 10));
 
     ctx.strokeStyle = palette.hair;
     ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.moveTo(pad, floorY);
     ctx.lineTo(w - pad, floorY);
-    for (const frac of [0.22, 0.44, 0.66, 0.84]) {
+    for (const frac of [0.25, 0.50, 0.75]) {
       const tx = Math.round(pad + frac * (w - pad * 2)) + 0.5;
       ctx.moveTo(tx, floorY);
       ctx.lineTo(tx, floorY - 4);
     }
     ctx.stroke();
-
-    const res = padXY.tone.y; // 0..1 real SVF resonance
-    const peakLift = res * (passY - 12);
-    const peakY = Math.max(10, passY - peakLift);
 
     const tracePath = () => {
       ctx.beginPath();
@@ -2472,7 +2514,7 @@
     ctx.lineWidth = 1.75;
     ctx.stroke();
 
-    ctx.strokeStyle = hexAlpha(palette.ink, 0.24);
+    ctx.strokeStyle = hexAlpha(palette.cobalt, 0.30);
     ctx.lineWidth = 0.85;
     ctx.setLineDash([2, 2]);
     ctx.beginPath();
@@ -2482,37 +2524,41 @@
     ctx.setLineDash([]);
 
     ctx.fillStyle = palette.muted;
-    ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
-    ctx.textBaseline = 'alphabetic';
+    ctx.font = '600 7.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
-    ctx.fillText('LO', pad, h - 6);
+    ctx.fillText('Q', pad, 5);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('LO', pad, h - 5);
     ctx.textAlign = 'right';
-    ctx.fillText('HI', w - pad, h - 6);
+    ctx.fillText('HI', w - pad, h - 5);
 
     drawReticle(ctx, rx, peakY, palette.cobalt);
   }
 
-  // SHIMMER (Drag Down <-> Up): DRY -> +1 OCT -> +2 OCT crystal harmonic octave ladder
+  // 03 SHIMMER: Y = octave shimmer level & feedback, X = +1 warm (left) -> +2 crystal air (right)
   function drawArtShimmer() {
     const { ctx, w, h } = artCanvases.shimmer;
     ctx.clearRect(0, 0, w, h);
     drawPadGrid(ctx, w, h);
 
-    const v = padXY.shimmer.y; // 0..1 vertical drag
-    const pad = 9;
-    const yDry = h - 18;
-    const yOct1 = Math.round(h * 0.50);
-    const yOct2 = 20;
+    const amt = padXY.shimmer.y;
+    const color = padXY.shimmer.x;
+    const pad = 8;
+    const yDry = h - 16;
+    const yOct1 = Math.round(h * 0.48);
+    const yOct2 = 16;
     const lineL = pad + 24;
     const lineR = w - pad;
-    const midX = (lineL + lineR) * 0.5;
+    const starX = lineL + 6 + color * Math.max(10, (lineR - lineL) - 12);
+    const reachY = yDry - amt * (yDry - yOct2);
 
     const staves = [
       { y: yDry, lbl: 'DRY', lit: true, isDry: true },
-      { y: yOct1, lbl: '+1', lit: v > 0.04, isDry: false },
-      { y: yOct2, lbl: '+2', lit: v > 0.20, isDry: false },
+      { y: yOct1, lbl: '+1', lit: amt > 0.04, isDry: false },
+      { y: yOct2, lbl: '+2', lit: amt > 0.14 && color > 0.25, isDry: false },
     ];
-    ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
+    ctx.font = '600 7.5px "JetBrains Mono", ui-monospace, monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     for (const st of staves) {
@@ -2526,14 +2572,13 @@
       ctx.fillText(st.lbl, pad, st.y);
     }
 
-    const reachY = yDry - v * (yDry - yOct2);
-    if (v > 0.02) {
-      ctx.strokeStyle = hexAlpha(palette.ochre, 0.55);
-      ctx.lineWidth = 1.1;
+    if (amt > 0.02) {
+      ctx.strokeStyle = hexAlpha(palette.ochre, 0.52);
+      ctx.lineWidth = 1.05;
       ctx.setLineDash([2.5, 2.5]);
       ctx.beginPath();
-      ctx.moveTo(midX, yDry - 4);
-      ctx.lineTo(midX, reachY);
+      ctx.moveTo(starX, yDry - 4);
+      ctx.lineTo(starX, reachY);
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -2554,38 +2599,45 @@
       ctx.fill();
     };
 
-    // DRY root note dot
     ctx.fillStyle = palette.ink;
     ctx.beginPath();
-    ctx.arc(midX, yDry, 3.2, 0, Math.PI * 2);
+    ctx.arc(starX, yDry, 3.0, 0, Math.PI * 2);
     ctx.fill();
 
-    if (v > 0.03) {
-      const a1 = Math.min(1, v * 1.15);
-      drawStar(midX, yOct1, 3 + 5.5 * v, a1);
-      drawStar(midX - 18, yOct1, 2 + 3.2 * v, a1 * 0.65);
-      drawStar(midX + 18, yOct1, 2 + 3.2 * v, a1 * 0.65);
+    if (amt > 0.03) {
+      const warmW = 1.10 - 0.35 * color;
+      const a1 = Math.min(1, amt * warmW);
+      drawStar(starX, yOct1, 2.8 + 4.8 * amt * warmW, a1);
+      drawStar(Math.max(lineL + 3, starX - 16), yOct1, 1.8 + 2.8 * amt * warmW, a1 * 0.60);
     }
-    if (v > 0.16) {
-      const s2 = Math.min(1, (v - 0.16) / 0.84);
-      drawStar(midX, yOct2, 2.5 + 5 * s2, s2);
-      drawStar(midX - 14, yOct2, 1.6 + 2.6 * s2, s2 * 0.60);
-      drawStar(midX + 14, yOct2, 1.6 + 2.6 * s2, s2 * 0.60);
+    if (amt > 0.06) {
+      const airW = 0.22 + 0.95 * color;
+      const a2 = Math.min(1, amt * airW);
+      drawStar(starX, yOct2, 2.0 + 5.6 * amt * airW, a2);
+      drawStar(Math.min(lineR - 3, starX + 15), yOct2, 1.5 + 3.2 * amt * airW, a2 * 0.70);
     }
 
-    drawReticle(ctx, midX, Math.max(yOct2, Math.min(yDry, reachY)), palette.ochre);
+    ctx.fillStyle = palette.muted;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'right';
+    ctx.fillText(color < 0.45 ? 'WARM' : 'AIR', w - pad, h - 5);
+
+    const ry = Math.max(yOct2, Math.min(yDry, reachY));
+    drawXYGuides(ctx, starX, ry, w, h, palette.ochre);
+    drawReticle(ctx, starX, ry, palette.ochre);
   }
 
-  // DRIVE (Drag Down <-> Up): Cranks 2-cycle waveform amplitude up into Vermilion clipping rails
+  // 04 DRIVE: Y = saturation gain, X = asymmetric even-harmonic TUBE (left) -> symmetric CRISP crunch (right)
   function drawArtDrive() {
     const { ctx, w, h } = artCanvases.drive;
     ctx.clearRect(0, 0, w, h);
     drawPadGrid(ctx, w, h);
 
-    const v = padXY.drive.y; // 0..1 vertical drive
+    const amt = padXY.drive.y;
+    const bias = padXY.drive.x;
     const pad = 8;
     const iw = w - pad * 2;
-    const midY = h * 0.5;
+    const midY = h * 0.48;
     const railH = h * 0.255;
 
     ctx.strokeStyle = palette.hairSoft;
@@ -2597,7 +2649,7 @@
 
     const topRail = Math.round(midY - railH) + 0.5;
     const botRail = Math.round(midY + railH) + 0.5;
-    ctx.strokeStyle = hexAlpha(palette.vermilion, 0.55);
+    ctx.strokeStyle = hexAlpha(palette.vermilion, 0.58);
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
@@ -2606,53 +2658,65 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const preGain = 0.56 + v * 5.0;
+    const preGain = 0.60 + (2.4 + 3.2 * bias) * Math.pow(amt, 1.05);
+    const asym = (1.0 - bias) * 0.42 * amt;
     const steps = 80;
-    const evalClipWave = (t) => {
-      const s = Math.sin(t * Math.PI * 4);
-      const shaped = v < 0.01 ? (0.56 * s) : Math.tanh(preGain * s);
-      return midY - shaped * railH;
+    const evalClipWave = (u) => {
+      const raw = Math.sin(u * Math.PI * 4) * preGain;
+      const shaped = raw + asym * raw * raw - asym * 0.35;
+      const sat = amt < 0.01 ? raw : Math.tanh(shaped);
+      return midY - Math.max(-1, Math.min(1, sat)) * railH;
     };
 
     ctx.beginPath();
     ctx.moveTo(pad, midY);
     for (let i = 0; i <= steps; ++i) {
-      const t = i / steps;
-      ctx.lineTo(pad + t * iw, evalClipWave(t));
+      const u = i / steps;
+      ctx.lineTo(pad + u * iw, evalClipWave(u));
     }
     ctx.lineTo(w - pad, midY);
     ctx.closePath();
-    ctx.fillStyle = hexAlpha(palette.vermilion, 0.06 + v * 0.17);
+    ctx.fillStyle = hexAlpha(palette.vermilion, 0.06 + amt * 0.17);
     ctx.fill();
 
     ctx.beginPath();
     for (let i = 0; i <= steps; ++i) {
-      const t = i / steps;
-      const px = pad + t * iw;
-      const py = evalClipWave(t);
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+      const u = i / steps;
+      const px = pad + u * iw;
+      const py = evalClipWave(u);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     }
-    ctx.strokeStyle = v > 0.05 ? palette.vermilion : palette.ink;
-    ctx.lineWidth = 1.9;
+    ctx.strokeStyle = amt > 0.05 ? palette.vermilion : palette.ink;
+    ctx.lineWidth = 1.85;
     ctx.lineJoin = 'round';
     ctx.stroke();
 
-    // Reticle rides directly up/down along the waveform drive range
-    const ry = (h - 14) - v * (h - 28);
-    drawReticle(ctx, w * 0.5, ry, palette.vermilion);
+    ctx.font = '600 7.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = bias < 0.5 ? palette.inkSoft : palette.muted;
+    ctx.fillText('TUBE', pad, h - 5);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = bias >= 0.5 ? palette.inkSoft : palette.muted;
+    ctx.fillText('CRISP', w - pad, h - 5);
+
+    const [rx, ry] = xyToCanvas(bias, amt, w, h, 9);
+    drawXYGuides(ctx, rx, ry, w, h, palette.vermilion);
+    drawReticle(ctx, rx, ry, palette.vermilion);
   }
 
-  // DELAY (Drag Left <-> Right): Stretches fading Ochre echo taps across the timeline under X cursor
+  // 05 DELAY: Y = echo level & feedback, X = tape delay time (90ms slapback -> 420ms dotted-8th)
   function drawArtDelay() {
     const { ctx, w, h } = artCanvases.delay;
     ctx.clearRect(0, 0, w, h);
     drawPadGrid(ctx, w, h);
 
-    const v = padXY.delay.x; // 0..1 horizontal timeline stretch
-    const pad = 10;
-    const floorY = h - 18;
-    const maxH = floorY - 12;
+    const amt = padXY.delay.y;
+    const timeN = padXY.delay.x;
+    const pad = 9;
+    const floorY = h - 16;
+    const topY = 10;
+    const maxH = floorY - topY;
 
     ctx.strokeStyle = palette.hair;
     ctx.lineWidth = 1;
@@ -2661,8 +2725,8 @@
     ctx.lineTo(w - pad, floorY);
     ctx.stroke();
 
-    const dryX = pad + 6;
-    const dryH = maxH * 0.84;
+    const dryX = pad + 5;
+    const dryH = maxH * 0.85;
     const dryTopY = floorY - dryH;
     ctx.strokeStyle = palette.ink;
     ctx.lineWidth = 2.0;
@@ -2672,47 +2736,43 @@
     ctx.stroke();
     ctx.fillStyle = palette.ink;
     ctx.beginPath();
-    ctx.arc(dryX, dryTopY, 2.3, 0, Math.PI * 2);
+    ctx.arc(dryX, dryTopY, 2.2, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = palette.muted;
+    ctx.fillStyle = palette.ink;
     ctx.font = '600 7.5px "JetBrains Mono", ui-monospace, monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText('DRY', pad, h - 6);
+    ctx.fillText('DRY', pad, h - 5);
 
-    const spanMax = (w - pad - 4) - dryX;
-    let reticleX = dryX;
-    let reticleY = floorY - 6;
+    const availW = Math.max(24, (w - pad - 4) - dryX);
+    const tapStep = availW * (0.11 + 0.17 * timeN);
+    const nEchoes = amt < 0.02 ? 0 : Math.max(2, Math.min(6, Math.floor(availW / tapStep)));
 
-    if (v > 0.01) {
-      const nEchoes = Math.max(1, Math.round(1 + v * 5)); // 1..6 repeats stretching right
-      const spanW = spanMax * (0.24 + v * 0.76);
-      const decay = 0.56 + v * 0.28;
-      const firstEchoH = Math.max(7, (0.24 + v * 0.64) * maxH);
-      const tops = [{ x: dryX, y: dryTopY }];
-
+    if (nEchoes > 0) {
+      const tops = [{ x: dryX, y: floorY - maxH * (0.14 + 0.78 * amt) }];
       for (let i = 1; i <= nEchoes; ++i) {
-        const bx = dryX + (i / nEchoes) * spanW;
-        const bh = firstEchoH * Math.pow(decay, i - 1);
-        const topY = floorY - bh;
-        const alpha = Math.max(0.28, 1 - ((i - 1) / Math.max(1, nEchoes)) * 0.60);
-        tops.push({ x: bx, y: topY });
+        const bx = dryX + i * tapStep;
+        if (bx > w - pad - 2) break;
+        const decay = Math.pow(0.46 + 0.44 * amt, i);
+        const bh = Math.max(3, maxH * (0.14 + 0.78 * amt) * decay);
+        const tY = floorY - bh;
+        const alpha = Math.max(0.32, 1 - ((i - 1) / Math.max(1, nEchoes)) * 0.56);
+        tops.push({ x: bx, y: tY });
 
         ctx.strokeStyle = hexAlpha(palette.ochre, alpha);
         ctx.lineWidth = 1.9;
         ctx.beginPath();
         ctx.moveTo(bx, floorY);
-        ctx.lineTo(bx, topY);
+        ctx.lineTo(bx, tY);
         ctx.stroke();
 
         ctx.fillStyle = hexAlpha(palette.ochre, alpha);
         ctx.beginPath();
-        ctx.arc(bx, topY, 2.2, 0, Math.PI * 2);
+        ctx.arc(bx, tY, 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Faint dashed decay envelope curve
       ctx.strokeStyle = hexAlpha(palette.ochre, 0.55);
       ctx.lineWidth = 1.0;
       ctx.setLineDash([2, 2.5]);
@@ -2721,61 +2781,74 @@
       for (let i = 1; i < tops.length; ++i) ctx.lineTo(tops[i].x, tops[i].y);
       ctx.stroke();
       ctx.setLineDash([]);
-
-      const lastTop = tops[tops.length - 1];
-      reticleX = lastTop.x;
-      reticleY = lastTop.y;
     }
 
-    drawReticle(ctx, reticleX, reticleY, palette.ochre);
+    const delayMs = Math.round(90 + 330 * timeN);
+    ctx.fillStyle = palette.ochre;
+    ctx.textAlign = 'right';
+    ctx.fillText(delayMs + 'ms', w - pad, h - 5);
+
+    const rx = Math.max(dryX + 4, Math.min(w - pad - 3, dryX + 6 + timeN * (availW - 8)));
+    const ry = Math.max(topY, Math.min(floorY - 2, floorY - amt * maxH));
+    drawXYGuides(ctx, rx, ry, w, h, palette.ochre);
+    drawReticle(ctx, rx, ry, palette.ochre);
   }
 
-  // 06 REVERB: Iconic 3D perspective wireframe Iris room corridor steering directly under (x, y)
+  // 06 REVERB: Y = room size & depth (ROOM -> HALL), X = FDN damping brightness (DARK 1.2kHz -> BRIGHT 9.8kHz)
   function drawArtSpace() {
     const { ctx, w, h } = artCanvases.space;
     ctx.clearRect(0, 0, w, h);
 
-    const { x, y } = padXY.space;
-    const pad = 11;
-    const [vx, vy] = xyToCanvas(x, y, w, h, pad);
+    const tone = padXY.space.x;
+    const depth = padXY.space.y;
+    const pad = 10;
+    const [vx, vy] = xyToCanvas(tone, depth, w, h, pad);
 
-    // Subtle iris depth atmosphere scaling with room size Y
-    ctx.fillStyle = hexAlpha(palette.iris, (palette.dark ? 0.04 : 0.03) + y * (palette.dark ? 0.14 : 0.10));
+    ctx.fillStyle = hexAlpha(palette.iris, (palette.dark ? 0.04 : 0.03) + depth * (palette.dark ? 0.14 : 0.10));
     ctx.fillRect(0, 0, w, h);
 
-    const outerHalf = Math.min(w, h) * 0.44;
+    const outerHalfW = w * 0.44;
+    const outerHalfH = h * 0.42;
     const ocx = w * 0.5;
-    const ocy = h * 0.5;
-    const backHalf = outerHalf * (0.72 - y * 0.58); // tight box at 0% -> deep nested hall at 100%
-    const rings = Math.round(2 + y * 9);
+    const ocy = h * 0.48;
+    const scale = 0.74 - depth * 0.58;
+    const backW = outerHalfW * scale;
+    const backH = outerHalfH * scale;
+    const rings = Math.round(3 + depth * 7);
 
-    // 4 architectural 3D perspective corner rails connecting front frame -> back wall
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-    ctx.strokeStyle = hexAlpha(palette.iris, 0.34 + y * 0.24);
+    ctx.strokeStyle = hexAlpha(palette.iris, 0.28 + 0.34 * tone);
     ctx.lineWidth = 0.85;
     for (const [sx, sy] of corners) {
       ctx.beginPath();
-      ctx.moveTo(ocx + sx * outerHalf, ocy + sy * outerHalf);
-      ctx.lineTo(vx + sx * backHalf, vy + sy * backHalf);
+      ctx.moveTo(ocx + sx * outerHalfW, ocy + sy * outerHalfH);
+      ctx.lineTo(vx + sx * backW, vy + sy * backH);
       ctx.stroke();
     }
 
-    // Concentric perspective wireframe iris depth frames (100% still until steered!)
     for (let i = 0; i < rings; ++i) {
       const t = rings <= 1 ? 0 : i / (rings - 1);
       const pt = Math.pow(t, 0.88);
       const cx = ocx + (vx - ocx) * pt;
       const cy = ocy + (vy - ocy) * pt;
-      const half = outerHalf + (backHalf - outerHalf) * pt;
+      const hw = outerHalfW + (backW - outerHalfW) * pt;
+      const hh = outerHalfH + (backH - outerHalfH) * pt;
 
-      ctx.strokeStyle = hexAlpha(palette.iris, 0.28 + t * (0.48 + y * 0.22));
-      ctx.lineWidth = i === rings - 1 ? 1.45 : 0.95;
-      ctx.strokeRect(cx - half, cy - half, half * 2, half * 2);
+      ctx.strokeStyle = hexAlpha(palette.iris, (0.22 + t * 0.65) * (0.65 + 0.35 * tone));
+      ctx.lineWidth = i === rings - 1 ? (1.15 + 0.55 * tone) : 0.9;
+      ctx.strokeRect(cx - hw, cy - hh, hw * 2, hh * 2);
     }
 
-    // Soft back-wall fill for crisp 3D depth
-    ctx.fillStyle = hexAlpha(palette.iris, 0.09 + y * 0.12);
-    ctx.fillRect(vx - backHalf, vy - backHalf, backHalf * 2, backHalf * 2);
+    ctx.fillStyle = hexAlpha(palette.iris, 0.06 + (0.08 + 0.16 * tone) * (0.45 + 0.55 * depth));
+    ctx.fillRect(vx - backW, vy - backH, backW * 2, backH * 2);
+
+    ctx.fillStyle = palette.muted;
+    ctx.font = '600 7.5px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.fillText(depth < 0.45 ? 'ROOM' : 'HALL', 8, h - 5);
+    ctx.textAlign = 'right';
+    ctx.fillText(tone < 0.45 ? 'DARK' : 'BRIGHT', w - 8, h - 5);
 
     drawReticle(ctx, vx, vy, palette.iris);
   }
@@ -3231,7 +3304,7 @@
     setStatus('loading', 'loading wasm engine...');
     if (!wasmBuf || !weightsBuf) {
       const [w, m] = await Promise.all([
-        fetch('wasm/fretmidi_wasm.wasm'),
+        fetch('wasm/fretmidi_wasm.wasm?v=15.3'),
         fetch('wasm/fretmidi_browser.fmw'),
       ]);
       if (!w.ok || !m.ok) throw new Error('Engine files failed to load.');
@@ -3239,7 +3312,7 @@
     }
     if (!audioCtx.audioWorklet) throw new Error('AudioWorklet requires HTTPS (or localhost).');
 
-    await audioCtx.audioWorklet.addModule('wasm/fretmidi-worklet.js');
+    await audioCtx.audioWorklet.addModule('wasm/fretmidi-worklet.js?v=15.3');
     worklet = new AudioWorkletNode(audioCtx, 'fretmidi-processor', {
       numberOfInputs: 1,
       numberOfOutputs: 1,
@@ -3567,20 +3640,25 @@
     worklet?.port.postMessage({ type: 'patchMask', value: patchMask });
 
     synthMacros.space = sc.macros.space;
+    synthMacros.reverbTone = sc.macros.reverbTone ?? 0.52;
     synthMacros.shimmer = sc.macros.shimmer;
+    synthMacros.shimmerColor = sc.macros.shimmerColor ?? 0.55;
     synthMacros.tone = sc.macros.tone;
     synthMacros.res = sc.macros.res ?? 0.18;
     synthMacros.drive = sc.macros.drive;
+    synthMacros.driveBias = sc.macros.driveBias ?? 0.35;
     synthMacros.mix = sc.macros.mix;
     synthMacros.warp = sc.macros.warp;
+    synthMacros.warpRate = sc.macros.warpRate ?? 0.42;
     synthMacros.delay = sc.macros.delay;
+    synthMacros.delayTime = sc.macros.delayTime ?? 0.45;
 
-    padXY.warp    = { x: sc.macros.warp, y: 0.50 };
-    padXY.tone    = { x: sc.macros.tone, y: synthMacros.res };
-    padXY.shimmer = { x: 0.50, y: sc.macros.shimmer };
-    padXY.drive   = { x: 0.50, y: sc.macros.drive };
-    padXY.delay   = { x: sc.macros.delay, y: 0.50 };
-    padXY.space   = { x: 0.50, y: sc.macros.space };
+    padXY.warp    = { x: synthMacros.warp,         y: synthMacros.warpRate };
+    padXY.tone    = { x: synthMacros.tone,         y: synthMacros.res };
+    padXY.shimmer = { x: synthMacros.shimmerColor, y: synthMacros.shimmer };
+    padXY.drive   = { x: synthMacros.driveBias,    y: synthMacros.drive };
+    padXY.delay   = { x: synthMacros.delayTime,    y: synthMacros.delay };
+    padXY.space   = { x: synthMacros.reverbTone,   y: synthMacros.space };
     sendSynthMacros();
 
     harmState.mode = sc.harm.mode;
@@ -4204,30 +4282,30 @@
     setVal: (v) => { markPresetEdited(); harmState.mix = v / 100; updateDialsUi(); updateHarmonizerUi(); },
   });
 
-  // ---- Bind 6 Gesture-Matched FX Pads (1-to-1 with each literal graphic!) ----
+  // ---- Bind 6 True 2-Axis (X + Y) Real-DSP FX Pads ----
   bindXYPad(padWarp, {
-    key: 'warp', primaryAxis: 'x', defaultX: 0.45, defaultY: 0.50,
-    onXY: (x) => { markPresetEdited(); synthMacros.warp = x; updateMacroLabels(); sendSynthMacros(); },
+    key: 'warp', primaryAxis: 'x', defaultX: 0.45, defaultY: 0.42,
+    onXY: (x, y) => { markPresetEdited(); synthMacros.warp = x; synthMacros.warpRate = y; updateMacroLabels(); sendSynthMacros(); },
   });
   bindXYPad(padTone, {
     key: 'tone', primaryAxis: 'x', defaultX: 0.72, defaultY: 0.18,
     onXY: (x, y) => { markPresetEdited(); synthMacros.tone = x; synthMacros.res = y; updateMacroLabels(); sendSynthMacros(); },
   });
   bindXYPad(padShimmer, {
-    key: 'shimmer', primaryAxis: 'y', defaultX: 0.50, defaultY: 0.35,
-    onXY: (_, y) => { markPresetEdited(); synthMacros.shimmer = y; updateMacroLabels(); sendSynthMacros(); },
+    key: 'shimmer', primaryAxis: 'y', defaultX: 0.55, defaultY: 0.45,
+    onXY: (x, y) => { markPresetEdited(); synthMacros.shimmerColor = x; synthMacros.shimmer = y; updateMacroLabels(); sendSynthMacros(); },
   });
   bindXYPad(padDrive, {
-    key: 'drive', primaryAxis: 'y', defaultX: 0.50, defaultY: 0.30,
-    onXY: (_, y) => { markPresetEdited(); synthMacros.drive = y; updateMacroLabels(); sendSynthMacros(); },
+    key: 'drive', primaryAxis: 'y', defaultX: 0.35, defaultY: 0.30,
+    onXY: (x, y) => { markPresetEdited(); synthMacros.driveBias = x; synthMacros.drive = y; updateMacroLabels(); sendSynthMacros(); },
   });
   bindXYPad(padDelay, {
-    key: 'delay', primaryAxis: 'x', defaultX: 0.32, defaultY: 0.50,
-    onXY: (x) => { markPresetEdited(); synthMacros.delay = x; updateMacroLabels(); sendSynthMacros(); },
+    key: 'delay', primaryAxis: 'y', defaultX: 0.45, defaultY: 0.32,
+    onXY: (x, y) => { markPresetEdited(); synthMacros.delayTime = x; synthMacros.delay = y; updateMacroLabels(); sendSynthMacros(); },
   });
   bindXYPad(padSpace, {
-    key: 'space', primaryAxis: 'y', defaultX: 0.50, defaultY: 0.52,
-    onXY: (_, y) => { markPresetEdited(); synthMacros.space = y; updateMacroLabels(); sendSynthMacros(); },
+    key: 'space', primaryAxis: 'y', defaultX: 0.52, defaultY: 0.58,
+    onXY: (x, y) => { markPresetEdited(); synthMacros.reverbTone = x; synthMacros.space = y; updateMacroLabels(); sendSynthMacros(); },
   });
 
   // ---- Event Bindings ----

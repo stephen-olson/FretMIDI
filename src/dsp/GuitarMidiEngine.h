@@ -849,19 +849,26 @@ private:
 
         const int sYin = std::clamp(static_cast<int>(std::lround(midiF)) - CausalFrontend::MIDI_MIN,
                                     0, CausalFrontend::N_SEMITONES - 1);
+        const float distFromCenter = std::abs(midiF - static_cast<float>(CausalFrontend::MIDI_MIN + sYin));
 
-        // Require 2-hop agreement (11.6 ms) on new jumps unless confidence is rock-solid (>= 0.88)
-        const bool steadyPitch = yinHasPrev && (std::abs(midiF - yinPrevMidi) < 0.85f);
-        if (steadyPitch) {
+        // Require >=2 consecutive hops agreeing on the same semitone (11.6 ms) so fast vocal glides & brief bleed
+        // spikes never fire stray half-step passing notes, while sustained singing/vibrato stays rock-solid!
+        const bool sameSemi = yinHasPrev && (sYin == yinPrevSemi) && (std::abs(midiF - yinPrevMidi) < 0.65f);
+        if (sameSemi) {
             yinHoldStreak = std::min(yinHoldStreak + 1, 100);
         } else {
-            yinHoldStreak = (yinConf >= 0.88f) ? 2 : 1;
+            yinHoldStreak = 1;
         }
-        const bool pitchChanged = (yinPrevSemi >= 0 && std::abs(sYin - yinPrevSemi) >= 1);
+        const bool pitchChanged = (yinPrevSemi >= 0 && sYin != yinPrevSemi);
         yinPrevMidi = midiF;
         yinHasPrev = true;
 
-        if (yinHoldStreak < 2) return;
+        if (yinHoldStreak < 2) {
+            yinPrevSemi = sYin;
+            return;
+        }
+        // Only trigger fresh melodic onset boost once the singer actually lands near the note center (not mid-glide!)
+        const bool landedNewNote = (yinHoldStreak == 2) && (distFromCenter <= 0.38f) && (hopRms >= cfg.noiseGateRms * 1.15f);
 
         // 1. Lift frameProb at the exact YIN fundamental (and gently clear stale off-pitch vocal residue!)
         const float boostFp = std::clamp(0.68f + 0.28f * ((yinConf - 0.76f) / 0.24f), 0.68f, 0.95f);
@@ -879,10 +886,10 @@ private:
         }
 
         // 3. On clean melodic pitch change (e.g. singing C3 -> D3 -> E3), assist crisp onset + damp old pitch!
-        if (pitchChanged && yinConf >= 0.82f) {
+        if ((pitchChanged || landedNewNote) && yinConf >= 0.82f && distFromCenter <= 0.38f) {
             onsetProb[static_cast<size_t>(sYin)] = std::max(onsetProb[static_cast<size_t>(sYin)], 0.30f);
         }
-        if (yinConf >= 0.83f) {
+        if (yinConf >= 0.83f && distFromCenter <= 0.40f) {
             for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
                 if (s == sYin) continue;
                 // Only damp non-picked lingering monophonic residue (never cut a fresh picked guitar chord note!)

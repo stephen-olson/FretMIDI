@@ -120,7 +120,17 @@ public:
     void mouseDoubleClick(const juce::MouseEvent& e) override;
 
     std::function<void(float)> onSecondaryChanged;
-    void setSecondaryNorm(float v) { yNorm = std::clamp(v, 0.0f, 1.0f); repaint(); }
+    bool isPrimaryX() const {
+        return artKind == ArtKind::Warp || artKind == ArtKind::Filter;
+    }
+    void setSecondaryNorm(float v) {
+        const float c = std::clamp(v, 0.0f, 1.0f);
+        if (isPrimaryX()) yNorm = c;
+        else xNorm = c;
+        repaint();
+    }
+    float getSecondaryNorm() const { return isPrimaryX() ? yNorm : xNorm; }
+    void setSecondaryDefault(float v) { secondaryDefault = std::clamp(v, 0.0f, 1.0f); }
 
 private:
     juce::Rectangle<float> getArtRect() const;
@@ -133,6 +143,7 @@ private:
     std::function<juce::String(double)> valueFmt;
     float xNorm{0.5f};
     float yNorm{0.5f};
+    float secondaryDefault{0.5f};
     float lastSetNorm{-1.0f};
     bool hasUserXY{false};
 };

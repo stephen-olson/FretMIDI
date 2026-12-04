@@ -119,7 +119,7 @@ void applyWebV15ModeConfig(fretmidi::MidiStateMachine::Config& cfg, bool studio,
     cfg.legatoConfirmFrames = 2;
     cfg.legatoHopoFrameThresh = 0.56f;
     cfg.stepSettledBend = true;
-    cfg.stepBendHoldFrames = 2;
+    cfg.stepBendHoldFrames = 3;
     cfg.vocalMelodicAssist = true;
     cfg.releaseGateRms = cfg.noiseGateRms * 0.30f;
 }
@@ -209,7 +209,7 @@ FM_EXPORT int fm_init(double sampleRate, int maxBlockSize) {
 
     s.bleedCanceller.prepare(sr);
     s.bleedCanceller.setEnabled(false);
-    s.bleedCanceller.setAggressiveness(0.45f);
+    s.bleedCanceller.setAggressiveness(0.92f);
 
     clearTelemetrySnapshot(s);
     s.lastMidiCount = 0;
@@ -273,6 +273,17 @@ FM_EXPORT void fm_set_synth_fx(float warp, float delay) {
 
 FM_EXPORT void fm_set_synth_res(float res) {
     getState().synth.setToneResonance(res);
+}
+
+FM_EXPORT void fm_set_synth_xy2(float warpRate, float res, float shimmerColor,
+                                float driveBias, float delayTime, float reverbTone) {
+    auto& s = getState();
+    s.synth.setWarpRate(warpRate);
+    s.synth.setToneResonance(res);
+    s.synth.setShimmerColor(shimmerColor);
+    s.synth.setDriveBias(driveBias);
+    s.synth.setDelayTime(delayTime);
+    s.synth.setReverbTone(reverbTone);
 }
 
 FM_EXPORT void fm_set_harmonizer(int mode, int key, int scale, int customMask, int snapToScale, float mix) {
