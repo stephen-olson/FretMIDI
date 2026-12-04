@@ -206,11 +206,12 @@ public:
         return true;
     }
 
-    /** Return to Idle after UI finishes displaying completion banner. */
+    /** Return to Idle after UI finishes displaying completion banner (race-safe CAS!). */
     void acknowledgeIdle() {
-        if (static_cast<Phase>(phaseAtomic.load(std::memory_order_acquire)) == Phase::Completed) {
-            phaseAtomic.store(static_cast<int>(Phase::Idle), std::memory_order_release);
-        }
+        int expected = static_cast<int>(Phase::Completed);
+        phaseAtomic.compare_exchange_strong(
+            expected, static_cast<int>(Phase::Idle),
+            std::memory_order_acq_rel, std::memory_order_acquire);
     }
 
 private:
@@ -289,14 +290,14 @@ private:
             }
             recGainDb = roundHalfDb(recGainDb);
 
-            // Noise gate = EXACT post-gain ambient noise floor + 6.0 dB
+            // Noise gate = EXACT post-gain ambient noise floor + 6.0 dB (supports ultra-quiet -70 dB interfaces!)
             const float postFloorDb = measuredFloorRawDb + recGainDb;
-            recGateDb = roundHalfDb(std::clamp(postFloorDb + 6.0f, -60.0f, -18.0f));
+            recGateDb = roundHalfDb(std::clamp(postFloorDb + 6.0f, -70.0f, -18.0f));
             snrDb = std::max(0.0f, peakDb - measuredFloorRawDb);
         } else {
             // No guitar played during Phase B -> preserve existing gain, calibrate gate safely
             const float postFloorDb = measuredFloorRawDb + startGainDb;
-            recGateDb = roundHalfDb(std::clamp(postFloorDb + 6.0f, -60.0f, -18.0f));
+            recGateDb = roundHalfDb(std::clamp(postFloorDb + 6.0f, -70.0f, -18.0f));
             snrDb = 0.0f;
         }
 

@@ -197,7 +197,7 @@ def main():
     ap.add_argument("--out-dir", type=str, default=str(ROOT / "checkpoints/v15"))
     ap.add_argument("--drive-sync-dir", type=str, default="")
     ap.add_argument("--run-name", type=str, default="s1")
-    ap.add_argument("--mix-preset", choices=["balanced", "electric", "classical_bluegrass", "fingerstyle", "chords", "clean_hex"], default="balanced")
+    ap.add_argument("--mix-preset", choices=["balanced", "electric", "classical_bluegrass", "fingerstyle", "chords", "clean_hex", "vocal_room_v16"], default="balanced")
     ap.add_argument("--aug-strength", type=float, default=1.0)
     ap.add_argument("--kd-weight", type=float, default=0.55)
     ap.add_argument("--kd-temp", type=float, default=1.4)
@@ -333,6 +333,8 @@ def main():
 
     use_amp = (device.type == "cuda")
     amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
+    use_scaler = (use_amp and amp_dtype == torch.float16)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
     warmup = min(150, max(10, args.steps // 16))
     t0 = time.perf_counter()
 
@@ -379,15 +381,25 @@ def main():
                 + args.kd_weight * loss_kd
                 + args.anchor_weight * loss_anchor
             ) / float(args.grad_accum)
-            loss.backward()
+            if use_scaler:
+                scaler.scale(loss).backward()
+            else:
+                loss.backward()
 
             tot_l += float(loss.item())
             tot_hard += float(loss_hard.item()) / float(args.grad_accum)
             tot_kd += float(loss_kd.item()) / float(args.grad_accum)
             tot_hint += km["hint"] / float(args.grad_accum)
+            del t_full, s_full, t_outs, s_outs, t_feat, s_feat, loss, loss_hard, loss_kd, loss_anchor, batch, batch_cpu
 
+        if use_scaler:
+            scaler.unscale_(opt)
         nn.utils.clip_grad_norm_(list(student.parameters()) + list(hint_proj.parameters()), 2.5)
-        opt.step()
+        if use_scaler:
+            scaler.step(opt)
+            scaler.update()
+        else:
+            opt.step()
 
         eff_decay = min(0.995, 1.0 - 1.0 / float(step + 15))
         with torch.no_grad():
@@ -396,7 +408,7 @@ def main():
             for be, bm in zip(ema_model.buffers(), student.buffers()):
                 be.copy_(bm)
 
-        if step % 25 == 0 or step == start_step + 1:
+        if step % 10 == 0 or step == start_step + 1:
             el = time.perf_counter() - t0
             done = step - start_step
             print(

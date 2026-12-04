@@ -142,6 +142,9 @@ public:
     void requestCancel() {
         startRequested.store(false, std::memory_order_release);
         cancelRequested.store(true, std::memory_order_release);
+        uiState.store(static_cast<int>(State::Idle), std::memory_order_release);
+        uiProgress.store(0.0f, std::memory_order_release);
+        uiHasPitch.store(false, std::memory_order_release);
     }
 
     void requestSkipString() {
@@ -179,7 +182,8 @@ public:
      * `rawTimbre4ForPitch` is the 4-element Ch 56..59 stiffness/timbre vector at the detected semitone.
      */
     void processHop(int bestSemitone, float bestFrameProb, float hopRms, float gateRms,
-                    const float* rawTimbre4AtTarget) {
+                    const float* rawTimbre4AtTarget,
+                    const int* tuningOpenMidi6 = nullptr) {
         if (cancelRequested.exchange(false, std::memory_order_acq_rel)) {
             state = State::Idle;
             publishUi(false, 0);
@@ -201,16 +205,17 @@ public:
             return;
         }
 
+        const int* openTbl = (tuningOpenMidi6 != nullptr) ? tuningOpenMidi6 : kOpenMidi;
         const int detectedMidi = 36 + bestSemitone;
         const bool loudEnough = (hopRms >= std::max(0.0020f, gateRms * 1.8f)) && (bestFrameProb >= 0.42f);
-        const int targetMidi = kOpenMidi[curString];
-        // Allow +-2 semitones tolerance (handles Drop D / half-step down / slightly out-of-tune guitars!)
+        const int targetMidi = openTbl[curString];
+        // Allow +-2 semitones tolerance around the active tuning (handles Standard, Drop D, Eb, Drop C!)
         const bool matchesTarget = loudEnough && (std::abs(detectedMidi - targetMidi) <= 2);
 
         if (state == State::NextCooldown) {
             cooldownCounter++;
             // Move to Listening once cooldown elapses and previous string pitch is no longer dominating
-            const int prevMidi = (curString > 0) ? kOpenMidi[curString - 1] : -99;
+            const int prevMidi = (curString > 0) ? openTbl[curString - 1] : -99;
             if (cooldownCounter >= kCooldownHops && (!loudEnough || std::abs(detectedMidi - prevMidi) >= 2)) {
                 state = State::Listening;
                 resetStringAccum();

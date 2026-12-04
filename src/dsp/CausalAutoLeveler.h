@@ -53,13 +53,27 @@ public:
             const float tgtGain = std::clamp(kTargetRms / std::max(env, 1e-4f), kMinGain, kMaxGain);
             gain = 0.94f * gain + 0.06f * tgtGain;
         } else if (rawRms < kRelaxRms && gain > 1.8f) {
-            // Gently relax high passive-pickup gain during long silence/hum pauses
+            // Gently relax high passive-pickup gain AND env together during long silence/hum pauses
+            // so the next quiet note doesn't instantly snap gain back to 4.0x!
             gain = 0.996f * gain + 0.004f * 1.8f;
+            const float targetEnv = kTargetRms / std::max(gain, 1e-3f);
+            env = 0.996f * env + 0.004f * targetEnv;
         }
 
+        // Smooth C2 soft-knee ceiling above 0.85 -> prevents hard square-wave clipping on sudden loud strums!
         const float g = gain;
+        constexpr float kKnee = 0.85f;
+        constexpr float kWidth = 0.13f;
+        constexpr float kInvWidth = 1.0f / kWidth;
         for (int i = 0; i < 128; ++i) {
-            out128[i] = std::clamp(in128[i] * g, -0.98f, 0.98f);
+            const float x = in128[i] * g;
+            const float ax = std::abs(x);
+            if (ax <= kKnee) {
+                out128[i] = x;
+            } else {
+                const float y = kKnee + kWidth * std::tanh((ax - kKnee) * kInvWidth);
+                out128[i] = (x >= 0.0f) ? y : -y;
+            }
         }
     }
 

@@ -102,9 +102,8 @@ public:
 
     void ensureLiveWorkerStarted() {
 #if !defined(__EMSCRIPTEN__)
-        if (asyncLiveRequested && net.isLoaded() && !liveWorker.joinable()) {
-            startLiveWorkerIfNeeded();
-        }
+        // Never spawn OS threads on the audio thread! Live worker is started in prepare() / setAsyncLiveMode().
+        // Keep this as a safe no-op when already running.
 #endif
     }
 
@@ -157,7 +156,8 @@ public:
         stopLiveWorker();
         hostSR = (hostSampleRate > 1000.0) ? hostSampleRate : 44100.0;
         resampler.prepare(hostSR);
-        resampleScratch.resize(static_cast<size_t>(maxBlockSize) + 64, 0.0f);
+        const int reqScratch = std::max(maxBlockSize + 64, resampler.maxOutputSamples(maxBlockSize) + 64);
+        resampleScratch.resize(static_cast<size_t>(reqScratch), 0.0f);
         reset();
 #if !defined(__EMSCRIPTEN__)
         if (asyncLiveRequested && net.isLoaded()) {
@@ -197,6 +197,7 @@ public:
         tunerSmoothedMidi = 40.0f;
         tunerHoldFrames = 0;
         tunerLastConf = 0.0f;
+        asyncTunerResetGen.fetch_add(1, std::memory_order_release);
     }
 
     void resetYinAssistState() {
@@ -206,11 +207,19 @@ public:
         yinHasPrev = false;
         yinPrevMidi = 60.0f;
         yinPrevSemi = -1;
+        yinConfirmedSemi = -1;
         yinHoldStreak = 0;
     }
 
     void resetMidiStateMachine() {
-        stopLiveWorker();
+        if (isLiveWorkerActive()) {
+            // Wait-free reset for live audio thread (ZERO std::thread::join()!)
+            asyncEpoch.fetch_add(1, std::memory_order_acq_rel);
+            asyncEvReadIdx.store(asyncEvWriteIdx.load(std::memory_order_acquire), std::memory_order_release);
+            asyncWakeGen.fetch_add(1, std::memory_order_release);
+            asyncWakeGen.notify_one();
+            return;
+        }
         midiSM.reset();
         studioCount = 0;
         studioWritePos = 0;
@@ -229,7 +238,7 @@ public:
             studioCount = 0;
             studioWritePos = 0;
         }
-        publishedCfg = cfg;
+        publishAsyncConfig(cfg);
     }
 
     const MidiStateMachine::Config& getConfig() const {
@@ -237,12 +246,11 @@ public:
     }
 
     void setGuitarProfile(const GuitarProfile& prof) {
-        if (isLiveWorkerActive()) {
-            publishAsyncProfile(prof);
-            return;
+        // Always publish through the lock-free seqlock (safe from message thread while audio/worker runs!)
+        publishAsyncProfile(prof);
+        if (!isLiveWorkerActive()) {
+            midiSM.setGuitarProfile(prof);
         }
-        midiSM.setGuitarProfile(prof);
-        publishedProf = prof;
     }
     const GuitarProfile& getGuitarProfile() const { return publishedProf; }
 
@@ -282,10 +290,34 @@ public:
     }
 
     int panicAllNotesOff(TimestampedMidiEvent* outEvents, int maxEvents) {
-        const bool wasLiveRunning = isLiveWorkerActive();
-        stopLiveWorker();
+#if !defined(__EMSCRIPTEN__)
+        if (isLiveWorkerActive()) {
+            // Wait-free realtime panic: emit NoteOffs from latest published snapshot immediately (0 us, 0 joins!)
+            // and bump asyncEpoch so worker flushes queued hops, studioRing, and resets midiSM cleanly!
+            const auto snap = readAsyncTelemetry();
+            int written = 0;
+            for (const auto& v : snap.voices) {
+                if (!v.active || written >= maxEvents) continue;
+                const int noteOut = (v.emittedMidiNote > 0) ? v.emittedMidiNote : v.midiNote;
+                outEvents[written++] = {0, {MidiStateMachine::EventType::NoteOff, v.channel, noteOut, 0, v.stringIndex}};
+                if (written < maxEvents && std::abs(v.bendSemitones) > 0.01f) {
+                    outEvents[written++] = {0, {MidiStateMachine::EventType::PitchBend, v.channel, 8192, 0, -1}};
+                }
+            }
+            if (snap.bassSnap.active && written < maxEvents) {
+                outEvents[written++] = {0, {MidiStateMachine::EventType::NoteOff, snap.bassSnap.channel, snap.bassSnap.emittedMidiNote, 0, -1}};
+            }
+            asyncEpoch.fetch_add(1, std::memory_order_acq_rel);
+            asyncEvReadIdx.store(asyncEvWriteIdx.load(std::memory_order_acquire), std::memory_order_release);
+            asyncWakeGen.fetch_add(1, std::memory_order_release);
+            asyncWakeGen.notify_one();
+            return written;
+        }
+#endif
         asyncEvReadIdx.store(0, std::memory_order_relaxed);
         asyncEvWriteIdx.store(0, std::memory_order_relaxed);
+        studioCount = 0;
+        studioWritePos = 0;
         std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> tmp{};
         int n = midiSM.allNotesOff(tmp.data(), static_cast<int>(tmp.size()));
         int written = 0;
@@ -293,12 +325,7 @@ public:
             outEvents[written++] = {0, tmp[i]};
         }
         publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
-                              lastRms, lastBrightness, autoLeveler.getCurrentGain());
-#if !defined(__EMSCRIPTEN__)
-        if (wasLiveRunning && asyncLiveRequested && net.isLoaded()) {
-            startLiveWorkerIfNeeded();
-        }
-#endif
+                              lastRms, lastBrightness, autoLeveler.getCurrentGain(), currentTunerReading());
         return written;
     }
 
@@ -306,7 +333,8 @@ public:
                      TimestampedMidiEvent* outEvents, int maxEvents) {
         if (!net.isLoaded() || numSamples <= 0) return 0;
 
-        if (static_cast<int>(resampleScratch.size()) < numSamples + 64) {
+        const int reqOut = resampler.maxOutputSamples(numSamples);
+        if (static_cast<int>(resampleScratch.size()) < reqOut) {
             return 0;  // Safe guard: never allocate on audio thread
         }
 
@@ -315,6 +343,7 @@ public:
 
 #if !defined(__EMSCRIPTEN__)
         if (isLiveWorkerActive()) {
+            const uint32_t curEp = asyncEpoch.load(std::memory_order_acquire);
             int idx = 0;
             while (idx < n22k) {
                 int need = CausalFrontend::HOP - fifoCount;
@@ -325,12 +354,19 @@ public:
                 idx += take;
                 if (fifoCount == CausalFrontend::HOP) {
                     fifoCount = 0;
+                    const int estSampleOff = (n22k > 0)
+                        ? std::clamp(static_cast<int>(std::lround(static_cast<double>(idx) * static_cast<double>(numSamples) / static_cast<double>(n22k))) - 1, 0, numSamples - 1)
+                        : 0;
                     const uint32_t w = asyncHopWriteIdx.load(std::memory_order_relaxed);
                     const uint32_t r = asyncHopReadIdx.load(std::memory_order_acquire);
                     if (w - r < kAsyncHopCap) {
                         auto& slot = asyncHopRing[w & (kAsyncHopCap - 1)];
                         std::memcpy(slot.samples.data(), hopFifo.data(),
                                     CausalFrontend::HOP * sizeof(float));
+                        slot.sampleOffset = estSampleOff;
+                        slot.epoch = curEp;
+                        slot.mode = 0u;
+                        slot.learnWiz = nullptr;
                         asyncHopWriteIdx.store(w + 1, std::memory_order_release);
                         asyncWakeGen.fetch_add(1, std::memory_order_release);
                         asyncWakeGen.notify_one();
@@ -341,7 +377,11 @@ public:
             uint32_t rEv = asyncEvReadIdx.load(std::memory_order_relaxed);
             const uint32_t wEv = asyncEvWriteIdx.load(std::memory_order_acquire);
             while (rEv != wEv && totalOut < maxEvents) {
-                outEvents[totalOut++] = {0, asyncEvRing[rEv & (kAsyncEvCap - 1)]};
+                const auto& evSlot = asyncEvRing[rEv & (kAsyncEvCap - 1)];
+                if (evSlot.epoch == curEp) {
+                    const int clampedOff = std::clamp(evSlot.sampleOffset, 0, std::max(0, numSamples - 1));
+                    outEvents[totalOut++] = {clampedOff, evSlot.ev};
+                }
                 rEv++;
             }
             asyncEvReadIdx.store(rEv, std::memory_order_release);
@@ -538,18 +578,45 @@ public:
     }
 
     /**
-     * 5-Second "Learn My Guitar" Fingerprint Wizard runner (mutes MIDI cleanly, 0 audio-thread allocs).
+     * 5-Second "Learn My Guitar" Fingerprint Wizard runner (mutes MIDI cleanly, 0 audio-thread allocs/joins).
      */
     void processBlockLearnGuitar(const float* monoIn, int numSamples, GuitarFingerprintWizard& wizard) {
-        stopLiveWorker();
         if (!net.isLoaded() || numSamples <= 0) return;
-        if (static_cast<int>(resampleScratch.size()) < numSamples + 64) return;
+        const int reqOut = resampler.maxOutputSamples(numSamples);
+        if (static_cast<int>(resampleScratch.size()) < reqOut) return;
         int n22k = resampler.process(monoIn, numSamples, resampleScratch.data(),
                                      static_cast<int>(resampleScratch.size()));
-        const int inCh = net.getInputChannels();
-        const bool hasOffset = net.hasOffsetHead();
-        const bool hasTimbre = (inCh >= CausalFrontend::N_CHANNELS_V6);
-        const float gateRms = midiSM.getConfig().noiseGateRms;
+#if !defined(__EMSCRIPTEN__)
+        if (isLiveWorkerActive()) {
+            const uint32_t curEp = asyncEpoch.load(std::memory_order_acquire);
+            int idx = 0;
+            while (idx < n22k) {
+                int need = CausalFrontend::HOP - fifoCount;
+                int take = std::min(need, n22k - idx);
+                std::memcpy(hopFifo.data() + fifoCount, resampleScratch.data() + idx,
+                            static_cast<size_t>(take) * sizeof(float));
+                fifoCount += take;
+                idx += take;
+                if (fifoCount == CausalFrontend::HOP) {
+                    fifoCount = 0;
+                    const uint32_t w = asyncHopWriteIdx.load(std::memory_order_relaxed);
+                    const uint32_t r = asyncHopReadIdx.load(std::memory_order_acquire);
+                    if (w - r < kAsyncHopCap) {
+                        auto& slot = asyncHopRing[w & (kAsyncHopCap - 1)];
+                        std::memcpy(slot.samples.data(), hopFifo.data(), CausalFrontend::HOP * sizeof(float));
+                        slot.sampleOffset = 0;
+                        slot.epoch = curEp;
+                        slot.mode = 2u;
+                        slot.learnWiz = &wizard;
+                        asyncHopWriteIdx.store(w + 1, std::memory_order_release);
+                        asyncWakeGen.fetch_add(1, std::memory_order_release);
+                        asyncWakeGen.notify_one();
+                    }
+                }
+            }
+            return;
+        }
+#endif
         int idx = 0;
         while (idx < n22k) {
             int need = CausalFrontend::HOP - fifoCount;
@@ -560,33 +627,7 @@ public:
             idx += take;
             if (fifoCount == CausalFrontend::HOP) {
                 fifoCount = 0;
-                float rawHopRms = 0.0f;
-                float leveledRms = 0.0f;
-                if (autoLevelEnabled) {
-                    autoLeveler.processHop128(hopFifo.data(), leveledHop.data(), rawHopRms);
-                    frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
-                } else {
-                    frontend.pushHopAndExtract(hopFifo.data(), featBuf.data(), rawHopRms, inCh);
-                    leveledRms = rawHopRms;
-                }
-                const float hopRms = rawHopRms;
-                lastRms = hopRms;
-                lastBrightness = frontend.getLastBrightness();
-                if (hasTimbre) extractTimbre53x4(featBuf.data(), rawTimbre53x4.data());
-                net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
-                         true, hasOffset ? offsetProb.data() : nullptr);
-                int bestS = 0;
-                float bestF = frameProb[0];
-                for (int s = 1; s < CausalFrontend::N_SEMITONES; ++s) {
-                    if (frameProb[static_cast<size_t>(s)] > bestF) {
-                        bestF = frameProb[static_cast<size_t>(s)];
-                        bestS = s;
-                    }
-                }
-                wizard.processHop(bestS, bestF, hopRms, gateRms,
-                                  hasTimbre ? (rawTimbre53x4.data() + static_cast<size_t>(bestS * 4)) : nullptr);
-                publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
-                                      lastRms, lastBrightness, autoLeveler.getCurrentGain());
+                processSingleLearnHop(hopFifo.data(), wizard);
             }
         }
     }
@@ -594,26 +635,54 @@ public:
     /**
      * Built-In Mute Pro Chromatic Tuner mode:
      * Runs CausalResampler -> CausalFrontend -> StreamingNet -> sub-cent neural+IF pitch estimator
-     * with ZERO MIDI events emitted and ZERO audio-thread allocations!
+     * with ZERO MIDI events emitted and ZERO audio-thread allocations/joins!
      */
     void processBlockTunerOnly(const float* monoIn, int numSamples, TunerReading& outReading) {
-        stopLiveWorker();
-        outReading.detected = tunerHasLock;
-        outReading.midiNote = std::clamp(static_cast<int>(std::lround(tunerSmoothedMidi)), 24, 108);
-        outReading.cents = std::clamp((tunerSmoothedMidi - static_cast<float>(outReading.midiNote)) * 100.0f, -50.0f, 50.0f);
-        outReading.freqHz = 440.0f * std::pow(2.0f, (tunerSmoothedMidi - 69.0f) / 12.0f);
-        outReading.confidence = tunerLastConf;
-
+#if !defined(__EMSCRIPTEN__)
+        if (isLiveWorkerActive()) {
+            outReading = readAsyncTelemetry().tuner;
+            if (!net.isLoaded() || numSamples <= 0) return;
+            const int reqOut = resampler.maxOutputSamples(numSamples);
+            if (static_cast<int>(resampleScratch.size()) < reqOut) return;
+            int n22k = resampler.process(monoIn, numSamples, resampleScratch.data(),
+                                         static_cast<int>(resampleScratch.size()));
+            const uint32_t curEp = asyncEpoch.load(std::memory_order_acquire);
+            int idx = 0;
+            while (idx < n22k) {
+                int need = CausalFrontend::HOP - fifoCount;
+                int take = std::min(need, n22k - idx);
+                std::memcpy(hopFifo.data() + fifoCount, resampleScratch.data() + idx,
+                            static_cast<size_t>(take) * sizeof(float));
+                fifoCount += take;
+                idx += take;
+                if (fifoCount == CausalFrontend::HOP) {
+                    fifoCount = 0;
+                    const uint32_t w = asyncHopWriteIdx.load(std::memory_order_relaxed);
+                    const uint32_t r = asyncHopReadIdx.load(std::memory_order_acquire);
+                    if (w - r < kAsyncHopCap) {
+                        auto& slot = asyncHopRing[w & (kAsyncHopCap - 1)];
+                        std::memcpy(slot.samples.data(), hopFifo.data(), CausalFrontend::HOP * sizeof(float));
+                        slot.sampleOffset = 0;
+                        slot.epoch = curEp;
+                        slot.mode = 1u;
+                        slot.learnWiz = nullptr;
+                        asyncHopWriteIdx.store(w + 1, std::memory_order_release);
+                        asyncWakeGen.fetch_add(1, std::memory_order_release);
+                        asyncWakeGen.notify_one();
+                    }
+                }
+            }
+            outReading = readAsyncTelemetry().tuner;
+            return;
+        }
+#endif
+        outReading = currentTunerReading();
         if (!net.isLoaded() || numSamples <= 0) return;
-        if (static_cast<int>(resampleScratch.size()) < numSamples + 64) return;
+        const int reqOut = resampler.maxOutputSamples(numSamples);
+        if (static_cast<int>(resampleScratch.size()) < reqOut) return;
 
         int n22k = resampler.process(monoIn, numSamples, resampleScratch.data(),
                                      static_cast<int>(resampleScratch.size()));
-
-        const int inCh = net.getInputChannels();
-        const bool hasOffset = net.hasOffsetHead();
-        const float gateThresh = std::max(0.0005f, midiSM.getConfig().noiseGateRms * 0.70f);
-
         int idx = 0;
         while (idx < n22k) {
             int need = CausalFrontend::HOP - fifoCount;
@@ -622,73 +691,12 @@ public:
                         static_cast<size_t>(take) * sizeof(float));
             fifoCount += take;
             idx += take;
-
             if (fifoCount == CausalFrontend::HOP) {
                 fifoCount = 0;
-
-                float rawHopRms = 0.0f;
-                float leveledRms = 0.0f;
-                if (autoLevelEnabled) {
-                    autoLeveler.processHop128(hopFifo.data(), leveledHop.data(), rawHopRms);
-                    frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
-                } else {
-                    frontend.pushHopAndExtract(hopFifo.data(), featBuf.data(), rawHopRms, inCh);
-                    leveledRms = rawHopRms;
-                }
-                const float hopRms = rawHopRms;
-                lastRms = hopRms;
-                lastBrightness = frontend.getLastBrightness();
-
-                net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
-                         true, hasOffset ? offsetProb.data() : nullptr);
-
-                if (hopRms >= gateThresh) {
-                    int bestS = 0;
-                    float bestF = frameProb[0];
-                    for (int s = 1; s < CausalFrontend::N_SEMITONES; ++s) {
-                        if (frameProb[static_cast<size_t>(s)] > bestF) {
-                            bestF = frameProb[static_cast<size_t>(s)];
-                            bestS = s;
-                        }
-                    }
-                    if (bestF >= 0.35f) {
-                        const int coarseMidi = CausalFrontend::MIDI_MIN + bestS;
-                        float finePeak = 0.0f;
-                        const float fineMidi = MidiStateMachine::refineFinePitch(
-                            fineProb.data(), static_cast<float>(coarseMidi), 0.75f, finePeak);
-                        const float hz = frontend.refineFreqHzForMidi(coarseMidi, fineMidi);
-                        const float exactMidi = 69.0f + 12.0f * std::log2(std::max(20.0f, hz) / 440.0f);
-
-                        if (tunerHasLock && std::abs(exactMidi - tunerSmoothedMidi) < 0.75f) {
-                            tunerSmoothedMidi += 0.25f * (exactMidi - tunerSmoothedMidi);
-                        } else {
-                            tunerSmoothedMidi = exactMidi;
-                        }
-                        tunerHasLock = true;
-                        tunerHoldFrames = 14;
-                        tunerLastConf = bestF;
-                    } else if (tunerHoldFrames > 0) {
-                        tunerHoldFrames--;
-                    } else {
-                        tunerHasLock = false;
-                        tunerLastConf = 0.0f;
-                    }
-                } else if (tunerHoldFrames > 0) {
-                    tunerHoldFrames--;
-                } else {
-                    tunerHasLock = false;
-                    tunerLastConf = 0.0f;
-                }
-                publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
-                                      lastRms, lastBrightness, autoLeveler.getCurrentGain());
+                processSingleTunerHop(hopFifo.data());
             }
         }
-
-        outReading.detected = tunerHasLock;
-        outReading.midiNote = std::clamp(static_cast<int>(std::lround(tunerSmoothedMidi)), 24, 108);
-        outReading.cents = std::clamp((tunerSmoothedMidi - static_cast<float>(outReading.midiNote)) * 100.0f, -50.0f, 50.0f);
-        outReading.freqHz = 440.0f * std::pow(2.0f, (tunerSmoothedMidi - 69.0f) / 12.0f);
-        outReading.confidence = tunerLastConf;
+        outReading = currentTunerReading();
     }
 
     std::array<MidiStateMachine::ActiveVoiceSnapshot, MidiStateMachine::MAX_VOICES> getActiveVoices() const {
@@ -723,6 +731,7 @@ private:
     bool yinHasPrev{false};
     float yinPrevMidi{60.0f};
     int yinPrevSemi{-1};
+    int yinConfirmedSemi{-1};
     int yinHoldStreak{0};
 
     void pushYinHop128(const float* hop128) {
@@ -733,42 +742,154 @@ private:
         if (yinSamplesSeen < kYinRingSize) yinSamplesSeen += CausalFrontend::HOP;
     }
 
+    TunerReading currentTunerReading() const {
+        TunerReading tr{};
+        tr.detected = tunerHasLock;
+        tr.midiNote = std::clamp(static_cast<int>(std::lround(tunerSmoothedMidi)), 24, 108);
+        tr.cents = std::clamp((tunerSmoothedMidi - static_cast<float>(tr.midiNote)) * 100.0f, -50.0f, 50.0f);
+        tr.freqHz = 440.0f * std::pow(2.0f, (tunerSmoothedMidi - 69.0f) / 12.0f);
+        tr.confidence = tunerLastConf;
+        return tr;
+    }
+
+    void processSingleLearnHop(const float* hop128, GuitarFingerprintWizard& wizard) {
+        const int inCh = net.getInputChannels();
+        const bool hasOffset = net.hasOffsetHead();
+        const bool hasHexVel = net.hasHexAndVelHeads();
+        const bool hasArtic = net.hasArticHead();
+        const bool hasDualV14 = net.hasDualHeadV14();
+        const bool hasTimbre = (inCh >= CausalFrontend::N_CHANNELS_V6);
+        const auto& curCfg = midiSM.getConfig();
+        float rawHopRms = 0.0f;
+        float leveledRms = 0.0f;
+        if (autoLevelEnabled) {
+            autoLeveler.processHop128(hop128, leveledHop.data(), rawHopRms);
+            frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
+        } else {
+            frontend.pushHopAndExtract(hop128, featBuf.data(), rawHopRms, inCh);
+            leveledRms = rawHopRms;
+        }
+        (void)leveledRms;
+        lastRms = rawHopRms;
+        lastBrightness = frontend.getLastBrightness();
+        if (hasTimbre) extractTimbre53x4(featBuf.data(), rawTimbre53x4.data());
+        runNeuralHop(hasOffset, hasHexVel, hasArtic, hasDualV14);
+        int bestS = 0;
+        float bestF = frameProb[0];
+        for (int s = 1; s < CausalFrontend::N_SEMITONES; ++s) {
+            if (frameProb[static_cast<size_t>(s)] > bestF) {
+                bestF = frameProb[static_cast<size_t>(s)];
+                bestS = s;
+            }
+        }
+        wizard.processHop(bestS, bestF, rawHopRms, curCfg.noiseGateRms,
+                          hasTimbre ? (rawTimbre53x4.data() + static_cast<size_t>(bestS * 4)) : nullptr,
+                          curCfg.tuningOpenMidi.data());
+        publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                              lastRms, lastBrightness, autoLeveler.getCurrentGain(), currentTunerReading());
+    }
+
+    void processSingleTunerHop(const float* hop128) {
+        const int inCh = net.getInputChannels();
+        const bool hasOffset = net.hasOffsetHead();
+        const bool hasHexVel = net.hasHexAndVelHeads();
+        const bool hasArtic = net.hasArticHead();
+        const bool hasDualV14 = net.hasDualHeadV14();
+        const float gateThresh = std::max(0.0005f, midiSM.getConfig().noiseGateRms * 0.70f);
+        float rawHopRms = 0.0f;
+        float leveledRms = 0.0f;
+        if (autoLevelEnabled) {
+            autoLeveler.processHop128(hop128, leveledHop.data(), rawHopRms);
+            frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
+        } else {
+            frontend.pushHopAndExtract(hop128, featBuf.data(), rawHopRms, inCh);
+            leveledRms = rawHopRms;
+        }
+        (void)leveledRms;
+        lastRms = rawHopRms;
+        lastBrightness = frontend.getLastBrightness();
+        runNeuralHop(hasOffset, hasHexVel, hasArtic, hasDualV14);
+        if (rawHopRms >= gateThresh) {
+            int bestS = 0;
+            float bestF = frameProb[0];
+            for (int s = 1; s < CausalFrontend::N_SEMITONES; ++s) {
+                if (frameProb[static_cast<size_t>(s)] > bestF) {
+                    bestF = frameProb[static_cast<size_t>(s)];
+                    bestS = s;
+                }
+            }
+            if (bestF >= 0.35f) {
+                const int coarseMidi = CausalFrontend::MIDI_MIN + bestS;
+                float finePeak = 0.0f;
+                const float fineMidi = MidiStateMachine::refineFinePitch(
+                    fineProb.data(), static_cast<float>(coarseMidi), 0.75f, finePeak);
+                const float hz = frontend.refineFreqHzForMidi(coarseMidi, fineMidi);
+                const float exactMidi = 69.0f + 12.0f * std::log2(std::max(20.0f, hz) / 440.0f);
+
+                if (tunerHasLock && std::abs(exactMidi - tunerSmoothedMidi) < 0.75f) {
+                    tunerSmoothedMidi += 0.25f * (exactMidi - tunerSmoothedMidi);
+                } else {
+                    tunerSmoothedMidi = exactMidi;
+                }
+                tunerHasLock = true;
+                tunerHoldFrames = 14;
+                tunerLastConf = bestF;
+            } else if (tunerHoldFrames > 0) {
+                tunerHoldFrames--;
+            } else {
+                tunerHasLock = false;
+                tunerLastConf = 0.0f;
+            }
+        } else if (tunerHoldFrames > 0) {
+            tunerHoldFrames--;
+        } else {
+            tunerHasLock = false;
+            tunerLastConf = 0.0f;
+        }
+        publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                              lastRms, lastBrightness, autoLeveler.getCurrentGain(), currentTunerReading());
+    }
+
     /**
-     * Automatic Guitar+Vocal Hybrid Assist (strictly causal, zero-alloc, ~0.04 ms/hop):
-     *   - Automatically steps aside when >=2 distinct neural chord notes are sounding (6-string guitar untouched!).
-     *   - When a clean periodic monophonic voice/hum/whistle/melody sings (75.5..1160 Hz, strictly above 60 Hz hum!),
-     *     uses De Cheveigne & Kawahara YIN (CMND first-dip + parabolic refinement) to lift exact pitch & crisp
-     *     semitone transitions so singing/humming/sliding works effortlessly without a separate vocal switch!
+     * Automatic Guitar+Vocal Hybrid Assist (strictly causal, zero-alloc, stride-1 SIMD):
+     *   - Automatically steps aside when >=2 distinct neural notes are sounding (6-string guitar,
+     *     minor-2nd dyads, and bass drones stay 100% untouched!).
+     *   - Covers 61.9 Hz .. 1160 Hz (full Drop C C2=65.4 Hz & Drop D D2=73.4 Hz, strictly above 60 Hz hum!).
+     *   - Injects exact sub-cent fineProb at `(midiF - MIDI_MIN) * 3.0f + 1.0f` (0.0 ct alignment!).
      */
     void applyMonophonicYinAssist(float hopRms, const MidiStateMachine::Config& cfg, bool hasOffset) {
-        if (yinSamplesSeen < 820 || hopRms < cfg.noiseGateRms) {
+        constexpr int kN = 880;
+        constexpr int kW = 512;      // 23.2 ms integration window @ 22,050 Hz
+        constexpr int kTauMin = 19;  // 1160 Hz (~D6)
+        constexpr int kTauMax = 356; // 61.94 Hz (covers Drop C 65.4 Hz & Drop D 73.4 Hz; strictly > 60 Hz hum!)
+
+        if (yinSamplesSeen < kN || hopRms < cfg.noiseGateRms) {
             yinHasPrev = false;
             yinPrevSemi = -1;
+            yinConfirmedSemi = -1;
             yinHoldStreak = 0;
             return;
         }
 
-        // Never interfere with polyphonic guitar chords (>=2 distinct strong neural notes)!
+        // Never interfere with polyphonic guitar chords, minor-2nd dyads, or melody over a bass drone!
         int nStrongNeural = 0;
-        int lastStrongS = -10;
+        int strongNeuralSemi = -1;
         for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
-            if (frameProb[static_cast<size_t>(s)] >= 0.62f && (s - lastStrongS) >= 2) {
+            if (frameProb[static_cast<size_t>(s)] >= 0.52f) {
                 ++nStrongNeural;
-                lastStrongS = s;
+                strongNeuralSemi = s;
                 if (nStrongNeural >= 2) {
                     yinHasPrev = false;
                     yinPrevSemi = -1;
+                    yinConfirmedSemi = -1;
                     yinHoldStreak = 0;
                     return;
                 }
             }
         }
+        (void)strongNeuralSemi;
 
-        // Copy latest 820 samples linearly for branchless SIMD-friendly YIN inner loop
-        constexpr int kN = 820;
-        constexpr int kW = 512;      // 23.2 ms integration window @ 22,050 Hz
-        constexpr int kTauMin = 19;  // 1160 Hz (~D6)
-        constexpr int kTauMax = 292; // 75.5 Hz (~Eb2, strictly above 60 Hz mains hum!)
+        // Copy latest kN samples linearly for branchless stride-1 SIMD YIN (zero subsampling aliasing!)
         float x[kN];
         const int startPos = (yinWritePos - kN + kYinRingSize) & kYinRingMask;
         float mean = 0.0f;
@@ -780,8 +901,6 @@ private:
         mean *= (1.0f / static_cast<float>(kN));
         for (int i = 0; i < kN; ++i) x[i] -= mean;
 
-        // Compute YIN difference function d(tau) and CMND over [kTauMin..kTauMax]
-        // Evaluate on stride-2 pairs inside W (256 samples -> 2x faster, <0.04 ms, zero accuracy loss <4 kHz!)
         float cmnd[kTauMax + 2]{};
         float runSum = 0.0f;
         int bestTau = -1;
@@ -791,7 +910,7 @@ private:
             float d = 0.0f;
             const int baseA = kN - kW;
             const int baseB = baseA - tau;
-            for (int j = 0; j < kW; j += 2) {
+            for (int j = 0; j < kW; ++j) {
                 const float diff = x[baseA + j] - x[baseB + j];
                 d += diff * diff;
             }
@@ -812,7 +931,7 @@ private:
                 break;
             }
         }
-        // Fallback to global minimum if slightly breathy vocal sits in [0.22..0.28]
+        // Fallback to global minimum if slightly breathy vocal sits in [0.22..0.26]
         if (bestTau < 0) {
             for (int tau = kTauMin; tau <= kTauMax - 1; ++tau) {
                 if (cmnd[tau] < bestCmnd) {
@@ -859,24 +978,24 @@ private:
         } else {
             yinHoldStreak = 1;
         }
-        const bool pitchChanged = (yinPrevSemi >= 0 && sYin != yinPrevSemi);
         yinPrevMidi = midiF;
         yinHasPrev = true;
+        yinPrevSemi = sYin;
 
         if (yinHoldStreak < 2) {
-            yinPrevSemi = sYin;
             return;
         }
-        // Only trigger fresh melodic onset boost once the singer actually lands near the note center (not mid-glide!)
+
+        const bool pitchChanged = (yinConfirmedSemi >= 0 && sYin != yinConfirmedSemi);
         const bool landedNewNote = (yinHoldStreak == 2) && (distFromCenter <= 0.38f) && (hopRms >= cfg.noiseGateRms * 1.15f);
 
-        // 1. Lift frameProb at the exact YIN fundamental (and gently clear stale off-pitch vocal residue!)
+        // 1. Lift frameProb at the exact YIN fundamental
         const float boostFp = std::clamp(0.68f + 0.28f * ((yinConf - 0.76f) / 0.24f), 0.68f, 0.95f);
         frameProb[static_cast<size_t>(sYin)] = std::max(frameProb[static_cast<size_t>(sYin)], boostFp);
 
-        // 2. Lift fineProb with tight sub-semitone peak centered at exact midiF (sub-cent bend & step accuracy!)
+        // 2. Lift fineProb at EXACT CausalFrontend bin center: bin = (midiF - MIDI_MIN) * 3 + 1.0f (0.0 ct alignment!)
         const float exactBin = (midiF - static_cast<float>(CausalFrontend::MIDI_MIN)) *
-                               static_cast<float>(CausalFrontend::BINS_PER_SEMITONE);
+                               static_cast<float>(CausalFrontend::BINS_PER_SEMITONE) + 1.0f;
         const int bLo = std::max(0, static_cast<int>(std::floor(exactBin)) - 2);
         const int bHi = std::min(CausalFrontend::N_BINS - 1, static_cast<int>(std::ceil(exactBin)) + 2);
         for (int b = bLo; b <= bHi; ++b) {
@@ -885,23 +1004,24 @@ private:
             fineProb[static_cast<size_t>(b)] = std::max(fineProb[static_cast<size_t>(b)], g);
         }
 
-        // 3. On clean melodic pitch change (e.g. singing C3 -> D3 -> E3), assist crisp onset + damp old pitch!
+        // 3. On clean melodic pitch change (e.g. singing C3 -> D3 -> E3), assist crisp onset + damp stale vocal residue
+        //    ONLY when no other strong neural guitar note (>= 0.45) is ringing (protects bass drones & chords!)
         if ((pitchChanged || landedNewNote) && yinConf >= 0.82f && distFromCenter <= 0.38f) {
             onsetProb[static_cast<size_t>(sYin)] = std::max(onsetProb[static_cast<size_t>(sYin)], 0.30f);
         }
         if (yinConf >= 0.83f && distFromCenter <= 0.40f) {
             for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
                 if (s == sYin) continue;
-                // Only damp non-picked lingering monophonic residue (never cut a fresh picked guitar chord note!)
-                if (onsetProb[static_cast<size_t>(s)] < 0.42f && std::abs(s - sYin) >= 1) {
+                const float otherFp = frameProb[static_cast<size_t>(s)];
+                if (onsetProb[static_cast<size_t>(s)] < 0.42f && otherFp < 0.45f && std::abs(s - sYin) >= 1) {
                     frameProb[static_cast<size_t>(s)] *= 0.28f;
-                    if (hasOffset && std::abs(s - sYin) >= 1) {
+                    if (hasOffset) {
                         offsetProb[static_cast<size_t>(s)] = std::max(offsetProb[static_cast<size_t>(s)], 0.66f);
                     }
                 }
             }
         }
-        yinPrevSemi = sYin;
+        yinConfirmedSemi = sYin;
     }
     StreamingNet net;
     MidiStateMachine midiSM;
@@ -1241,6 +1361,15 @@ private:
 
     struct AsyncHopSlot {
         std::array<float, CausalFrontend::HOP> samples{};
+        int sampleOffset{0};
+        uint32_t epoch{0};
+        uint8_t mode{0}; // 0 = Normal, 1 = Tuner, 2 = Learn
+        GuitarFingerprintWizard* learnWiz{nullptr};
+    };
+    struct AsyncEventSlot {
+        int sampleOffset{0};
+        uint32_t epoch{0};
+        MidiStateMachine::MidiEvent ev{};
     };
     struct AsyncTelemetry {
         std::array<MidiStateMachine::ActiveVoiceSnapshot, MidiStateMachine::MAX_VOICES> voices{};
@@ -1248,14 +1377,18 @@ private:
         float rms{0.0f};
         float brightness{0.5f};
         float autoGain{1.0f};
+        TunerReading tuner{};
     };
 
     bool asyncLiveRequested{false};
+    std::atomic<bool> workerRunning{false};
+    std::atomic<uint32_t> asyncEpoch{0};
+    std::atomic<uint32_t> asyncTunerResetGen{0};
     std::array<AsyncHopSlot, kAsyncHopCap> asyncHopRing{};
     std::atomic<uint32_t> asyncHopReadIdx{0};
     std::atomic<uint32_t> asyncHopWriteIdx{0};
     std::atomic<uint32_t> asyncWakeGen{0};
-    std::array<MidiStateMachine::MidiEvent, kAsyncEvCap> asyncEvRing{};
+    std::array<AsyncEventSlot, kAsyncEvCap> asyncEvRing{};
     std::atomic<uint32_t> asyncEvReadIdx{0};
     std::atomic<uint32_t> asyncEvWriteIdx{0};
 
@@ -1294,6 +1427,15 @@ private:
         const std::array<MidiStateMachine::ActiveVoiceSnapshot, MidiStateMachine::MAX_VOICES>& voices,
         const MidiStateMachine::BassOctaveSnapshot& bassSnap,
         float rms, float brightness, float autoGain) {
+        TunerReading emptyTuner{};
+        publishAsyncTelemetry(voices, bassSnap, rms, brightness, autoGain, emptyTuner);
+    }
+
+    void publishAsyncTelemetry(
+        const std::array<MidiStateMachine::ActiveVoiceSnapshot, MidiStateMachine::MAX_VOICES>& voices,
+        const MidiStateMachine::BassOctaveSnapshot& bassSnap,
+        float rms, float brightness, float autoGain,
+        const TunerReading& tuner) {
         const uint32_t s = telemSeq.load(std::memory_order_relaxed);
         telemSeq.store(s + 1, std::memory_order_seq_cst);
         telemPublished.voices = voices;
@@ -1301,6 +1443,7 @@ private:
         telemPublished.rms = rms;
         telemPublished.brightness = brightness;
         telemPublished.autoGain = autoGain;
+        telemPublished.tuner = tuner;
         telemSeq.store(s + 2, std::memory_order_release);
     }
 
@@ -1314,7 +1457,7 @@ private:
             const uint32_t s1 = telemSeq.load(std::memory_order_relaxed);
             if (s0 == s1) return copy;
         }
-        return telemPublished;
+        return copy;
     }
 
     void resetAsyncBuffers() {
@@ -1323,42 +1466,48 @@ private:
         asyncEvReadIdx.store(0, std::memory_order_relaxed);
         asyncEvWriteIdx.store(0, std::memory_order_relaxed);
         publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
-                              lastRms, lastBrightness, autoLeveler.getCurrentGain());
+                              lastRms, lastBrightness, autoLeveler.getCurrentGain(), currentTunerReading());
     }
 
     void applyPendingAsyncUpdates(uint32_t& seenCfgGen, uint32_t& seenProfGen) {
         const uint32_t cfgGen = asyncCfgGen.load(std::memory_order_acquire);
         if (cfgGen != seenCfgGen) {
-            MidiStateMachine::Config copyCfg = publishedCfg;
+            MidiStateMachine::Config copyCfg{};
+            bool got = false;
             for (int attempt = 0; attempt < 64; ++attempt) {
                 const uint32_t s0 = asyncCfgSeq.load(std::memory_order_acquire);
                 if (s0 & 1u) continue;
                 copyCfg = pendingCfg;
                 std::atomic_thread_fence(std::memory_order_acquire);
                 const uint32_t s1 = asyncCfgSeq.load(std::memory_order_relaxed);
-                if (s0 == s1) break;
+                if (s0 == s1) { got = true; break; }
             }
-            const bool prevStudio = midiSM.getConfig().studioMode;
-            midiSM.setConfig(copyCfg);
-            if (prevStudio != copyCfg.studioMode) {
-                studioCount = 0;
-                studioWritePos = 0;
+            if (got) {
+                const bool prevStudio = midiSM.getConfig().studioMode;
+                midiSM.setConfig(copyCfg);
+                if (prevStudio != copyCfg.studioMode) {
+                    studioCount = 0;
+                    studioWritePos = 0;
+                }
+                seenCfgGen = cfgGen;
             }
-            seenCfgGen = cfgGen;
         }
         const uint32_t profGen = asyncProfGen.load(std::memory_order_acquire);
         if (profGen != seenProfGen) {
-            GuitarProfile copyProf = publishedProf;
+            GuitarProfile copyProf{};
+            bool got = false;
             for (int attempt = 0; attempt < 64; ++attempt) {
                 const uint32_t s0 = asyncProfSeq.load(std::memory_order_acquire);
                 if (s0 & 1u) continue;
                 copyProf = pendingProf;
                 std::atomic_thread_fence(std::memory_order_acquire);
                 const uint32_t s1 = asyncProfSeq.load(std::memory_order_relaxed);
-                if (s0 == s1) break;
+                if (s0 == s1) { got = true; break; }
             }
-            midiSM.setGuitarProfile(copyProf);
-            seenProfGen = profGen;
+            if (got) {
+                midiSM.setGuitarProfile(copyProf);
+                seenProfGen = profGen;
+            }
         }
     }
 
@@ -1366,22 +1515,44 @@ private:
     std::thread liveWorker;
     std::atomic<bool> liveStopFlag{false};
 
-    bool isLiveWorkerActive() const { return liveWorker.joinable(); }
+    bool isLiveWorkerActive() const { return workerRunning.load(std::memory_order_acquire); }
 
     void startLiveWorkerIfNeeded() {
         if (!asyncLiveRequested || !net.isLoaded() || liveWorker.joinable()) return;
         liveStopFlag.store(false, std::memory_order_release);
-        const uint32_t initCfgGen = asyncCfgGen.load(std::memory_order_acquire);
-        const uint32_t initProfGen = asyncProfGen.load(std::memory_order_acquire);
-        liveWorker = std::thread([this, initCfgGen, initProfGen]() {
+        workerRunning.store(true, std::memory_order_release);
+        liveWorker = std::thread([this]() {
 #if defined(__APPLE__)
             pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 #endif
-            uint32_t seenCfgGen = initCfgGen;
-            uint32_t seenProfGen = initProfGen;
+            // Always start from gen 0 so any config/profile published before restart is guaranteed applied!
+            uint32_t seenCfgGen = 0u;
+            uint32_t seenProfGen = 0u;
+            uint32_t seenEpoch = asyncEpoch.load(std::memory_order_acquire);
+            uint32_t seenTunerReset = asyncTunerResetGen.load(std::memory_order_acquire);
             while (true) {
                 if (liveStopFlag.load(std::memory_order_acquire)) break;
                 const uint32_t seenWake = asyncWakeGen.load(std::memory_order_acquire);
+                const uint32_t curEpNow = asyncEpoch.load(std::memory_order_acquire);
+                if (curEpNow != seenEpoch) {
+                    midiSM.reset();
+                    studioCount = 0;
+                    studioWritePos = 0;
+                    resetYinAssistState();
+                    seenEpoch = curEpNow;
+                    publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                                          lastRms, lastBrightness, autoLeveler.getCurrentGain(), currentTunerReading());
+                }
+                const uint32_t curTunerReset = asyncTunerResetGen.load(std::memory_order_acquire);
+                if (curTunerReset != seenTunerReset) {
+                    tunerHasLock = false;
+                    tunerSmoothedMidi = 40.0f;
+                    tunerHoldFrames = 0;
+                    tunerLastConf = 0.0f;
+                    seenTunerReset = curTunerReset;
+                    publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                                          lastRms, lastBrightness, autoLeveler.getCurrentGain(), currentTunerReading());
+                }
                 uint32_t r = asyncHopReadIdx.load(std::memory_order_relaxed);
                 uint32_t w = asyncHopWriteIdx.load(std::memory_order_acquire);
                 if (r == w) {
@@ -1390,22 +1561,43 @@ private:
                     continue;
                 }
                 while (r != w && !liveStopFlag.load(std::memory_order_acquire)) {
+                    const uint32_t curEp = asyncEpoch.load(std::memory_order_acquire);
+                    if (curEp != seenEpoch) {
+                        midiSM.reset();
+                        studioCount = 0;
+                        studioWritePos = 0;
+                        resetYinAssistState();
+                        seenEpoch = curEp;
+                        publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                                              lastRms, lastBrightness, autoLeveler.getCurrentGain(), currentTunerReading());
+                    }
                     applyPendingAsyncUpdates(seenCfgGen, seenProfGen);
-                    const auto& hopSlot = asyncHopRing[r & (kAsyncHopCap - 1)];
-                    std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> hopEvs{};
-                    const int nEv = processSingleHop(hopSlot.samples.data(), hopEvs.data(),
-                                                     static_cast<int>(hopEvs.size()));
+                    const auto hopSlot = asyncHopRing[r & (kAsyncHopCap - 1)];
                     asyncHopReadIdx.store(r + 1, std::memory_order_release);
-                    if (nEv > 0) {
-                        uint32_t wEv = asyncEvWriteIdx.load(std::memory_order_relaxed);
-                        const uint32_t rEv = asyncEvReadIdx.load(std::memory_order_acquire);
-                        for (int e = 0; e < nEv; ++e) {
-                            if (wEv - rEv < kAsyncEvCap) {
-                                asyncEvRing[wEv & (kAsyncEvCap - 1)] = hopEvs[static_cast<size_t>(e)];
-                                wEv++;
+                    if (hopSlot.epoch != curEp) {
+                        r++;
+                        w = asyncHopWriteIdx.load(std::memory_order_acquire);
+                        continue;
+                    }
+                    if (hopSlot.mode == 1u) {
+                        processSingleTunerHop(hopSlot.samples.data());
+                    } else if (hopSlot.mode == 2u && hopSlot.learnWiz != nullptr) {
+                        processSingleLearnHop(hopSlot.samples.data(), *hopSlot.learnWiz);
+                    } else {
+                        std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> hopEvs{};
+                        const int nEv = processSingleHop(hopSlot.samples.data(), hopEvs.data(),
+                                                         static_cast<int>(hopEvs.size()));
+                        if (nEv > 0 && asyncEpoch.load(std::memory_order_acquire) == curEp) {
+                            uint32_t wEv = asyncEvWriteIdx.load(std::memory_order_relaxed);
+                            const uint32_t rEv = asyncEvReadIdx.load(std::memory_order_acquire);
+                            for (int e = 0; e < nEv; ++e) {
+                                if (wEv - rEv < kAsyncEvCap) {
+                                    asyncEvRing[wEv & (kAsyncEvCap - 1)] = {hopSlot.sampleOffset, curEp, hopEvs[static_cast<size_t>(e)]};
+                                    wEv++;
+                                }
                             }
+                            asyncEvWriteIdx.store(wEv, std::memory_order_release);
                         }
-                        asyncEvWriteIdx.store(wEv, std::memory_order_release);
                     }
                     r++;
                     w = asyncHopWriteIdx.load(std::memory_order_acquire);
@@ -1415,7 +1607,11 @@ private:
     }
 
     void stopLiveWorker() {
-        if (!liveWorker.joinable()) return;
+        if (!liveWorker.joinable()) {
+            workerRunning.store(false, std::memory_order_release);
+            return;
+        }
+        workerRunning.store(false, std::memory_order_release);
         liveStopFlag.store(true, std::memory_order_release);
         asyncWakeGen.fetch_add(1, std::memory_order_release);
         asyncWakeGen.notify_one();

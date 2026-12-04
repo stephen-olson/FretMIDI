@@ -117,9 +117,12 @@ public:
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
 
     std::function<void(float)> onSecondaryChanged;
+    std::function<void()> onSecondaryGestureStart;
+    std::function<void()> onSecondaryGestureEnd;
     bool isPrimaryX() const {
         return artKind == ArtKind::Warp || artKind == ArtKind::Filter;
     }
@@ -146,6 +149,7 @@ private:
     float secondaryDefault{0.5f};
     float lastSetNorm{-1.0f};
     bool hasUserXY{false};
+    bool draggingPad{false};
 };
 
 // Crisp 1px hairline header preset selector: [ <-   still water   -> ]
@@ -334,6 +338,7 @@ private:
     juce::ComboBox scaleRootBox;
     juce::ComboBox pressureModeBox;
     juce::ComboBox midiChannelBox;
+    juce::ComboBox inputChannelBox;
 
     juce::ToggleButton timbreButton{"Slide CC74"};
     juce::ToggleButton hexMpeButton{"Hex Ch 2-7"};
@@ -356,7 +361,7 @@ private:
     std::unique_ptr<ComboAtt> harmModeAtt, harmKeyAtt, harmScaleAtt;
     std::unique_ptr<ComboAtt> modeAtt, tuningAtt, splitZoneAtt;
     std::unique_ptr<ComboAtt> bendModeAtt, bendRangeAtt, deadzoneAtt;
-    std::unique_ptr<ComboAtt> scaleTypeAtt, scaleRootAtt, pressureModeAtt, midiChannelAtt;
+    std::unique_ptr<ComboAtt> scaleTypeAtt, scaleRootAtt, pressureModeAtt, midiChannelAtt, inputChannelAtt;
     std::unique_ptr<ButtonAtt> timbreAtt, hexMpeAtt, virtualMpeAtt;
 
     // Cached layout rects for paint() and hit-testing
@@ -429,6 +434,10 @@ private:
     int cachedScaleType{0};
     int cachedScaleRoot{0};
     std::array<int, 6> cachedStrModes{};
+    int clipHoldTicks{0};
+    int cachedActiveInputCh{1};
+    int ribbonActiveTail{0};
+    int idleRepaintDiv{0};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FretMIDIEditor)
 };

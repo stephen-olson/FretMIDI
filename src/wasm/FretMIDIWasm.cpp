@@ -83,6 +83,8 @@ struct WasmState {
     bool dryThru{false};
     float dryGain{0.35f};
     float inputGain{1.0f};
+    float smoothInputGain{1.0f};
+    float gainSmoothCoeff{0.004f};
     float baseGateRms{0.000630957f}; // -64 dBFS default
     bool studioMode{false};
     bool acousticProfile{false};
@@ -155,8 +157,9 @@ void refreshTelemetrySnapshot(WasmState& s) {
     int activeCnt = 0;
     for (int k = 0; k < 6; ++k) {
         const auto& v = voices[static_cast<size_t>(k)];
+        const int shownMidi = (v.emittedMidiNote > 0) ? v.emittedMidiNote : v.midiNote;
         s.telemetry[4 + k] = v.active ? 1.0f : 0.0f;
-        s.telemetry[10 + k] = v.active ? static_cast<float>(v.midiNote) : -1.0f;
+        s.telemetry[10 + k] = v.active ? static_cast<float>(shownMidi) : -1.0f;
         s.telemetry[16 + k] = v.active ? static_cast<float>(v.stringIndex) : -1.0f;
         s.telemetry[22 + k] = v.active ? v.bendSemitones : 0.0f;
         s.telemetry[28 + k] = v.active ? v.velocity : 0.0f;
@@ -197,6 +200,8 @@ FM_EXPORT int fm_init(double sampleRate, int maxBlockSize) {
     s.speakerSafe = false;
     s.dryThru = false;
     s.inputGain = 1.0f;
+    s.smoothInputGain = 1.0f;
+    s.gainSmoothCoeff = 1.0f - std::exp(-1.0f / static_cast<float>(std::max(1.0, 0.015 * sr)));
 
     s.engine.prepare(sr, bs);
     applyDefaultLiveConfig(s.engine, s.studioMode, s.acousticProfile);
@@ -308,7 +313,11 @@ FM_EXPORT void fm_set_speaker_safe(int enable) {
         s.dryThru = false;
     }
     auto cfg = s.engine.getConfig();
-    applyWebV15ModeConfig(cfg, s.studioMode, s.acousticProfile || s.speakerSafe);
+    applyWebV15ModeConfig(cfg, s.studioMode, s.acousticProfile);
+    if (!s.speakerSafe) {
+        cfg.noiseGateRms = s.baseGateRms;
+        cfg.releaseGateRms = s.baseGateRms * 0.30f;
+    }
     s.engine.setConfig(cfg);
 }
 
@@ -316,7 +325,7 @@ FM_EXPORT void fm_set_acoustic_profile(int enable) {
     auto& s = getState();
     s.acousticProfile = (enable != 0);
     auto cfg = s.engine.getConfig();
-    applyWebV15ModeConfig(cfg, s.studioMode, s.acousticProfile || s.speakerSafe);
+    applyWebV15ModeConfig(cfg, s.studioMode, s.acousticProfile);
     s.engine.setConfig(cfg);
 }
 
@@ -324,7 +333,7 @@ FM_EXPORT void fm_set_studio(int enable) {
     auto& s = getState();
     s.studioMode = (enable != 0);
     auto cfg = s.engine.getConfig();
-    applyWebV15ModeConfig(cfg, s.studioMode, s.acousticProfile || s.speakerSafe);
+    applyWebV15ModeConfig(cfg, s.studioMode, s.acousticProfile);
     s.engine.setConfig(cfg);
 }
 
@@ -394,7 +403,6 @@ FM_EXPORT int fm_process(const float* inMono, float* outL, float* outR, int numS
 
     if (!s.engine.isReady()) return 0;
 
-    const bool applyGain = (std::abs(s.inputGain - 1.0f) > 1e-4f);
     const bool bleedEn = s.bleedCanceller.isEnabled();
     const bool addDry = s.dryThru && !bleedEn;
 
@@ -408,34 +416,47 @@ FM_EXPORT int fm_process(const float* inMono, float* outL, float* outR, int numS
         float* oL = outL + offset;
         float* oR = outR + offset;
 
-        // 1. Copy/gain input into zero-alloc stack buffer
-        if (applyGain) {
-            const float g = s.inputGain;
-            for (int i = 0; i < chunkN; ++i) {
-                localBuf[i] = std::clamp(inChunk[i] * g, -1.0f, 1.0f);
-            }
-        } else {
-            std::memcpy(localBuf, inChunk, static_cast<size_t>(chunkN) * sizeof(float));
-        }
+        // 1. Copy raw un-gained mic input into zero-alloc stack buffer
+        std::memcpy(localBuf, inChunk, static_cast<size_t>(chunkN) * sizeof(float));
 
-        // 2. Speaker-Safe Stereo NLMS + Room-Reverb Bleed Cancellation (Pattern B Step 1)
+        // 2. Speaker-Safe Stereo NLMS + Room-Reverb Bleed Cancellation BEFORE Input Gain!
+        //    (Changing the Input Gain dial never shatters the learned acoustic room path.)
         if (bleedEn) {
             s.bleedCanceller.processMicBlock(localBuf, chunkN);
             auto cfg = s.engine.getConfig();
-            const float fl = s.bleedCanceller.getBleedGateFloorRms();
+            const float effGain = std::max(0.25f, s.smoothInputGain);
+            const float fl = s.bleedCanceller.getBleedGateFloorRms() * effGain;
             cfg.noiseGateRms = std::max(s.baseGateRms, fl);
             cfg.releaseGateRms = std::max(s.baseGateRms * 0.30f, fl * 0.90f);
             s.engine.setConfig(cfg);
         }
 
-        // 3. Neural guitar-to-MIDI engine
+        // 3. Click-free per-sample smoothed Input Gain
+        if (std::abs(s.inputGain - 1.0f) > 1e-4f || std::abs(s.smoothInputGain - 1.0f) > 1e-4f) {
+            const float targetG = s.inputGain;
+            const float alpha = s.gainSmoothCoeff;
+            float g = s.smoothInputGain;
+            for (int i = 0; i < chunkN; ++i) {
+                g += alpha * (targetG - g);
+                localBuf[i] = std::clamp(localBuf[i] * g, -1.0f, 1.0f);
+            }
+            s.smoothInputGain = g;
+        }
+
+        // 4. Neural guitar-to-MIDI engine
         const int nRaw = s.engine.processBlock(localBuf, chunkN, s.rawEvBuf.data(), kMaxMidiEvents);
 
-        // 4. Zero-latency polyphonic in-key MPE Harmonizer
+        // 5. Zero-latency polyphonic in-key MPE Harmonizer
         const int nEv = s.harmonizer.processEvents(s.rawEvBuf.data(), nRaw, s.evBuf.data(), kMaxMidiEvents);
 
-        // 5. Feed harmonized MIDI to PreviewSynth & pack Web MIDI output
+        // 6. Sample-accurate MIDI dispatch into PreviewSynth + pack Web MIDI output
+        int synthPos = 0;
         for (int i = 0; i < nEv; ++i) {
+            const int evSample = std::clamp(s.evBuf[static_cast<size_t>(i)].sampleOffset, synthPos, chunkN);
+            if (evSample > synthPos) {
+                s.synth.renderAndAdd(oL + synthPos, oR + synthPos, evSample - synthPos);
+                synthPos = evSample;
+            }
             const auto& ev = s.evBuf[static_cast<size_t>(i)].ev;
             s.synth.handleMidiEvent(ev);
             if (totalMidi < kMaxMidiEvents) {
@@ -446,9 +467,9 @@ FM_EXPORT int fm_process(const float* inMono, float* outL, float* outR, int numS
                 ++totalMidi;
             }
         }
-
-        // 6. Render stereo 5-layer studio synth
-        s.synth.renderAndAdd(oL, oR, chunkN);
+        if (synthPos < chunkN) {
+            s.synth.renderAndAdd(oL + synthPos, oR + synthPos, chunkN - synthPos);
+        }
 
         // 7. Optional dry guitar monitoring (strictly disabled in Speaker-Safe mode!) + C2 soft limiter
         if (addDry) {

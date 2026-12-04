@@ -20,25 +20,28 @@ struct SharedVirtualMpePort {
     MIDIEndpointRef source{0};
     int refCount{0};
 
-    void acquire() {
+    void acquire(bool isStandalone) {
         const juce::ScopedLock sl(lock);
-        if (refCount++ == 0) {
+        if (source != 0) {
+            ++refCount;
+            return;
+        }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            if (MIDIClientCreate(CFSTR("FretMIDI"), nullptr, nullptr, &client) == noErr && client != 0) {
-                if (MIDISourceCreate(client, CFSTR("FretMIDI MPE Out"), &source) == noErr && source != 0) {
-                    // Persistent unique ID + DisplayName so Ableton Live 12's ALMidiIO
-                    // enumerates 'FretMIDI MPE Out' immediately and remembers Track + MPE!
-                    MIDIObjectSetIntegerProperty(source, kMIDIPropertyUniqueID, static_cast<SInt32>(0x46726D4D));
-                    MIDIObjectSetStringProperty(source, kMIDIPropertyDisplayName, CFSTR("FretMIDI MPE Out"));
-                } else {
-                    source = 0;
-                    MIDIClientDispose(client);
-                    client = 0;
-                }
+        if (MIDIClientCreate(CFSTR("Felt"), nullptr, nullptr, &client) == noErr && client != 0) {
+            const CFStringRef portName = isStandalone ? CFSTR("Felt MPE Out") : CFSTR("FretMIDI MPE Out");
+            const SInt32 uniqueId = isStandalone ? static_cast<SInt32>(0x46726D4D) : static_cast<SInt32>(0x46726D56);
+            if (MIDISourceCreate(client, portName, &source) == noErr && source != 0) {
+                MIDIObjectSetIntegerProperty(source, kMIDIPropertyUniqueID, uniqueId);
+                MIDIObjectSetStringProperty(source, kMIDIPropertyDisplayName, portName);
+                refCount = 1;
+            } else {
+                source = 0;
+                MIDIClientDispose(client);
+                client = 0;
             }
-#pragma clang diagnostic pop
         }
+#pragma clang diagnostic pop
     }
 
     void release() {
@@ -169,8 +172,9 @@ FretMIDIProcessor::FretMIDIProcessor()
     params.bassOctave    = apvts.getRawParameterValue("bassOctave");
     params.scaleType     = apvts.getRawParameterValue("scaleType");
     params.scaleRoot     = apvts.getRawParameterValue("scaleRoot");
-    params.hexStringMpe  = apvts.getRawParameterValue("hexStringMpe");
-    params.studioMode    = apvts.getRawParameterValue("studioMode");
+    params.hexStringMpe     = apvts.getRawParameterValue("hexStringMpe");
+    params.studioMode       = apvts.getRawParameterValue("studioMode");
+    params.inputChannelMode = apvts.getRawParameterValue("inputChannelMode");
     for (int s = 0; s < 6; ++s) {
         params.strMode[static_cast<size_t>(s)] =
             apvts.getRawParameterValue("strMode" + juce::String(s));
@@ -193,7 +197,7 @@ FretMIDIProcessor::FretMIDIProcessor()
     }
 
 #if JUCE_MAC
-    getSharedMpePort().acquire();
+    getSharedMpePort().acquire(wrapperType == wrapperType_Standalone);
 #endif
 }
 
@@ -273,18 +277,48 @@ void FretMIDIProcessor::stopMidiRecording() {
     midiRecording.store(false, std::memory_order_release);
 }
 
+void FretMIDIProcessor::applyPendingLatencyOnMessageThread() {
+    const int lat = pendingLatencySamples.exchange(-1, std::memory_order_acq_rel);
+    if (lat >= 0) {
+        setLatencySamples(lat);
+    }
+}
+
 bool FretMIDIProcessor::exportRecordedMidiToFile(const juce::File& file) {
     stopMidiRecording();
+    // Wait-free drain for any in-flight audio-thread recorder write (completes in microseconds)
+    for (int spin = 0; spin < 200 && recWriteInFlight.load(std::memory_order_acquire) != 0u; ++spin) {
+        juce::Thread::yield();
+    }
     const int count = std::clamp(recEventCount.load(std::memory_order_acquire), 0, kMaxRecordedEvents);
     if (count <= 0) return false;
 
     constexpr int kTPQ = 480;
     const double sr = std::max(8000.0, recSampleRate.load(std::memory_order_relaxed));
-    const double ticksPerSample = (static_cast<double>(kTPQ) * 2.0) / sr;  // 120 BPM = 2 beats/sec
+    const double bpm = std::clamp(recHostBpm.load(std::memory_order_relaxed), 30.0, 300.0);
+    const int usPerBeat = static_cast<int>(std::lround(60000000.0 / bpm));
+    const double ticksPerSample = (static_cast<double>(kTPQ) * (bpm / 60.0)) / sr;
 
     juce::MidiMessageSequence seq;
-    seq.addEvent(juce::MidiMessage::tempoMetaEvent(500000), 0.0);
-    seq.addEvent(juce::MidiMessage::textMetaEvent(3, "FretMIDI v15 Take"), 0.0);
+    seq.addEvent(juce::MidiMessage::tempoMetaEvent(usPerBeat), 0.0);
+    seq.addEvent(juce::MidiMessage::textMetaEvent(3, "Felt MPE Take"), 0.0);
+
+    // Emit MPE +/-48 st Pitch Bend Range RPN on active member channels so DAWs interpret bends accurately!
+    const int bendRangeIdx = params.bendRange ? std::clamp(static_cast<int>(params.bendRange->load(std::memory_order_relaxed)), 0, 2) : 2;
+    static constexpr int kExportBendRanges[3] = {2, 12, 48};
+    const int exportBendRange = kExportBendRanges[bendRangeIdx];
+    std::array<bool, 17> chUsed{};
+    for (int i = 0; i < count; ++i) {
+        const int ch = std::clamp(static_cast<int>(recEvents[static_cast<size_t>(i)].channel), 1, 16);
+        chUsed[static_cast<size_t>(ch)] = true;
+    }
+    for (int ch = 1; ch <= 16; ++ch) {
+        if (!chUsed[static_cast<size_t>(ch)]) continue;
+        seq.addEvent(juce::MidiMessage::controllerEvent(ch, 101, 0), 0.0);
+        seq.addEvent(juce::MidiMessage::controllerEvent(ch, 100, 0), 0.0);
+        seq.addEvent(juce::MidiMessage::controllerEvent(ch, 6, exportBendRange), 0.0);
+        seq.addEvent(juce::MidiMessage::controllerEvent(ch, 38, 0), 0.0);
+    }
 
     const uint64_t t0 = recEvents[0].sampleTime;
     std::array<std::array<int, 128>, 17> openCount{};
@@ -296,23 +330,34 @@ bool FretMIDIProcessor::exportRecordedMidiToFile(const juce::File& file) {
         const uint64_t dt = (ev.sampleTime >= t0) ? (ev.sampleTime - t0) : 0ull;
         const double tick = static_cast<double>(dt) * ticksPerSample;
         const int ch = std::clamp(static_cast<int>(ev.channel), 1, 16);
-        const int note = std::clamp(static_cast<int>(ev.note), 0, 127);
 
-        if (ev.type == 0u && ev.velocity > 0u) {
+        if (ev.type == 0u && ev.data2 > 0u) {
+            const int note = std::clamp(static_cast<int>(ev.data1), 0, 127);
             if (openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)] > 0) {
                 seq.addEvent(juce::MidiMessage::noteOff(ch, note), tick);
                 --openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)];
             }
-            seq.addEvent(juce::MidiMessage::noteOn(ch, note, static_cast<juce::uint8>(ev.velocity)), tick);
+            seq.addEvent(juce::MidiMessage::noteOn(ch, note, static_cast<juce::uint8>(ev.data2)), tick);
             ++openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)];
             ++emittedNoteOns;
             maxTick = std::max(maxTick, tick);
-        } else {
+        } else if (ev.type == 1u) {
+            const int note = std::clamp(static_cast<int>(ev.data1), 0, 127);
             if (openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)] > 0) {
                 seq.addEvent(juce::MidiMessage::noteOff(ch, note), tick);
                 --openCount[static_cast<size_t>(ch)][static_cast<size_t>(note)];
                 maxTick = std::max(maxTick, tick);
             }
+        } else if (ev.type == 2u) {
+            const int pw = std::clamp(static_cast<int>(ev.data1), 0, 16383);
+            seq.addEvent(juce::MidiMessage::pitchWheel(ch, pw), tick);
+            maxTick = std::max(maxTick, tick);
+        } else if (ev.type == 3u) {
+            seq.addEvent(juce::MidiMessage::controllerEvent(ch, 74, std::clamp(static_cast<int>(ev.data2), 0, 127)), tick);
+            maxTick = std::max(maxTick, tick);
+        } else if (ev.type == 4u) {
+            seq.addEvent(juce::MidiMessage::channelPressureChange(ch, std::clamp(static_cast<int>(ev.data2), 0, 127)), tick);
+            maxTick = std::max(maxTick, tick);
         }
     }
     if (emittedNoteOns <= 0) return false;
@@ -425,6 +470,8 @@ void FretMIDIProcessor::applyPreset(int presetIndex) {
                              int hMode, int hKey, int hScale, int hIntervals, bool hSnap, float hMix,
                              bool spkSafe, int inProf,
                              int velMode, int pressMode, float gateDb, float sens) {
+        // Clear legacy single-patch param so reload never resurrects an unselected layer
+        setParam("previewSynthPatch", 0.0f);
         // Synth layers & studio macros (all 6 FX pads have true X+Y real DSP axes)
         setParam("synthMkgee",        mkgee ? 1.0f : 0.0f);
         setParam("synthSigur",        sigur ? 1.0f : 0.0f);
@@ -679,6 +726,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretMIDIProcessor::createPar
     p.push_back(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{"studioMode", 1}, "Studio Mode (+12ms)", false));
 
+    p.push_back(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID{"inputChannelMode", 1}, "Input Channel",
+        juce::StringArray{"Auto", "L + R", "Ch 1", "Ch 2"}, 0));
+
     static constexpr const char* kStrParamLabels[6] = {
         "String 1 (E2) Mode", "String 2 (A2) Mode", "String 3 (D3) Mode",
         "String 4 (G3) Mode", "String 5 (B3) Mode", "String 6 (E4) Mode"
@@ -711,12 +762,15 @@ void FretMIDIProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     bleedCanceller.setAggressiveness(0.92f);
     calibrator.reset();
     smoothedInputGain = juce::Decibels::decibelsToGain(apvts.getRawParameterValue("inputGainDb")->load());
+    inCh0Env = 0.0f;
+    inCh1Env = 0.0f;
     midiSustainPedalDown = false;
     wasTunerMode = tunerMode.load(std::memory_order_acquire);
     lastSampleRate = sampleRate;
     const bool stud = isStudioMode();
     lastLatencyStudioMode = stud;
     wasLearnMode = learnWizard.isActive();
+    pendingLatencySamples.store(-1, std::memory_order_relaxed);
     setLatencySamples(static_cast<int>(std::lround((stud ? 0.0176 : 0.006) * sampleRate)));
     for (auto& a : inputScopeRing) a.store(0.0f, std::memory_order_relaxed);
     for (auto& a : synthScopeRing) a.store(0.0f, std::memory_order_relaxed);
@@ -775,7 +829,7 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
 
     float gateDb = params.noiseGateDb->load(std::memory_order_relaxed);
     const float baseNoiseGate = std::pow(10.0f, gateDb / 20.0f);
-    const float spkFloor = bleedCanceller.getBleedGateFloorRms();
+    const float spkFloor = bleedCanceller.getBleedGateFloorRms() * std::max(0.125f, smoothedInputGain);
     cfg.noiseGateRms = std::max(baseNoiseGate, spkFloor);
     cfg.releaseGateRms = std::max(baseNoiseGate * 0.30f, spkFloor * 0.90f);
 
@@ -863,7 +917,10 @@ void FretMIDIProcessor::updateEngineConfigFromParams() {
     cfg.studioMode = isStudioMode();
     if (cfg.studioMode != lastLatencyStudioMode) {
         lastLatencyStudioMode = cfg.studioMode;
-        setLatencySamples(static_cast<int>(std::lround((cfg.studioMode ? 0.0176 : 0.006) * lastSampleRate)));
+        // Defer setLatencySamples() off the audio thread to avoid DAW host lock/reallocation!
+        pendingLatencySamples.store(
+            static_cast<int>(std::lround((cfg.studioMode ? 0.0176 : 0.006) * lastSampleRate)),
+            std::memory_order_release);
     }
     int profileIdx = static_cast<int>(params.inputProfile->load(std::memory_order_relaxed));
     if (profileIdx == 1) {
@@ -970,6 +1027,7 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     const int numInCh = getTotalNumInputChannels();
     const int numOutCh = getTotalNumOutputChannels();
     const int numSamples = buffer.getNumSamples();
+    uiActiveInputChannels.store(numInCh, std::memory_order_relaxed);
 
     // Capture physical MIDI Sustain Pedal (CC64) before clearing DAW MIDI buffer
     for (const auto metadata : midiMessages) {
@@ -984,7 +1042,14 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 
     bool isPlayingNow = false;
     if (auto* ph = getPlayHead()) {
-        if (auto pos = ph->getPosition()) isPlayingNow = pos->getIsPlaying();
+        if (auto pos = ph->getPosition()) {
+            isPlayingNow = pos->getIsPlaying();
+            if (auto bpmOpt = pos->getBpm()) {
+                if (*bpmOpt >= 30.0 && *bpmOpt <= 300.0) {
+                    recHostBpm.store(*bpmOpt, std::memory_order_relaxed);
+                }
+            }
+        }
     }
     bool transportStopped = (wasPlaying && !isPlayingNow);
     wasPlaying = isPlayingNow;
@@ -999,49 +1064,67 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     }
     wasMidiRecording = recActive;
 #if JUCE_MAC
-    std::array<SharedVirtualMpePort::RawMidiMsg, fretmidi::GuitarMidiEngine::MAX_OUT_EVENTS + 32> mpeBatch{};
+    std::array<SharedVirtualMpePort::RawMidiMsg, fretmidi::GuitarMidiEngine::MAX_OUT_EVENTS + 64> mpeBatch{};
     int mpeBatchCount = 0;
 #endif
 
-    auto emitToOutputs = [&](const fretmidi::GuitarMidiEngine::TimestampedMidiEvent& te) {
+    auto emitToOutputs = [&](const fretmidi::GuitarMidiEngine::TimestampedMidiEvent& te, int sliceBase) {
         juce::MidiMessage msg;
+        uint8_t recType = 255u;
+        uint16_t recD1 = 0u;
+        uint8_t recD2 = 0u;
         switch (te.ev.type) {
             case fretmidi::MidiStateMachine::EventType::NoteOn:
                 msg = juce::MidiMessage::noteOn(te.ev.channel, te.ev.note, static_cast<juce::uint8>(te.ev.value));
+                recType = 0u;
+                recD1 = static_cast<uint16_t>(std::clamp(te.ev.note, 0, 127));
+                recD2 = static_cast<uint8_t>(std::clamp(te.ev.value, 0, 127));
                 break;
             case fretmidi::MidiStateMachine::EventType::NoteOff:
                 msg = juce::MidiMessage::noteOff(te.ev.channel, te.ev.note);
+                recType = 1u;
+                recD1 = static_cast<uint16_t>(std::clamp(te.ev.note, 0, 127));
                 break;
             case fretmidi::MidiStateMachine::EventType::PitchBend:
                 msg = juce::MidiMessage::pitchWheel(te.ev.channel, te.ev.note);
-                break;
-            case fretmidi::MidiStateMachine::EventType::ChannelPressure:
-                msg = juce::MidiMessage::channelPressureChange(te.ev.channel, te.ev.value);
+                recType = 2u;
+                recD1 = static_cast<uint16_t>(std::clamp(te.ev.note, 0, 16383));
                 break;
             case fretmidi::MidiStateMachine::EventType::TimbreCC74:
                 msg = juce::MidiMessage::controllerEvent(te.ev.channel, 74, te.ev.value);
+                recType = 3u;
+                recD1 = 74u;
+                recD2 = static_cast<uint8_t>(std::clamp(te.ev.value, 0, 127));
+                break;
+            case fretmidi::MidiStateMachine::EventType::ChannelPressure:
+                msg = juce::MidiMessage::channelPressureChange(te.ev.channel, te.ev.value);
+                recType = 4u;
+                recD2 = static_cast<uint8_t>(std::clamp(te.ev.value, 0, 127));
                 break;
         }
         const int pullbackSmp = (te.ev.pullbackSec > 0.0f && lastSampleRate > 0.0)
             ? static_cast<int>(std::lround(static_cast<double>(te.ev.pullbackSec) * lastSampleRate))
             : 0;
-        const int adjOffset = std::max(0, te.sampleOffset - pullbackSmp);
+        const int adjOffset = std::clamp(sliceBase + te.sampleOffset - pullbackSmp, 0, std::max(0, numSamples - 1));
         midiMessages.addEvent(msg, adjOffset);
-        if (recActive && (te.ev.type == fretmidi::MidiStateMachine::EventType::NoteOn ||
-                          te.ev.type == fretmidi::MidiStateMachine::EventType::NoteOff)) {
-            const int idx = recEventCount.load(std::memory_order_relaxed);
-            if (idx < kMaxRecordedEvents) {
-                auto& dst = recEvents[static_cast<size_t>(idx)];
-                dst.sampleTime = recSampleCursor + static_cast<uint64_t>(adjOffset);
-                dst.type = (te.ev.type == fretmidi::MidiStateMachine::EventType::NoteOn) ? 0u : 1u;
-                dst.channel = static_cast<uint8_t>(std::clamp(te.ev.channel, 1, 16));
-                dst.note = static_cast<uint8_t>(std::clamp(te.ev.note, 0, 127));
-                dst.velocity = static_cast<uint8_t>(std::clamp(te.ev.value, 0, 127));
-                recEventCount.store(idx + 1, std::memory_order_release);
-                if (dst.type == 0u && dst.velocity > 0u) {
-                    recNoteOnCount.fetch_add(1, std::memory_order_relaxed);
+        if (recActive && recType <= 4u) {
+            recWriteInFlight.fetch_add(1u, std::memory_order_acquire);
+            if (midiRecording.load(std::memory_order_acquire)) {
+                const int idx = recEventCount.load(std::memory_order_relaxed);
+                if (idx < kMaxRecordedEvents) {
+                    auto& dst = recEvents[static_cast<size_t>(idx)];
+                    dst.sampleTime = recSampleCursor + static_cast<uint64_t>(adjOffset);
+                    dst.type = recType;
+                    dst.channel = static_cast<uint8_t>(std::clamp(te.ev.channel, 1, 16));
+                    dst.data1 = recD1;
+                    dst.data2 = recD2;
+                    recEventCount.store(idx + 1, std::memory_order_release);
+                    if (dst.type == 0u && dst.data2 > 0u) {
+                        recNoteOnCount.fetch_add(1, std::memory_order_relaxed);
+                    }
                 }
             }
+            recWriteInFlight.fetch_sub(1u, std::memory_order_release);
         }
 #if JUCE_MAC
         if (sendToVirtualMpe && mpeBatchCount < static_cast<int>(mpeBatch.size())) {
@@ -1068,14 +1151,11 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     if (panicRequested.exchange(false, std::memory_order_acquire) || transportStopped || tunerRisingEdge || learnRisingEdge) {
         midiSustainPedalDown = false;
         previewSynth.allNotesOff();
+        // Directly panic engine + harmonizer cleanly (never pipe raw NoteOffs through processEvents before panic!)
         const int nRawOff = engine.panicAllNotesOff(eventScratch.data(), static_cast<int>(eventScratch.size()));
-        int nOff = harmonizer.processEvents(eventScratch.data(), nRawOff,
-                                            harmEventScratch.data(), static_cast<int>(harmEventScratch.size()));
-        if (nOff < static_cast<int>(harmEventScratch.size())) {
-            nOff += harmonizer.panic(harmEventScratch.data() + nOff,
-                                     static_cast<int>(harmEventScratch.size()) - nOff, 0);
-        }
-        for (int i = 0; i < nOff; ++i) emitToOutputs(harmEventScratch[static_cast<size_t>(i)]);
+        const int nHarmOff = harmonizer.panic(harmEventScratch.data(), static_cast<int>(harmEventScratch.size()), 0);
+        for (int i = 0; i < nRawOff; ++i) emitToOutputs(eventScratch[static_cast<size_t>(i)], 0);
+        for (int i = 0; i < nHarmOff; ++i) emitToOutputs(harmEventScratch[static_cast<size_t>(i)], 0);
         if (tunerRisingEdge) engine.resetTunerState();
     }
     if (tunerFallingEdge || learnFallingEdge) {
@@ -1086,88 +1166,194 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 
     const float targetInputGain = juce::Decibels::decibelsToGain(params.inputGainDb->load(std::memory_order_relaxed));
     const float gainSmoothCoeff = 1.0f - std::exp(-1.0f / static_cast<float>(std::max(1.0, 0.012 * getSampleRate())));
-    const int nProc = std::min(numSamples, static_cast<int>(std::min(monoInput.size(), rawMonoInput.size())));
+    const float chEnvAlpha = 1.0f - std::exp(-1.0f / static_cast<float>(std::max(1.0, 0.120 * getSampleRate())));
+    const int inChMode = params.inputChannelMode
+        ? std::clamp(static_cast<int>(params.inputChannelMode->load(std::memory_order_relaxed)), 0, 3)
+        : 0;
+    const bool speakerSafe = params.speakerSafe != nullptr && (params.speakerSafe->load(std::memory_order_relaxed) > 0.5f);
+    const bool dryThru = !speakerSafe && !curTuner && !curLearn && (params.dryThru->load(std::memory_order_relaxed) > 0.5f);
+    const bool synthOn = !curTuner && !curLearn && previewSynth.isEnabled();
+    const float baseNoiseGate = std::pow(10.0f, params.noiseGateDb->load(std::memory_order_relaxed) / 20.0f);
+
+    const int maxSlice = std::max(1, static_cast<int>(std::min(monoInput.size(), rawMonoInput.size())));
     float sumSq = 0.0f;
     float blockPeak = 0.0f;
+    const int decim = (lastSampleRate >= 80000.0) ? 4 : ((lastSampleRate >= 36000.0) ? 2 : 1);
 
-    if (numInCh >= 2) {
-        const float* L = buffer.getReadPointer(0);
-        const float* R = buffer.getReadPointer(1);
-        for (int i = 0; i < nProc; ++i) {
-            float raw = (L[i] + R[i]) * 0.5f;
-            rawMonoInput[i] = raw;
-            smoothedInputGain += gainSmoothCoeff * (targetInputGain - smoothedInputGain);
-            float s = raw * smoothedInputGain;
-            monoInput[i] = s;
-            sumSq += s * s;
-            blockPeak = std::max(blockPeak, std::abs(s));
+    // Chunked processing handles arbitrary DAW/offline block sizes (> 2048) cleanly with zero truncation!
+    for (int sliceBase = 0; sliceBase < numSamples; sliceBase += maxSlice) {
+        const int nProc = std::min(maxSlice, numSamples - sliceBase);
+
+        // 1. Smart Stereo-to-Mono Input Routing (avoids -6 dB SNR loss on 1-ch USB interfaces in Auto mode!)
+        if (numInCh >= 2) {
+            const float* L = buffer.getReadPointer(0) + sliceBase;
+            const float* R = buffer.getReadPointer(1) + sliceBase;
+            for (int i = 0; i < nProc; ++i) {
+                const float l = L[i];
+                const float r = R[i];
+                inCh0Env += chEnvAlpha * (std::abs(l) - inCh0Env);
+                inCh1Env += chEnvAlpha * (std::abs(r) - inCh1Env);
+                float raw = 0.0f;
+                if (inChMode == 2) {
+                    raw = l;
+                } else if (inChMode == 3) {
+                    raw = r;
+                } else if (inChMode == 1) {
+                    raw = 0.5f * (l + r);
+                } else {
+                    // Auto: if one input is active and the other is near-silent (< 12%), pass active at unity 0 dB!
+                    const float maxE = std::max(inCh0Env, inCh1Env);
+                    if (maxE > 1e-4f && inCh1Env < 0.12f * inCh0Env) raw = l;
+                    else if (maxE > 1e-4f && inCh0Env < 0.12f * inCh1Env) raw = r;
+                    else raw = 0.5f * (l + r);
+                }
+                rawMonoInput[static_cast<size_t>(i)] = raw;
+            }
+        } else if (numInCh == 1) {
+            const float* L = buffer.getReadPointer(0) + sliceBase;
+            for (int i = 0; i < nProc; ++i) {
+                rawMonoInput[static_cast<size_t>(i)] = L[i];
+            }
+        } else {
+            std::fill(rawMonoInput.begin(), rawMonoInput.begin() + nProc, 0.0f);
         }
-    } else if (numInCh == 1) {
-        const float* L = buffer.getReadPointer(0);
-        for (int i = 0; i < nProc; ++i) {
-            float raw = L[i];
-            rawMonoInput[i] = raw;
-            smoothedInputGain += gainSmoothCoeff * (targetInputGain - smoothedInputGain);
-            float s = raw * smoothedInputGain;
-            monoInput[i] = s;
-            sumSq += s * s;
-            blockPeak = std::max(blockPeak, std::abs(s));
+
+        // Lock-free One-Click Auto-Calibrate Wizard runs on RAW pre-gain, pre-AEC audio!
+        calibrator.processBlock(rawMonoInput.data(), nProc, getSampleRate(), engine.getLastBrightness());
+
+        // Pattern B Step 1: Cancel speaker synth bleed on PRE-GAIN mic audio so turning INPUT gain NEVER
+        // invalidates learned acoustic speaker coupling (zero-loss passthrough when off or clean DI)!
+        if (speakerSafe && !curLearn && !curTuner) {
+            bleedCanceller.processMicBlock(rawMonoInput.data(), nProc);
         }
-    } else {
-        std::fill(rawMonoInput.begin(), rawMonoInput.begin() + nProc, 0.0f);
-        std::fill(monoInput.begin(), monoInput.begin() + nProc, 0.0f);
-        smoothedInputGain = targetInputGain;
-    }
 
-    // Lock-free One-Click Auto-Calibrate Wizard runs on RAW pre-gain guitar audio!
-    calibrator.processBlock(rawMonoInput.data(), nProc, getSampleRate(), engine.getLastBrightness());
+        // Apply smoothed INPUT gain -> monoInput & update meter + input oscilloscope
+        {
+            int wIdx = inputScopeWrite.load(std::memory_order_relaxed);
+            for (int i = 0; i < nProc; ++i) {
+                smoothedInputGain += gainSmoothCoeff * (targetInputGain - smoothedInputGain);
+                const float s = rawMonoInput[static_cast<size_t>(i)] * smoothedInputGain;
+                monoInput[static_cast<size_t>(i)] = s;
+                sumSq += s * s;
+                blockPeak = std::max(blockPeak, std::abs(s));
+                if (++scopeDecimCounter >= decim) {
+                    scopeDecimCounter = 0;
+                    inputScopeRing[static_cast<size_t>(wIdx)].store(s, std::memory_order_relaxed);
+                    wIdx = (wIdx + 1) & (kScopeSize - 1);
+                }
+            }
+            inputScopeWrite.store(wIdx, std::memory_order_release);
+        }
 
-    // Push decimated guitar input audio into lock-free oscilloscope ring buffer (~23-30 ms window)
-    {
-        const int decim = (lastSampleRate >= 80000.0) ? 4 : ((lastSampleRate >= 36000.0) ? 2 : 1);
-        int wIdx = inputScopeWrite.load(std::memory_order_relaxed);
-        for (int i = 0; i < nProc; ++i) {
-            if (++scopeDecimCounter >= decim) {
-                scopeDecimCounter = 0;
-                inputScopeRing[static_cast<size_t>(wIdx)].store(monoInput[static_cast<size_t>(i)], std::memory_order_relaxed);
-                wIdx = (wIdx + 1) & (kScopeSize - 1);
+        // Same-block bleed gate floor update (eliminates 1-block lag after bleedCanceller!)
+        if (speakerSafe && !curLearn && !curTuner) {
+            const float spkFloor = bleedCanceller.getBleedGateFloorRms() * std::max(0.125f, smoothedInputGain);
+            auto cfgNow = engine.getConfig();
+            cfgNow.noiseGateRms = std::max(baseNoiseGate, spkFloor);
+            cfgNow.releaseGateRms = std::max(baseNoiseGate * 0.30f, spkFloor * 0.90f);
+            engine.setConfig(cfgNow);
+        }
+
+        int nSliceEvents = 0;
+        if (curLearn) {
+            engine.processBlockLearnGuitar(monoInput.data(), nProc, learnWizard);
+        } else if (curTuner) {
+            fretmidi::GuitarMidiEngine::TunerReading tr{};
+            engine.processBlockTunerOnly(monoInput.data(), nProc, tr);
+            uiTunerDetected.store(tr.detected, std::memory_order_relaxed);
+            uiTunerMidi.store(tr.midiNote, std::memory_order_relaxed);
+            uiTunerCents.store(tr.cents, std::memory_order_relaxed);
+            uiTunerFreqHz.store(tr.freqHz, std::memory_order_relaxed);
+            uiTunerConfidence.store(tr.confidence, std::memory_order_relaxed);
+        } else {
+            const int nRawEvents = engine.processBlock(monoInput.data(), nProc, eventScratch.data(),
+                                                       static_cast<int>(eventScratch.size()));
+            nSliceEvents = harmonizer.processEvents(eventScratch.data(), nRawEvents,
+                                                    harmEventScratch.data(), static_cast<int>(harmEventScratch.size()));
+            for (int i = 0; i < nSliceEvents; ++i) emitToOutputs(harmEventScratch[static_cast<size_t>(i)], sliceBase);
+        }
+
+        // Clear output slice before writing dryThru / PreviewSynth
+        for (int ch = 0; ch < numOutCh; ++ch) {
+            buffer.clear(ch, sliceBase, nProc);
+        }
+
+        if (dryThru && numOutCh >= 1) {
+            const float dryScale = synthOn ? 0.65f : 1.0f;
+            float* outL = buffer.getWritePointer(0) + sliceBase;
+            float* outR = (numOutCh >= 2) ? (buffer.getWritePointer(1) + sliceBase) : nullptr;
+            for (int i = 0; i < nProc; ++i) {
+                const float d = rawMonoInput[static_cast<size_t>(i)] * dryScale;
+                outL[i] = d;
+                if (outR != nullptr) outR[i] = d;
             }
         }
-        inputScopeWrite.store(wIdx, std::memory_order_release);
+
+        // Built-in Zero-Latency MPE Multi-Layer Studio Synth (sample-accurate event interleaving, muted during Tuner/Learn!)
+        if (synthOn && numOutCh >= 1) {
+            float* outL = buffer.getWritePointer(0) + sliceBase;
+            float* outR = (numOutCh >= 2) ? (buffer.getWritePointer(1) + sliceBase) : nullptr;
+            int curSamp = 0;
+            for (int i = 0; i < nSliceEvents; ++i) {
+                const int evSamp = std::clamp(harmEventScratch[static_cast<size_t>(i)].sampleOffset, curSamp, nProc);
+                if (evSamp > curSamp) {
+                    previewSynth.renderAndAdd(outL + curSamp, outR ? (outR + curSamp) : nullptr, evSamp - curSamp);
+                    curSamp = evSamp;
+                }
+                previewSynth.handleMidiEvent(harmEventScratch[static_cast<size_t>(i)].ev);
+            }
+            if (curSamp < nProc) {
+                previewSynth.renderAndAdd(outL + curSamp, outR ? (outR + curSamp) : nullptr, nProc - curSamp);
+            }
+        }
+
+        // Transparent master soft-clip ceiling: bit-exact linear below 0.85 (-1.4 dBFS), smoothly caps at +/-0.98
+        if ((dryThru || synthOn) && numOutCh >= 1) {
+            auto softLimit = [](float x) noexcept -> float {
+                const float ax = std::abs(x);
+                if (ax <= 0.85f) return x;
+                const float lim = 0.85f + 0.13f * std::tanh((ax - 0.85f) * (1.0f / 0.13f));
+                return (x < 0.0f) ? -lim : lim;
+            };
+            float* outL = buffer.getWritePointer(0) + sliceBase;
+            float* outR = (numOutCh >= 2) ? (buffer.getWritePointer(1) + sliceBase) : nullptr;
+            for (int i = 0; i < nProc; ++i) {
+                outL[i] = softLimit(outL[i]);
+                if (outR != nullptr) outR[i] = softLimit(outR[i]);
+            }
+        }
+
+        // Push decimated wet synth/output audio into lock-free oscilloscope ring buffer
+        if (numOutCh >= 1) {
+            const float* outL = buffer.getReadPointer(0) + sliceBase;
+            const float* outR = (numOutCh >= 2) ? (buffer.getReadPointer(1) + sliceBase) : nullptr;
+            int wIdx = synthScopeWrite.load(std::memory_order_relaxed);
+            for (int i = 0; i < nProc; ++i) {
+                if (++synthScopeDecimCounter >= decim) {
+                    synthScopeDecimCounter = 0;
+                    const float s = (curTuner || curLearn) ? 0.0f : (outR ? (0.5f * (outL[i] + outR[i])) : outL[i]);
+                    synthScopeRing[static_cast<size_t>(wIdx)].store(s, std::memory_order_relaxed);
+                    wIdx = (wIdx + 1) & (kScopeSize - 1);
+                }
+            }
+            synthScopeWrite.store(wIdx, std::memory_order_release);
+        }
+
+        // Pattern B Step 2: Push exact rendered speaker synth output as NLMS anti-feedback reference
+        if (speakerSafe && !curLearn && !curTuner && numOutCh >= 1) {
+            const float* outL = buffer.getReadPointer(0) + sliceBase;
+            const float* outR = (numOutCh >= 2) ? (buffer.getReadPointer(1) + sliceBase) : nullptr;
+            bleedCanceller.pushSynthReference(outL, outR, nProc);
+        }
     }
 
-    float blockRms = std::sqrt(sumSq / static_cast<float>(std::max(1, nProc)));
+    float blockRms = std::sqrt(sumSq / static_cast<float>(std::max(1, numSamples)));
     float prevRms = uiInputRms.load(std::memory_order_relaxed);
     uiInputRms.store(prevRms * 0.7f + blockRms * 0.3f, std::memory_order_relaxed);
     if (blockPeak > uiInputPeak.load(std::memory_order_relaxed)) {
         uiInputPeak.store(blockPeak, std::memory_order_relaxed);
     }
 
-    const bool speakerSafe = params.speakerSafe != nullptr && (params.speakerSafe->load(std::memory_order_relaxed) > 0.5f);
-
-    int nBlockEvents = 0;
-    if (curLearn) {
-        engine.processBlockLearnGuitar(monoInput.data(), nProc, learnWizard);
-    } else if (curTuner) {
-        fretmidi::GuitarMidiEngine::TunerReading tr{};
-        engine.processBlockTunerOnly(monoInput.data(), nProc, tr);
-        uiTunerDetected.store(tr.detected, std::memory_order_relaxed);
-        uiTunerMidi.store(tr.midiNote, std::memory_order_relaxed);
-        uiTunerCents.store(tr.cents, std::memory_order_relaxed);
-        uiTunerFreqHz.store(tr.freqHz, std::memory_order_relaxed);
-        uiTunerConfidence.store(tr.confidence, std::memory_order_relaxed);
-    } else {
-        // Pattern B Step 1: Cancel speaker synth bleed from mic BEFORE neural tracking (bit-exact passthrough when off!)
-        if (speakerSafe) {
-            bleedCanceller.processMicBlock(monoInput.data(), nProc);
-        }
-        engine.ensureLiveWorkerStarted();
-        const int nRawEvents = engine.processBlock(monoInput.data(), nProc, eventScratch.data(),
-                                                   static_cast<int>(eventScratch.size()));
-        nBlockEvents = harmonizer.processEvents(eventScratch.data(), nRawEvents,
-                                                harmEventScratch.data(), static_cast<int>(harmEventScratch.size()));
-        for (int i = 0; i < nBlockEvents; ++i) emitToOutputs(harmEventScratch[static_cast<size_t>(i)]);
-    }
 #if JUCE_MAC
     if (sendToVirtualMpe && mpeBatchCount > 0) {
         getSharedMpePort().sendBatchAudioThreadSafe(mpeBatch.data(), mpeBatchCount);
@@ -1175,81 +1361,6 @@ void FretMIDIProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 #endif
     if (recActive) {
         recSampleCursor += static_cast<uint64_t>(std::max(0, numSamples));
-    }
-
-    // Speaker-Safe Anti-Feedback mode forces dryThru = false so mic + speaker playback never howls!
-    const bool dryThru = !speakerSafe && (params.dryThru->load(std::memory_order_relaxed) > 0.5f);
-    const bool synthOn = previewSynth.isEnabled();
-    buffer.clear();
-    if (dryThru && numOutCh >= 1) {
-        // Write centered mono dry guitar to both L & R (fixes Left-ear-only on stereo USB interfaces)
-        // and trim dry level when layering with PreviewSynth for clean headroom (0 allocs!).
-        const float dryScale = synthOn ? 0.65f : 1.0f;
-        float* outL = buffer.getWritePointer(0);
-        float* outR = (numOutCh >= 2) ? buffer.getWritePointer(1) : nullptr;
-        for (int i = 0; i < nProc; ++i) {
-            const float d = rawMonoInput[static_cast<size_t>(i)] * dryScale;
-            outL[i] = d;
-            if (outR != nullptr) outR[i] = d;
-        }
-    }
-
-    // Built-in Zero-Latency MPE Multi-Layer Studio Synth (sample-accurate event interleaving, 0 allocs!)
-    if (synthOn && numOutCh >= 1) {
-        float* outL = buffer.getWritePointer(0);
-        float* outR = (numOutCh >= 2) ? buffer.getWritePointer(1) : nullptr;
-        int curSamp = 0;
-        for (int i = 0; i < nBlockEvents; ++i) {
-            const int evSamp = std::clamp(harmEventScratch[static_cast<size_t>(i)].sampleOffset, curSamp, numSamples);
-            if (evSamp > curSamp) {
-                previewSynth.renderAndAdd(outL + curSamp, outR ? (outR + curSamp) : nullptr, evSamp - curSamp);
-                curSamp = evSamp;
-            }
-            previewSynth.handleMidiEvent(harmEventScratch[static_cast<size_t>(i)].ev);
-        }
-        if (curSamp < numSamples) {
-            previewSynth.renderAndAdd(outL + curSamp, outR ? (outR + curSamp) : nullptr, numSamples - curSamp);
-        }
-    }
-
-    // Transparent master soft-clip ceiling: bit-exact linear below 0.85 (-1.4 dBFS), smoothly caps at +/-0.98
-    if ((dryThru || synthOn) && numOutCh >= 1) {
-        auto softLimit = [](float x) noexcept -> float {
-            const float ax = std::abs(x);
-            if (ax <= 0.85f) return x;
-            const float lim = 0.85f + 0.13f * std::tanh((ax - 0.85f) * (1.0f / 0.13f));
-            return (x < 0.0f) ? -lim : lim;
-        };
-        float* outL = buffer.getWritePointer(0);
-        float* outR = (numOutCh >= 2) ? buffer.getWritePointer(1) : nullptr;
-        for (int i = 0; i < numSamples; ++i) {
-            outL[i] = softLimit(outL[i]);
-            if (outR != nullptr) outR[i] = softLimit(outR[i]);
-        }
-    }
-
-    // Push decimated wet synth/output audio into lock-free oscilloscope ring buffer
-    if (numOutCh >= 1) {
-        const int decim = (lastSampleRate >= 80000.0) ? 4 : ((lastSampleRate >= 36000.0) ? 2 : 1);
-        const float* outL = buffer.getReadPointer(0);
-        const float* outR = (numOutCh >= 2) ? buffer.getReadPointer(1) : nullptr;
-        int wIdx = synthScopeWrite.load(std::memory_order_relaxed);
-        for (int i = 0; i < numSamples; ++i) {
-            if (++synthScopeDecimCounter >= decim) {
-                synthScopeDecimCounter = 0;
-                const float s = outR ? (0.5f * (outL[i] + outR[i])) : outL[i];
-                synthScopeRing[static_cast<size_t>(wIdx)].store(s, std::memory_order_relaxed);
-                wIdx = (wIdx + 1) & (kScopeSize - 1);
-            }
-        }
-        synthScopeWrite.store(wIdx, std::memory_order_release);
-    }
-
-    // Pattern B Step 2: Push exact rendered speaker synth output as NLMS anti-feedback reference
-    if (speakerSafe && !curLearn && !curTuner && numOutCh >= 1) {
-        const float* outL = buffer.getReadPointer(0);
-        const float* outR = (numOutCh >= 2) ? buffer.getReadPointer(1) : nullptr;
-        bleedCanceller.pushSynthReference(outL, outR, nProc);
     }
 
     if (curTuner || curLearn) {
@@ -1376,25 +1487,31 @@ juce::AudioProcessorEditor* FretMIDIProcessor::createEditor() {
 void FretMIDIProcessor::getStateInformation(juce::MemoryBlock& destData) {
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
-    if (xml && activeGuitarProfile.calibrated) {
-        auto* gp = xml->createNewChildElement("GuitarProfile");
-        gp->setAttribute("calibrated", 1);
-        for (int s = 0; s < 6; ++s) {
-            auto* se = gp->createNewChildElement("S" + juce::String(s));
-            se->setAttribute("v", activeGuitarProfile.stringValid[static_cast<size_t>(s)] ? 1 : 0);
-            se->setAttribute("r", static_cast<double>(activeGuitarProfile.stringRms[static_cast<size_t>(s)]));
-            for (int k = 0; k < 4; ++k) {
-                se->setAttribute("m" + juce::String(k), static_cast<double>(activeGuitarProfile.timbreMean[static_cast<size_t>(s)][static_cast<size_t>(k)]));
-                se->setAttribute("iv" + juce::String(k), static_cast<double>(activeGuitarProfile.timbreInvVar[static_cast<size_t>(s)][static_cast<size_t>(k)]));
+    if (xml) {
+        xml->setAttribute("currentPresetIndex", currentPresetIndex);
+        if (activeGuitarProfile.calibrated) {
+            auto* gp = xml->createNewChildElement("GuitarProfile");
+            gp->setAttribute("calibrated", 1);
+            for (int s = 0; s < 6; ++s) {
+                auto* se = gp->createNewChildElement("S" + juce::String(s));
+                se->setAttribute("v", activeGuitarProfile.stringValid[static_cast<size_t>(s)] ? 1 : 0);
+                se->setAttribute("r", static_cast<double>(activeGuitarProfile.stringRms[static_cast<size_t>(s)]));
+                for (int k = 0; k < 4; ++k) {
+                    se->setAttribute("m" + juce::String(k), static_cast<double>(activeGuitarProfile.timbreMean[static_cast<size_t>(s)][static_cast<size_t>(k)]));
+                    se->setAttribute("iv" + juce::String(k), static_cast<double>(activeGuitarProfile.timbreInvVar[static_cast<size_t>(s)][static_cast<size_t>(k)]));
+                }
             }
         }
+        copyXmlToBinary(*xml, destData);
     }
-    copyXmlToBinary(*xml, destData);
 }
 
 void FretMIDIProcessor::setStateInformation(const void* data, int sizeInBytes) {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (xml && xml->hasTagName(apvts.state.getType())) {
+        currentPresetIndex = std::clamp(xml->getIntAttribute("currentPresetIndex", 0), 0, 4);
+        xml->removeAttribute("currentPresetIndex");
+
         if (auto* gp = xml->getChildByName("GuitarProfile")) {
             fretmidi::GuitarProfile p;
             p.resetToGeneric();
@@ -1414,24 +1531,50 @@ void FretMIDIProcessor::setStateInformation(const void* data, int sizeInBytes) {
             engine.setGuitarProfile(p);
             uiGuitarProfileCalibrated.store(p.calibrated, std::memory_order_release);
             xml->removeChildElement(gp, true);
+        } else {
+            fretmidi::GuitarProfile generic;
+            generic.resetToGeneric();
+            activeGuitarProfile = generic;
+            engine.setGuitarProfile(generic);
+            uiGuitarProfileCalibrated.store(false, std::memory_order_release);
         }
-        apvts.replaceState(juce::ValueTree::fromXml(*xml));
-        // Migrate legacy single-patch states cleanly onto the v15 multi-layer synth switches
-        bool anyLayer = false;
+
+        // Migrate legacy single-patch states cleanly inside the ValueTree BEFORE replaceState
+        // (never call setValueNotifyingHost() inside setStateInformation!).
+        auto vt = juce::ValueTree::fromXml(*xml);
         static constexpr const char* kSynthIds[5] = {
             "synthMkgee", "synthSigur", "synthSubOrgan", "synthVangelis", "synthGlassChoir"
         };
+        auto findParamNode = [&](const char* paramId) -> juce::ValueTree {
+            for (int c = 0; c < vt.getNumChildren(); ++c) {
+                auto ch = vt.getChild(c);
+                if (ch.hasType("PARAM") && ch.getProperty("id").toString() == paramId) return ch;
+            }
+            return {};
+        };
+        bool anyLayer = false;
         for (int i = 0; i < 5; ++i) {
-            if (*apvts.getRawParameterValue(kSynthIds[i]) > 0.5f) anyLayer = true;
+            auto node = findParamNode(kSynthIds[i]);
+            if (node.isValid() && static_cast<float>(node.getProperty("value", 0.0f)) > 0.5f) anyLayer = true;
         }
         if (!anyLayer) {
-            int legacy = std::clamp(static_cast<int>(*apvts.getRawParameterValue("previewSynthPatch")), 0, 5);
+            auto legNode = findParamNode("previewSynthPatch");
+            const int legacy = legNode.isValid()
+                ? std::clamp(static_cast<int>(std::lround(static_cast<float>(legNode.getProperty("value", 0.0f)))), 0, 5)
+                : 0;
             if (legacy >= 1 && legacy <= 5) {
-                if (auto* lp = apvts.getParameter(kSynthIds[legacy - 1])) {
-                    lp->setValueNotifyingHost(1.0f);
+                auto dstNode = findParamNode(kSynthIds[legacy - 1]);
+                if (dstNode.isValid()) {
+                    dstNode.setProperty("value", 1.0f, nullptr);
+                } else {
+                    juce::ValueTree newP("PARAM");
+                    newP.setProperty("id", kSynthIds[legacy - 1], nullptr);
+                    newP.setProperty("value", 1.0f, nullptr);
+                    vt.addChild(newP, -1, nullptr);
                 }
             }
         }
+        apvts.replaceState(vt);
     }
 }
 

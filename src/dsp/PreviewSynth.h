@@ -9,27 +9,22 @@
 namespace fretmidi {
 
 /**
- * Zero-allocation, hard real-time safe, stereo 24-voice MPE Multi-Layer Studio Synth (v15).
- *
- * Album-ready ethereal guitar-synth architecture inspired by Mk.gee (*Two Star & the Dream Police*,
- * Roland VG-8 / tape-warped baritone chorus / woody FM glass), Sigur Ros (cello-bowed guitar
- * harmonics, cavernous stereo shimmer clouds, Nordic glass choir), Yamaha CS-80, and
- * Eventide Blackhole / Strymon BigSky spaces.
+ * Zero-allocation, hard real-time safe, stereo 24-voice MPE Multi-Layer Studio Synth.
  *
  * Supports layering ANY combination of 5 studio engines simultaneously via `setPatchMask(mask)`:
- *   - Bit 0 (1):  MkgeeTape  (Woody VG-8/DX7 FM tine transient + warm tape-warped baritone chorus + tube saturation)
- *   - Bit 1 (2):  SigurBow   (Cello-bowed PolyBLEP guitar ensemble + silky rosin breath + 5th/oct harmonic shimmer swell)
+ *   - Bit 0 (1):  MkgeeTape  (Woody FM tine transient + warm tape-warped baritone chorus + tube saturation)
+ *   - Bit 1 (2):  SigurBow   (Cello-bowed PolyBLEP ensemble + silky rosin breath + 5th/oct harmonic shimmer swell)
  *   - Bit 2 (4):  SubOrgan   (Clean, mono-centered locked -12 analog sub-sine + PolyBLEP warm sub-saw + drawbar anchor)
- *   - Bit 3 (8):  Vangelis   (Blade Runner Yamaha CS-80 detuned PolyBLEP brass/poly swell + resonant stereo filter + drift)
- *   - Bit 4 (16): GlassChoir (Nordic crystalline glass harmonica bells + 3-formant angelic choir + octave/twelfth halo)
+ *   - Bit 3 (8):  Vangelis   (Analog detuned PolyBLEP brass/poly swell + resonant stereo filter + drift)
+ *   - Bit 4 (16): GlassChoir (Crystalline glass harmonica bells + 3-formant choir + octave/twelfth halo)
  *
  * Master Stereo Space & Mix Polish (64-sample register-resident micro-block engine):
- *   - Click-free voice stealing (4.5 ms exact-sample stereo de-click fade) + dynamic polyphonic headroom scaling
+ *   - Click-free voice stealing (4.5 ms exact-sample stereo de-click fade) + smooth layer fades + dynamic headroom
  *   - Warm quadrature-modulated Stereo Dimension Chorus
- *   - Warm dark-filtered 240/360 ms Stereo Dotted-Eighth Tape Ping-Pong Echo (2x-decimated zero-alloc)
+ *   - Warm dark-filtered Stereo Dotted-Eighth Tape Ping-Pong Echo (2x-decimated zero-alloc, 96 kHz ready)
  *   - High-passed 4-Tap Modulated Hadamard FDN Space with full-rate Stereo Dual-Head Hann-Windowed
- *     Octave-Up (+12 & ethereal +24) Silk Shimmer Engine (decorrelated 62/73 ms grains, silky 4.6 kHz LPF)
- *   - Gentle 250 Hz low-mid mud taming + silky tone shaper + warm tape saturation + bounded 0.89 ceiling
+ *     Octave-Up (+12 & +24) Silk Shimmer Engine (decorrelated 62/73 ms grains, 96 kHz ready)
+ *   - Gentle 250 Hz low-mid mud taming + Cytomic ZDF resonant lowpass + 2-axis saturation + bounded 0.89 ceiling
  *
  * Works identically on Apple Silicon macOS and single-threaded Emscripten WASM (`-msimd128`).
  * Zero heap allocations on the audio thread!
@@ -63,25 +58,25 @@ public:
         const float invHalfSr = 2.0f * invSr;
         const float srRatio = srF / 48000.0f;
 
-        // Prime-spaced Hadamard FDN base delay lengths (with headroom for +/-26-sample LFO modulation)
-        revLen[0] = std::clamp(static_cast<int>(1699.0f * srRatio), 256, kMaxRevTap - 48);
-        revLen[1] = std::clamp(static_cast<int>(2293.0f * srRatio), 256, kMaxRevTap - 48);
-        revLen[2] = std::clamp(static_cast<int>(2909.0f * srRatio), 256, kMaxRevTap - 48);
-        revLen[3] = std::clamp(static_cast<int>(3671.0f * srRatio), 256, kMaxRevTap - 48);
+        // Prime-spaced Hadamard FDN base delay lengths (with full 96 kHz headroom for LFO modulation)
+        revLen[0] = std::clamp(static_cast<int>(1699.0f * srRatio), 256, kMaxRevTap - 80);
+        revLen[1] = std::clamp(static_cast<int>(2293.0f * srRatio), 256, kMaxRevTap - 80);
+        revLen[2] = std::clamp(static_cast<int>(2909.0f * srRatio), 256, kMaxRevTap - 80);
+        revLen[3] = std::clamp(static_cast<int>(3671.0f * srRatio), 256, kMaxRevTap - 80);
 
         // Dimension Stereo Chorus base delays (~6.8 ms & ~12.4 ms) and lush depth (~2.6 ms)
-        chorusBase1 = std::clamp(0.0068f * srF, 16.0f, static_cast<float>(kChorusBufSize - 96));
-        chorusBase2 = std::clamp(0.0124f * srF, 24.0f, static_cast<float>(kChorusBufSize - 96));
-        chorusDepth = std::clamp(0.0026f * srF, 2.0f, 220.0f);
+        chorusBase1 = std::clamp(0.0068f * srF, 16.0f, static_cast<float>(kChorusBufSize - 160));
+        chorusBase2 = std::clamp(0.0124f * srF, 24.0f, static_cast<float>(kChorusBufSize - 160));
+        chorusDepth = std::clamp(0.0026f * srF, 2.0f, std::min(360.0f, static_cast<float>(kChorusBufSize) * 0.22f));
 
         // Full-rate decorrelated stereo shimmer grain lengths (~62 ms L & ~73 ms R -> pure liquid glass!)
-        shimGrainL = std::clamp(0.062f * srF, 512.0f, static_cast<float>(kShimmerBufSize - 64));
-        shimGrainR = std::clamp(0.073f * srF, 640.0f, static_cast<float>(kShimmerBufSize - 64));
+        shimGrainL = std::clamp(0.062f * srF, 512.0f, static_cast<float>(kShimmerBufSize - 96));
+        shimGrainR = std::clamp(0.073f * srF, 640.0f, static_cast<float>(kShimmerBufSize - 96));
 
         // 2x-decimated Stereo Dotted-Eighth Tape Ping-Pong Echo (240 ms L / 360 ms R at SR/2)
-        echoTapL = std::clamp(0.240f * halfSr, 32.0f, static_cast<float>(kEchoBufSize - 64));
-        echoTapR = std::clamp(0.360f * halfSr, 48.0f, static_cast<float>(kEchoBufSize - 64));
-        echoModDepth = std::clamp(0.00038f * halfSr, 0.5f, 24.0f);
+        echoTapL = std::clamp(0.240f * halfSr, 32.0f, static_cast<float>(kEchoBufSize - 96));
+        echoTapR = std::clamp(0.360f * halfSr, 48.0f, static_cast<float>(kEchoBufSize - 96));
+        echoModDepth = std::clamp(0.00038f * halfSr, 0.5f, 36.0f);
 
         constexpr float kTwoPi = 6.283185307179586f;
         // Pre-reverb 185 Hz high-pass (keeps cavernous tails & 18-voice chords mud-free!)
@@ -101,12 +96,21 @@ public:
         mudF   = std::min(0.45f, 2.0f * std::sin(3.14159265f * 250.0f * invSr));
         rosinF = std::min(0.68f, 2.0f * std::sin(3.14159265f * 2250.0f * invSr));
 
-        // 4.5 ms silky anti-click fade for voice stealing & 24 ms voice-load smoothing
-        stealFadeDecay  = std::exp(-invSr / 0.0045f);
-        loadSmoothCoeff = 1.0f - std::exp(-(64.0f * invSr) / 0.024f);
+        // Sample-rate normalized smoothing, DC blocking, and energy-detector constants
+        stealFadeDecay     = std::exp(-invSr / 0.0045f);
+        loadSmoothCoeff    = 1.0f - std::exp(-(64.0f * invSr) / 0.024f);
+        bendSmoothCoeff    = std::clamp(1.0f - std::exp(-(64.0f * invSr) / 0.0017f), 0.12f, 0.85f);
+        layerFadeCoeff     = std::clamp(1.0f - std::exp(-(64.0f * invSr) / 0.006f), 0.05f, 0.65f);
+        mkDcCoeff          = std::clamp(1.0f - std::exp(-kTwoPi * 14.0f * invSr), 0.0003f, 0.02f);
+        masterDcCoeff      = std::clamp(1.0f - std::exp(-kTwoPi * 9.5f * invSr), 0.0002f, 0.02f);
+        echoTapSmoothCoeff = std::clamp(1.0f - std::exp(-invHalfSr / 0.010f), 0.001f, 0.08f);
+        echoEnergyDecay    = std::exp(-invHalfSr / 0.021f);
+        shimEnergyDecay    = std::exp(-invSr / 0.014f);
+        revEnergyDecay     = std::exp(-invSr / 0.021f);
+        svfSmoothCoeff     = std::clamp(1.0f - std::exp(-(64.0f * invSr) / 0.0045f), 0.08f, 0.75f);
 
         // Precompute sample-rate-dependent envelope constants once in prepare()!
-        mkAtt      = 1.0f / (0.0028f * srF);
+        mkAtt      = 1.0f / (0.0040f * srF);
         mkDec      = std::exp(-invSr / 1.85f);
         mkRel      = std::exp(-invSr / 0.32f);
         tineDec    = std::exp(-invSr / 0.120f);
@@ -119,24 +123,28 @@ public:
         bowRel     = std::exp(-invSr / 0.48f);
         bowBrDec   = std::exp(-invSr / 0.17f);
 
-        subAtt     = 1.0f / (0.0050f * srF);
+        subAtt     = 1.0f / (0.0055f * srF);
         subDec     = std::exp(-invSr / 2.25f);
         subRel     = std::exp(-invSr / 0.22f);
         filtDec    = std::exp(-invSr / 0.16f);
 
-        vangAtt    = 1.0f / (0.015f * srF);
+        vangAtt    = 1.0f / (0.018f * srF);
         vangRel    = std::exp(-invSr / 0.44f);
         vangBrAtt  = 1.0f / (0.055f * srF);
 
-        glAtt      = 1.0f / (0.010f * srF);
+        glAtt      = 1.0f / (0.012f * srF);
         glDec      = std::exp(-invSr / 2.40f);
         glRel      = std::exp(-invSr / 0.48f);
         glHitDec   = std::exp(-invSr / 0.210f);
 
-        fastRelMul    = std::exp(-invSr / 0.016f);
+        fastRelMul    = std::exp(-invSr / 0.018f);
         fbSmoothCoeff = 1.0f - std::exp(-invSr / 0.055f);
 
         updateMasterToneCoeff();
+        smoothSvfA1 = svfA1;
+        smoothSvfA2 = svfA2;
+        smoothSvfA3 = svfA3;
+        smoothSvfResComp = svfResComp;
         reset();
     }
 
@@ -212,6 +220,11 @@ public:
         masterLp1L = masterLp2L = 0.0f;
         masterLp1R = masterLp2R = 0.0f;
         masterDcL = masterDcR = 0.0f;
+        wasMasterLpApplied = false;
+        prevOutLevel = 0.0f;
+        for (int k = 0; k < 5; ++k) {
+            layerGain[static_cast<size_t>(k)] = ((patchMask & (1u << k)) != 0u) ? 1.0f : 0.0f;
+        }
     }
 
     /** Select a single synth layer (or Off = 0). */
@@ -397,6 +410,7 @@ public:
                 v.channel = ch;
                 v.midiNote = ev.note;
                 v.velocity = std::clamp(static_cast<float>(ev.value) / 127.0f, 0.08f, 1.0f);
+                v.smoothBend = chBendSemis[cu];
                 v.birthOrder = ++ageCounter;
                 v.pan = std::clamp((static_cast<float>(ev.note) - 57.0f) / 24.0f, -0.68f, 0.68f);
 
@@ -425,7 +439,7 @@ public:
 
     /** Mix stereo multi-layer studio synth output cleanly into outL / outR (zero allocations!). */
     void renderAndAdd(float* outL, float* outR, int numSamples) {
-        if (patchMask == MaskNone || numSamples <= 0) return;
+        if (numSamples <= 0) return;
 
         int activeIdx[MAX_SYNTH_VOICES];
         int nActive = 0;
@@ -436,19 +450,30 @@ public:
         }
         const bool anyActive = (nActive > 0);
         const float stealE = std::abs(stealFadeL) + std::abs(stealFadeR);
-        if (!anyActive && revEnergy < 1e-7f && echoEnergy < 1e-7f && shimEnergy < 1e-7f && stealE < 1e-7f) return;
+        float activeLayerGainSum = 0.0f;
+        for (int k = 0; k < 5; ++k) activeLayerGainSum += layerGain[static_cast<size_t>(k)];
+        const bool tailsAudible = (revEnergy >= 1e-7f) || (echoEnergy >= 1e-7f) || (shimEnergy >= 1e-7f) || (stealE >= 1e-7f);
+        if (patchMask == MaskNone && !tailsAudible && (!anyActive || activeLayerGainSum < 1e-4f)) {
+            if (patchMask == MaskNone) {
+                for (int k = 0; k < 5; ++k) layerGain[static_cast<size_t>(k)] = 0.0f;
+                prevOutLevel = 0.0f;
+            }
+            return;
+        }
 
-        const bool enMkgee = (patchMask & MaskMkgeeTape)  != 0u;
-        const bool enSigur = (patchMask & MaskSigurBow)   != 0u;
-        const bool enSub   = (patchMask & MaskSubOrgan)   != 0u;
-        const bool enVang  = (patchMask & MaskVangelis)   != 0u;
-        const bool enGlass = (patchMask & MaskGlassChoir) != 0u;
+        const float targetLayerGain[5] = {
+            ((patchMask & MaskMkgeeTape)  != 0u) ? 1.0f : 0.0f,
+            ((patchMask & MaskSigurBow)   != 0u) ? 1.0f : 0.0f,
+            ((patchMask & MaskSubOrgan)   != 0u) ? 1.0f : 0.0f,
+            ((patchMask & MaskVangelis)   != 0u) ? 1.0f : 0.0f,
+            ((patchMask & MaskGlassChoir) != 0u) ? 1.0f : 0.0f,
+        };
+        const bool enMkgee = (targetLayerGain[0] > 0.0f) || (layerGain[0] > 1e-4f);
+        const bool enSigur = (targetLayerGain[1] > 0.0f) || (layerGain[1] > 1e-4f);
+        const bool enSub   = (targetLayerGain[2] > 0.0f) || (layerGain[2] > 1e-4f);
+        const bool enVang  = (targetLayerGain[3] > 0.0f) || (layerGain[3] > 1e-4f);
+        const bool enGlass = (targetLayerGain[4] > 0.0f) || (layerGain[4] > 1e-4f);
 
-        const int nLayers = (enMkgee ? 1 : 0) + (enSigur ? 1 : 0) + (enSub ? 1 : 0) +
-                            (enVang ? 1 : 0) + (enGlass ? 1 : 0);
-        if (nLayers <= 0) return;
-
-        const float layerNorm = 1.0f / std::pow(static_cast<float>(nLayers), 0.48f);
         const float srF = static_cast<float>(sr);
         const float nyqClamp = srF * 0.37f;
         constexpr float kTwoPi = 6.283185307179586f;
@@ -467,7 +492,7 @@ public:
         static constexpr float kRevModHz[4] = {0.29f, 0.37f, 0.43f, 0.53f};
         float revModInc[4];
         for (int c = 0; c < 4; ++c) revModInc[c] = kRevModHz[c] * invSr;
-        const float revModDepth = std::clamp(0.00042f * srF, 2.0f, 24.0f);
+        const float revModDepth = std::clamp(0.00042f * srF, 2.0f, 44.0f);
 
         // Dynamic FDN damping controlled directly by REVERB X-axis (reverbTone: 650 Hz warm dark felt -> 11.1 kHz bright hall!)
         const float revDampHz = std::min(srF * 0.40f, 650.0f + 10500.0f * (reverbTone * reverbTone) + 1200.0f * shimmerAmount);
@@ -480,8 +505,8 @@ public:
         // Dynamic Delay Time controlled directly by DELAY X-axis (delayTime: 90 ms slapback -> 420 ms L / 630 ms R!)
         const float halfSr = srF * 0.5f;
         const float targetTapSecL = 0.090f + 0.330f * delayTime;
-        const float targetTapL = std::clamp(targetTapSecL * halfSr, 32.0f, static_cast<float>(kEchoBufSize - 64));
-        const float targetTapR = std::clamp(targetTapSecL * 1.50f * halfSr, 48.0f, static_cast<float>(kEchoBufSize - 64));
+        const float targetTapL = std::clamp(targetTapSecL * halfSr, 32.0f, static_cast<float>(kEchoBufSize - 96));
+        const float targetTapR = std::clamp(targetTapSecL * 1.50f * halfSr, 48.0f, static_cast<float>(kEchoBufSize - 96));
 
         // BIBO-stable target reverb, cascading shimmer & tape echo parameters
         const float targetFb = anyActive
@@ -503,8 +528,11 @@ public:
         const float masterDrive = 1.0f + (1.35f + 0.95f * driveBias) * driveAmount;
         const float masterAsym  = (0.22f * (1.0f - driveBias) + 0.02f) * driveAmount;
         const float masterDriveComp = 1.0f / (1.0f + (0.42f + 0.22f * driveBias) * driveAmount);
-        const float baseOutLevel = layerNorm * masterGain * masterMix;
         const bool applyMasterLp = (toneCutoff < 0.992f) || (toneResonance > 0.05f);
+        if (!applyMasterLp && wasMasterLpApplied) {
+            masterLp1L = masterLp2L = masterLp1R = masterLp2R = 0.0f;
+        }
+        wasMasterLpApplied = applyMasterLp;
         const bool runShimmer = (shimmerAmount > 0.002f) || (shimEnergy > 1e-7f);
         const float mudCutAmt = (patchMask == MaskSubOrgan) ? 0.08f : 0.25f;
 
@@ -565,19 +593,36 @@ public:
             choirBreathPhase += 0.21f * invSr * subDt; if (choirBreathPhase >= 1.0f) choirBreathPhase -= 1.0f;
             const float analogDrift = 0.0020f * driftScale * fastSinUnit(driftPhase);
 
+            // Smooth per-layer fade gains (click-free layer toggles & preset switches!)
+            float lgPrev[5], lgNext[5];
+            float effLayerCount = 0.0f;
+            for (int k = 0; k < 5; ++k) {
+                const size_t ku = static_cast<size_t>(k);
+                lgPrev[k] = layerGain[ku];
+                layerGain[ku] += layerFadeCoeff * (targetLayerGain[k] - layerGain[ku]);
+                if (targetLayerGain[k] == 0.0f && layerGain[ku] < 1e-4f) layerGain[ku] = 0.0f;
+                if (targetLayerGain[k] == 1.0f && layerGain[ku] > 0.9999f) layerGain[ku] = 1.0f;
+                lgNext[k] = layerGain[ku];
+                effLayerCount += lgNext[k];
+            }
+            const float layerNorm = 1.0f / std::pow(std::max(1.0f, effLayerCount), 0.48f);
+            const float baseOutLevel = layerNorm * masterGain * masterMix;
+            const float invSubN = 1.0f / static_cast<float>(subN);
+
             // 2. Per-voice control-rate pitch/expression update ONCE per 64-sample block
             float avgSlide = 0.5f, avgPres = 0.0f, avgVel = 0.7f;
             if (anyActive) {
                 float sAcc = 0.0f, pAcc = 0.0f, vAcc = 0.0f;
+                const float maxSafeFreq = srF * 0.42f;
                 for (int a = 0; a < nActive; ++a) {
                     auto& v = voices[static_cast<size_t>(activeIdx[a])];
                     if (!v.active) continue;
                     const size_t cu = static_cast<size_t>(v.channel);
                     v.ctrlDirty = false;
-                    v.smoothBend += 0.55f * (chBendSemis[cu] - v.smoothBend);
-                    const float midiF = static_cast<float>(v.midiNote) + v.smoothBend;
-                    v.cachedFreq = 440.0f * std::pow(2.0f, (midiF - 69.0f) / 12.0f);
-                    v.cachedInc = v.cachedFreq * invSr;
+                    v.smoothBend += bendSmoothCoeff * (chBendSemis[cu] - v.smoothBend);
+                    const float midiF = std::clamp(static_cast<float>(v.midiNote) + v.smoothBend, 12.0f, 136.0f);
+                    v.cachedFreq = std::clamp(440.0f * std::pow(2.0f, (midiF - 69.0f) / 12.0f), 16.0f, maxSafeFreq);
+                    v.cachedInc = std::clamp(v.cachedFreq * invSr, 1e-5f, 0.42f);
                     v.noteAgeSec += invSr * subDt;
                     v.lastOutL = 0.0f;
                     v.lastOutR = 0.0f;
@@ -592,7 +637,7 @@ public:
                 avgVel   = vAcc * invN;
             }
 
-            // ---- LAYER 0: MkgeeTape (Woody VG-8/DX7 FM Tine + Tape-Warped Baritone Chorus) ----
+            // ---- LAYER 0: MkgeeTape (Woody FM Tine + Tape-Warped Baritone Chorus) ----
             if (enMkgee && anyActive) {
                 for (int i = 0; i < subN; ++i) { layL[i] = 0.0f; layR[i] = 0.0f; }
 
@@ -613,23 +658,24 @@ public:
                     const float tapeWarble = 1.0f
                         + (0.0044f * driftScale) * fastSinWrap2(wowPhase + v.mkWowOff)
                         + (0.0011f * driftScale) * fastSinWrap2(flutterPhase + v.mkWowOff);
-                    const float mkInc = v.cachedInc * tapeWarble;
-                    const float inc1  = mkInc * 0.9974f;
-                    const float inc2  = mkInc * 1.0026f;
-                    const float inc3  = mkInc * 2.0000f;
-                    const float inc4  = mkInc * 4.0015f;
+                    const float mkInc = std::clamp(v.cachedInc * tapeWarble, 1e-5f, 0.43f);
+                    const float inc1  = std::min(0.45f, mkInc * 0.9974f);
+                    const float inc2  = std::min(0.45f, mkInc * 1.0026f);
+                    const bool allowH2  = (mkInc < 0.22f);
                     const bool allowHi  = (mkInc < 0.09f);
+                    const float inc3  = allowH2 ? (mkInc * 2.0000f) : 0.0f;
+                    const float inc4  = allowHi ? (mkInc * 4.0015f) : 0.0f;
                     const bool hasPluck = (v.pluckEnv > 1e-4f) && allowHi;
 
                     const float panR = 0.5f + 0.45f * v.pan;
                     const float panL = 1.0f - panR;
-                    const float velGain = (0.24f + 0.76f * vel) * 0.36f;
+                    const float velGain = (0.24f + 0.76f * vel) * 0.40f;
                     const float pL = (0.42f + 0.58f * panL) * velGain;
                     const float pR = (0.42f + 0.58f * panR) * velGain;
                     const float panV = 0.16f * v.pan;
                     const float drive = 1.08f + 1.55f * vel2 + 0.55f * pres + 0.48f * driveAmount;
-                    const float mod2Base = (0.34f + 2.35f * vel2 * (0.62f + 0.38f * slide)) * 0.15915494f;
-                    const float mod4Base = (0.14f + 1.65f * vel2) * 0.15915494f;
+                    const float mod2Base = allowH2 ? ((0.34f + 2.35f * vel2 * (0.62f + 0.38f * slide)) * 0.15915494f) : 0.0f;
+                    const float mod4Base = allowHi ? ((0.14f + 1.65f * vel2) * 0.15915494f) : 0.0f;
                     const float chimeGain = 0.38f * vel2;
                     const float pluckGain = 0.32f * vel2;
                     const bool rel = v.releasing;
@@ -650,8 +696,8 @@ public:
                             p3 += inc3; if (p3 >= 1.0f) p3 -= 1.0f;
                             p4 += inc4; if (p4 >= 1.0f) p4 -= 1.0f;
 
-                            const float s3 = fastSinUnit(p3);
-                            const float s4 = fastSinUnit(p4);
+                            const float s3 = allowH2 ? fastSinUnit(p3) : 0.0f;
+                            const float s4 = allowHi ? fastSinUnit(p4) : 0.0f;
                             const float fmBody = fastSinSigned(p1 + (mod2Base * (0.24f + 0.76f * tEnv)) * s3 + (mod4Base * tEnv) * s4);
 
                             float tineChime = 0.0f;
@@ -691,8 +737,8 @@ public:
                             p3 += inc3; if (p3 >= 1.0f) p3 -= 1.0f;
                             p4 += inc4; if (p4 >= 1.0f) p4 -= 1.0f;
 
-                            const float s3 = fastSinUnit(p3);
-                            const float s4 = fastSinUnit(p4);
+                            const float s3 = allowH2 ? fastSinUnit(p3) : 0.0f;
+                            const float s4 = allowHi ? fastSinUnit(p4) : 0.0f;
                             const float fmBody = fastSinSigned(p1 + (mod2Base * (0.24f + 0.76f * tEnv)) * s3 + (mod4Base * tEnv) * s4);
 
                             float tineChime = 0.0f;
@@ -725,18 +771,22 @@ public:
                     if (tEnv < 1e-6f) tEnv = 0.0f;
                     if (plEnv < 1e-6f) plEnv = 0.0f;
                     v.mkP1 = p1; v.mkP2 = p2; v.mkP3 = p3; v.mkP4 = p4;
-                    v.mkLp = lp; v.envMk = env; v.tineEnv = tEnv; v.pluckEnv = plEnv; v.mkAttack = att;
-                    v.lastOutL += lastL * 0.62f;
-                    v.lastOutR += lastR * 0.62f;
-                    v.lastMaxEnv = std::max(v.lastMaxEnv, env);
+                    v.mkLp = (std::abs(lp) < 1e-18f) ? 0.0f : lp;
+                    v.envMk = env; v.tineEnv = tEnv; v.pluckEnv = plEnv; v.mkAttack = att;
+                    v.lastOutL += lastL * 0.62f * lgNext[0];
+                    v.lastOutR += lastR * 0.62f * lgNext[0];
+                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * lgNext[0]);
                 }
 
-                // Shared LTI 235 Hz low-mid clarity trim + glossy VG-8 1.65 kHz presence shelf + DC block!
+                // Shared LTI 235 Hz low-mid clarity trim + 1.65 kHz presence shelf + SR-normalized DC block!
                 float hpL = mkBusHpL, hpR = mkBusHpR, airL = mkBusAirL, airR = mkBusAirR, dcL = mkBusDcL, dcR = mkBusDcR;
-                const float hpC = mkHpCoeff, airC = mkAirCoeff;
+                const float hpC = mkHpCoeff, airC = mkAirCoeff, dcC = mkDcCoeff;
+                const float gStep0 = (lgNext[0] - lgPrev[0]) * invSubN;
+                float g0 = lgPrev[0];
                 for (int i = 0; i < subN; ++i) {
-                    dcL += 0.0018f * (layL[i] - dcL);
-                    dcR += 0.0018f * (layR[i] - dcR);
+                    g0 += gStep0;
+                    dcL += dcC * (layL[i] - dcL);
+                    dcR += dcC * (layR[i] - dcR);
                     const float cL = layL[i] - dcL;
                     const float cR = layR[i] - dcR;
                     hpL += hpC * (cL - hpL);
@@ -745,8 +795,8 @@ public:
                     const float clR = cR - 0.64f * hpR;
                     airL += airC * (clL - airL);
                     airR += airC * (clR - airR);
-                    const float l = clL + 0.42f * (clL - airL);
-                    const float r = clR + 0.42f * (clR - airR);
+                    const float l = (clL + 0.42f * (clL - airL)) * g0;
+                    const float r = (clR + 0.42f * (clR - airR)) * g0;
                     bDryL[i]  += l * 0.62f; bDryR[i]  += r * 0.62f;
                     bChL[i]   += l * 0.86f; bChR[i]   += r * 0.86f;
                     bEchoL[i] += l * 0.54f; bEchoR[i] += r * 0.54f;
@@ -781,20 +831,23 @@ public:
                     v.bowVibPh += 4.85f * invSr * subDt;
                     if (v.bowVibPh >= 1.0f) v.bowVibPh -= 1.0f;
                     const float vibAmt = 0.0027f * std::clamp((v.noteAgeSec - 0.14f) * 3.0f, 0.0f, 1.0f) * (0.60f + 0.60f * pres);
-                    const float bInc = v.cachedInc * (1.0f + vibAmt * fastSinUnit(v.bowVibPh)) * (1.0f + 0.55f * analogDrift);
-                    const float inc1 = bInc * 0.9960f;
-                    const float inc2 = bInc * 1.0040f;
+                    const float bInc = std::clamp(v.cachedInc * (1.0f + vibAmt * fastSinUnit(v.bowVibPh)) * (1.0f + 0.55f * analogDrift), 1e-5f, 0.43f);
+                    const float inc1 = std::min(0.45f, bInc * 0.9960f);
+                    const float inc2 = std::min(0.45f, bInc * 1.0040f);
                     const float inv1 = 1.0f / std::max(1e-6f, inc1);
                     const float inv2 = 1.0f / std::max(1e-6f, inc2);
-                    const float inc5 = bInc * 1.5000f;
-                    const float incO = bInc * 2.0000f;
+                    const bool allowB5 = (bInc < 0.29f);
+                    const bool allowBO = (bInc < 0.22f);
+                    const float inc5 = allowB5 ? (bInc * 1.5000f) : 0.0f;
+                    const float incO = allowBO ? (bInc * 2.0000f) : 0.0f;
 
                     const float attStep = bowAttBase * (0.72f + 0.92f * vel + 0.65f * pres);
                     const float harmStep = bowHarmAtt * (0.70f + 0.65f * pres);
                     const bool rel = v.releasing;
                     const float relM = v.fastRel ? fastRelMul : bowRel;
-                    const float gainMul = (0.32f + 0.68f * vel) * (0.68f + 0.44f * pres) * 0.37f;
-                    const float octPres = 0.26f + 0.30f * pres;
+                    const float gainMul = (0.32f + 0.68f * vel) * (0.68f + 0.44f * pres) * 0.56f;
+                    const float octPres = allowBO ? (0.26f + 0.30f * pres) : 0.0f;
+                    const float fifthGain = allowB5 ? 0.20f : 0.0f;
                     const float rosinPres = 0.044f + 0.095f * pres;
                     const float panR = 0.5f + 0.45f * v.pan;
                     const float panL = 1.0f - panR;
@@ -817,7 +870,7 @@ public:
                             const float strL = 0.54f * blepSawFast(p1, inc1, inv1) + 0.46f * fastTriUnit(p1);
                             const float strR = 0.54f * blepSawFast(p2, inc2, inv2) + 0.46f * fastTriUnit(p2);
                             const float srcM = 0.42f * (strL + strR)
-                                             + 0.20f * fastSinUnit(p5) + octPres * fastSinUnit(pO)
+                                             + fifthGain * fastSinUnit(p5) + octPres * fastSinUnit(pO)
                                              + bRosin[i] * (rosinPres + 0.135f * brEnv);
 
                             bp += fB * (srcM - lp - 0.80f * bp);
@@ -848,7 +901,7 @@ public:
                             const float strL = 0.54f * blepSawFast(p1, inc1, inv1) + 0.46f * fastTriUnit(p1);
                             const float strR = 0.54f * blepSawFast(p2, inc2, inv2) + 0.46f * fastTriUnit(p2);
                             const float srcM = 0.42f * (strL + strR)
-                                             + hEnv * (0.20f * fastSinUnit(p5) + octPres * fastSinUnit(pO))
+                                             + hEnv * (fifthGain * fastSinUnit(p5) + octPres * fastSinUnit(pO))
                                              + bRosin[i] * (rosinPres + 0.135f * brEnv);
 
                             bp += fB * (srcM - lp - 0.80f * bp);
@@ -866,15 +919,20 @@ public:
                     if (brEnv < 1e-6f) brEnv = 0.0f;
                     if (env < 1e-6f) env = 0.0f;
                     v.bowP1 = p1; v.bowP2 = p2; v.bowP5 = p5; v.bowPOct = pO;
-                    v.bowLp = lp; v.bowBp = bp; v.bowSideLp = sLp;
+                    v.bowLp = (std::abs(lp) < 1e-18f) ? 0.0f : lp;
+                    v.bowBp = (std::abs(bp) < 1e-18f) ? 0.0f : bp;
+                    v.bowSideLp = (std::abs(sLp) < 1e-18f) ? 0.0f : sLp;
                     v.envBow = env; v.bowHarmEnv = hEnv; v.bowBreathEnv = brEnv;
-                    v.lastOutL += lastL * 0.56f;
-                    v.lastOutR += lastR * 0.56f;
-                    v.lastMaxEnv = std::max(v.lastMaxEnv, env);
+                    v.lastOutL += lastL * 0.56f * lgNext[1];
+                    v.lastOutR += lastR * 0.56f * lgNext[1];
+                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * lgNext[1]);
                 }
 
+                const float gStep1 = (lgNext[1] - lgPrev[1]) * invSubN;
+                float g1 = lgPrev[1];
                 for (int i = 0; i < subN; ++i) {
-                    const float l = layL[i], r = layR[i];
+                    g1 += gStep1;
+                    const float l = layL[i] * g1, r = layR[i] * g1;
                     bDryL[i]  += l * 0.56f; bDryR[i]  += r * 0.56f;
                     bChL[i]   += l * 0.66f; bChR[i]   += r * 0.66f;
                     bEchoL[i] += l * 0.42f; bEchoR[i] += r * 0.42f;
@@ -897,12 +955,14 @@ public:
                         105.0f, std::min(2200.0f, nyqClamp));
                     const float subC = fastOnePoleCoeff(cutHz * invSr);
 
-                    const float subInc = (v.midiNote >= 48) ? (v.cachedInc * 0.5f) : v.cachedInc;
+                    const float subInc = std::clamp((v.midiNote >= 48) ? (v.cachedInc * 0.5f) : v.cachedInc, 1e-5f, 0.43f);
                     const float invSub = 1.0f / std::max(1e-6f, subInc);
-                    const float inc2 = subInc * 2.0f;
-                    const float inc3 = subInc * 3.0f;
+                    const bool allowS2 = (subInc < 0.22f);
+                    const bool allowS3 = (subInc < 0.145f);
+                    const float inc2 = allowS2 ? (subInc * 2.0f) : 0.0f;
+                    const float inc3 = allowS3 ? (subInc * 3.0f) : 0.0f;
                     const float highTame = std::clamp(1.0f - (static_cast<float>(v.midiNote) - 56.0f) / 28.0f, 0.25f, 1.0f);
-                    const float gainMul = (0.30f + 0.70f * vel) * (0.55f + 0.45f * highTame) * 0.30f;
+                    const float gainMul = (0.30f + 0.70f * vel) * (0.55f + 0.45f * highTame) * 0.19f;
                     const bool rel = v.releasing;
                     const float envMul = rel ? (v.fastRel ? fastRelMul : subRel) : subDec;
 
@@ -928,7 +988,8 @@ public:
                         const float rawSaw = blepSawFast(p1, subInc, invSub);
                         lp1 += subC * (rawSaw - lp1);
                         lp2 += subC * (lp1 - lp2);
-                        const float drawbar = (0.14f * fastSinUnit(p2) + 0.045f * fastSinUnit(p3)) * highTame;
+                        const float drawbar = ((allowS2 ? (0.14f * fastSinUnit(p2)) : 0.0f)
+                                             + (allowS3 ? (0.045f * fastSinUnit(p3)) : 0.0f)) * highTame;
                         const float envS = att ? (env * env * (3.0f - 2.0f * env)) : env;
                         lastS = (0.64f * fastSinUnit(p1) + 0.36f * lp2 + drawbar) * envS * gainMul;
                         layL[i] += lastS;
@@ -936,21 +997,25 @@ public:
                     if (env < 1e-6f) env = 0.0f;
                     if (fEnv < 1e-6f) fEnv = 0.0f;
                     v.subP1 = p1; v.subP2 = p2; v.subP3 = p3;
-                    v.subLp1 = lp1; v.subLp2 = lp2;
+                    v.subLp1 = (std::abs(lp1) < 1e-18f) ? 0.0f : lp1;
+                    v.subLp2 = (std::abs(lp2) < 1e-18f) ? 0.0f : lp2;
                     v.envSub = env; v.filterEnv = fEnv; v.subAttack = att;
-                    v.lastOutL += lastS;
-                    v.lastOutR += lastS;
-                    v.lastMaxEnv = std::max(v.lastMaxEnv, env);
+                    v.lastOutL += lastS * lgNext[2];
+                    v.lastOutR += lastS * lgNext[2];
+                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * lgNext[2]);
                 }
 
+                const float gStep2 = (lgNext[2] - lgPrev[2]) * invSubN;
+                float g2 = lgPrev[2];
                 for (int i = 0; i < subN; ++i) {
-                    const float s = layL[i];
+                    g2 += gStep2;
+                    const float s = layL[i] * g2;
                     bDryL[i] += s; bDryR[i] += s;
                     bRevL[i] += s * 0.03f; bRevR[i] += s * 0.03f;
                 }
             }
 
-            // ---- LAYER 3: Vangelis (Blade Runner Yamaha CS-80 Detuned PolyBLEP Brass Swell) ----
+            // ---- LAYER 3: Vangelis (Analog Detuned PolyBLEP Brass Swell) ----
             if (enVang && anyActive) {
                 for (int i = 0; i < subN; ++i) { layL[i] = 0.0f; layR[i] = 0.0f; }
 
@@ -971,13 +1036,13 @@ public:
                     const float sC   = fastOnePoleCoeff(cutHz * 0.90f * invSr);
 
                     const float vDrift = 0.0022f * driftScale * fastSinWrap2(driftPhase + v.driftOff);
-                    const float vInc = v.cachedInc * (1.0f + vDrift);
-                    const float inc1 = vInc * 0.9950f;
-                    const float inc2 = vInc * 1.0050f;
+                    const float vInc = std::clamp(v.cachedInc * (1.0f + vDrift), 1e-5f, 0.43f);
+                    const float inc1 = std::min(0.45f, vInc * 0.9950f);
+                    const float inc2 = std::min(0.45f, vInc * 1.0050f);
                     const float inv1 = 1.0f / std::max(1e-6f, inc1);
                     const float inv2 = 1.0f / std::max(1e-6f, inc2);
                     const float incS = vInc * 0.5f;
-                    const float gainMul = (0.34f + 0.66f * vel) * (0.72f + 0.36f * pres) * 0.35f;
+                    const float gainMul = (0.34f + 0.66f * vel) * (0.72f + 0.36f * pres) * 0.42f;
                     const float wideScale = 0.28f * brassShape;
                     const float panR = 0.5f + 0.45f * v.pan;
                     const float panL = 1.0f - panR;
@@ -1034,23 +1099,30 @@ public:
                             lp2 += fLp2 * (lp - lp2);
                             sLp += sC * (wideScale * (sawL - sawR) - sLp);
 
-                            lastL = (lp2 + sLp) * env * pL;
-                            lastR = (lp2 - sLp) * env * pR;
+                            const float envS = (!rel && env < 1.0f) ? (env * env * (3.0f - 2.0f * env)) : env;
+                            lastL = (lp2 + sLp) * envS * pL;
+                            lastR = (lp2 - sLp) * envS * pR;
                             layL[i] += lastL;
                             layR[i] += lastR;
                         }
                     }
                     if (env < 1e-6f) env = 0.0f;
                     v.vangP1 = p1; v.vangP2 = p2; v.vangSub = pS;
-                    v.vangLp = lp; v.vangBp = bp; v.vangLp2 = lp2; v.vangSideLp = sLp;
+                    v.vangLp = (std::abs(lp) < 1e-18f) ? 0.0f : lp;
+                    v.vangBp = (std::abs(bp) < 1e-18f) ? 0.0f : bp;
+                    v.vangLp2 = (std::abs(lp2) < 1e-18f) ? 0.0f : lp2;
+                    v.vangSideLp = (std::abs(sLp) < 1e-18f) ? 0.0f : sLp;
                     v.envVang = env; v.vangBrassEnv = brEnv;
-                    v.lastOutL += lastL * 0.72f;
-                    v.lastOutR += lastR * 0.72f;
-                    v.lastMaxEnv = std::max(v.lastMaxEnv, env);
+                    v.lastOutL += lastL * 0.72f * lgNext[3];
+                    v.lastOutR += lastR * 0.72f * lgNext[3];
+                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * lgNext[3]);
                 }
 
+                const float gStep3 = (lgNext[3] - lgPrev[3]) * invSubN;
+                float g3 = lgPrev[3];
                 for (int i = 0; i < subN; ++i) {
-                    const float l = layL[i], r = layR[i];
+                    g3 += gStep3;
+                    const float l = layL[i] * g3, r = layR[i] * g3;
                     bDryL[i]  += l * 0.72f; bDryR[i]  += r * 0.72f;
                     bChL[i]   += l * 0.44f; bChR[i]   += r * 0.44f;
                     bEchoL[i] += l * 0.32f; bEchoR[i] += r * 0.32f;
@@ -1058,7 +1130,7 @@ public:
                 }
             }
 
-            // ---- LAYER 4: GlassChoir (Nordic Crystalline Glass Bells + Shared Stereo 3-Formant Angelic Choir) ----
+            // ---- LAYER 4: GlassChoir (Crystalline Glass Bells + Shared Stereo 3-Formant Choir) ----
             if (enGlass && anyActive) {
                 for (int i = 0; i < subN; ++i) {
                     layL[i] = 0.0f; layR[i] = 0.0f;
@@ -1074,16 +1146,17 @@ public:
                     v.choirVibPh += 4.65f * invSr * subDt;
                     if (v.choirVibPh >= 1.0f) v.choirVibPh -= 1.0f;
                     const float cVib = 0.0021f * std::clamp((v.noteAgeSec - 0.12f) * 3.5f, 0.0f, 1.0f);
-                    const float cInc  = v.cachedInc * (1.0f + cVib * fastSinUnit(v.choirVibPh));
-                    const float cInc2 = cInc * 1.0034f;
-                    const float incH  = cInc * 2.000f;
-                    const float incB  = cInc * 3.001f;
-                    const float incC  = cInc * 4.000f;
+                    const float cInc  = std::clamp(v.cachedInc * (1.0f + cVib * fastSinUnit(v.choirVibPh)), 1e-5f, 0.43f);
+                    const float cInc2 = std::min(0.45f, cInc * 1.0034f);
+                    const bool allowH  = (cInc < 0.22f);
                     const bool allow12 = (cInc < 0.12f);
                     const bool allow24 = (cInc < 0.09f);
+                    const float incH  = allowH  ? (cInc * 2.000f) : 0.0f;
+                    const float incB  = allow12 ? (cInc * 3.001f) : 0.0f;
+                    const float incC  = allow24 ? (cInc * 4.000f) : 0.0f;
 
                     const float haloRamp = std::clamp(v.noteAgeSec * 2.2f, 0.0f, 1.0f);
-                    const float gainMul = (0.30f + 0.70f * vel) * (0.76f + 0.30f * slide) * 0.72f;
+                    const float gainMul = (0.30f + 0.70f * vel) * (0.76f + 0.30f * slide) * 0.88f;
                     const float panR = 0.5f + 0.45f * v.pan;
                     const float panL = 1.0f - panR;
                     const float pL = (0.45f + 0.55f * panL) * gainMul;
@@ -1113,25 +1186,26 @@ public:
                         pB += incB;  if (pB >= 1.0f) pB -= 1.0f;
                         pC += incC;  if (pC >= 1.0f) pC -= 1.0f;
 
-                        const float sOct  = fastSinUnit(pH);
+                        const float sOct  = allowH  ? fastSinUnit(pH) : 0.0f;
                         const float s12th = allow12 ? fastSinUnit(pB) : 0.0f;
                         const float s24th = allow24 ? fastSinUnit(pC) : 0.0f;
+                        const float envS  = att ? (env * env * (3.0f - 2.0f * env)) : env;
 
                         // Smooth angelic glottal choir excitation -> fed to shared stereo 3-formant bank!
                         const float glot = (0.46f * (2.0f * pH - 1.0f) * (1.0f - 0.35f * pH)
                                           + 0.34f * fastTriUnit(p2)
                                           + 0.16f * s12th
-                                          + 0.072f * bPink[i]) * env;
+                                          + 0.072f * bPink[i]) * envS;
                         glChoirL[i] += glot * pL;
                         glChoirR[i] += glot * pR;
 
-                        // Pure Nordic crystalline glass harmonica + celestial +12/+24 halo!
+                        // Pure crystalline glass harmonica + celestial +12/+24 halo!
                         const float bellT = (0.44f * s24th + 0.34f * s12th) * (0.24f + 0.76f * gEnv);
                         const float haloS = (0.44f * sOct + 0.28f * s24th) * haloRamp;
-                        const float glass = (0.14f * fastSinUnit(p1) + 0.42f * bellT + 0.30f * haloS) * env;
+                        const float glass = (0.14f * fastSinUnit(p1) + 0.42f * bellT + 0.30f * haloS) * envS;
 
-                        lastBellL = glass * pL + bellT * env * invPL;
-                        lastBellR = glass * pR + bellT * env * invPR;
+                        lastBellL = glass * pL + bellT * envS * invPL;
+                        lastBellR = glass * pR + bellT * envS * invPR;
                         layL[i] += lastBellL;
                         layR[i] += lastBellR;
                     }
@@ -1139,13 +1213,12 @@ public:
                     if (gEnv < 1e-6f) gEnv = 0.0f;
                     v.glP1 = p1; v.glP2 = p2; v.glHalo = pH; v.glBell = pB; v.glCrys = pC;
                     v.envGlass = env; v.glassEnv = gEnv; v.glassAttack = att;
-                    v.lastOutL += lastBellL * 0.56f;
-                    v.lastOutR += lastBellR * 0.56f;
-                    v.lastMaxEnv = std::max(v.lastMaxEnv, env);
+                    v.lastOutL += lastBellL * 0.56f * lgNext[4];
+                    v.lastOutR += lastBellR * 0.56f * lgNext[4];
+                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * lgNext[4]);
                 }
 
-                // Shared Stereo 3-Formant Angelic Nordic Choir Bank ("oo" <-> "ah" + luminous F3 sheen!)
-                // Mathematically exact LTI vocal tract resonance — 3x-9x faster than per-voice SVFs!
+                // Shared Stereo 3-Formant Choir Bank ("oo" <-> "ah" + luminous F3 sheen!)
                 const float breathDrift = 0.5f + 0.5f * fastSinUnit(choirBreathPhase);
                 const float vowelMix = std::clamp(0.65f * avgSlide + 0.35f * breathDrift, 0.0f, 1.0f);
                 const float f1Hz = std::clamp(350.0f + 290.0f * vowelMix, 240.0f, nyqClamp);
@@ -1158,7 +1231,10 @@ public:
                 float l1L = glBusF1LpL, b1L = glBusF1BpL, l2L = glBusF2LpL, b2L = glBusF2BpL, l3L = glBusF3LpL, b3L = glBusF3BpL;
                 float l1R = glBusF1LpR, b1R = glBusF1BpR, l2R = glBusF2LpR, b2R = glBusF2BpR, l3R = glBusF3LpR, b3R = glBusF3BpR;
 
+                const float gStep4 = (lgNext[4] - lgPrev[4]) * invSubN;
+                float g4 = lgPrev[4];
                 for (int i = 0; i < subN; ++i) {
+                    g4 += gStep4;
                     const float gL = glChoirL[i], gR = glChoirR[i];
                     b1L += f1C * (gL - l1L - 0.25f * b1L);  l1L += f1C * b1L;
                     b2L += f2C * (gL - l2L - 0.21f * b2L);  l2L += f2C * b2L;
@@ -1170,8 +1246,8 @@ public:
 
                     const float cL = 0.54f * (0.48f * b1L + 0.70f * b2L + 0.58f * b3L);
                     const float cR = 0.54f * (0.48f * b1R + 0.70f * b2R + 0.58f * b3R);
-                    const float l = layL[i] + cL;
-                    const float r = layR[i] + cR;
+                    const float l = (layL[i] + cL) * g4;
+                    const float r = (layR[i] + cR) * g4;
 
                     bDryL[i]  += l * 0.54f; bDryR[i]  += r * 0.54f;
                     bChL[i]   += l * 0.58f; bChR[i]   += r * 0.58f;
@@ -1200,16 +1276,38 @@ public:
             }
             smoothedVoiceLoad += loadSmoothCoeff * (voiceEnvSum - smoothedVoiceLoad);
             cachedVoiceNorm = 1.0f / std::sqrt(std::max(1.0f, 0.72f + 0.28f * smoothedVoiceLoad));
-            const float outLevel = baseOutLevel * cachedVoiceNorm;
+            const float targetOutLevel = baseOutLevel * cachedVoiceNorm;
+            if (prevOutLevel == 0.0f && targetOutLevel > 0.0f && !anyActive && !tailsAudible) {
+                prevOutLevel = targetOutLevel;
+            }
+            const float outLevelStep = (targetOutLevel - prevOutLevel) * invSubN;
+            float curOutLevel = prevOutLevel;
+            prevOutLevel = targetOutLevel;
 
-            // 3. Tight Register-Resident Master Stereo FX Loop (Chorus + SR/2 Echo + FDN + Full-48k Shimmer + EQ/Drive)
+            // Smooth ZDF SVF coefficients across micro-blocks (eliminates zipper noise on Filter X/Y drag!)
+            const float sA1Prev = smoothSvfA1, sA2Prev = smoothSvfA2, sA3Prev = smoothSvfA3, sCompPrev = smoothSvfResComp;
+            smoothSvfA1      += svfSmoothCoeff * (svfA1      - smoothSvfA1);
+            smoothSvfA2      += svfSmoothCoeff * (svfA2      - smoothSvfA2);
+            smoothSvfA3      += svfSmoothCoeff * (svfA3      - smoothSvfA3);
+            smoothSvfResComp += svfSmoothCoeff * (svfResComp - smoothSvfResComp);
+            const float sA1Step   = (smoothSvfA1      - sA1Prev)   * invSubN;
+            const float sA2Step   = (smoothSvfA2      - sA2Prev)   * invSubN;
+            const float sA3Step   = (smoothSvfA3      - sA3Prev)   * invSubN;
+            const float sCompStep = (smoothSvfResComp - sCompPrev) * invSubN;
+            float curSvfA1 = sA1Prev, curSvfA2 = sA2Prev, curSvfA3 = sA3Prev, curSvfComp = sCompPrev;
+
+            // 3. Tight Register-Resident Master Stereo FX Loop (Chorus + SR/2 Echo + FDN + Full-Rate Shimmer + EQ/Drive)
             float* dstL = outL + base;
             float* dstR = (outR != nullptr) ? (outR + base) : nullptr;
             const float fdnScale = 1.0f - 0.34f * shimFbWeight;
             const float shimInj  = 0.44f * shimFbWeight;
             const float echoSatGain = (1.0f + 0.45f * driveAmount) * (1.0f / 0.88f);
+            const float echoEAlpha = 1.0f - echoEnergyDecay;
+            const float shimEAlpha = 1.0f - shimEnergyDecay;
+            const float revEAlpha  = 1.0f - revEnergyDecay;
 
             for (int i = 0; i < subN; ++i) {
+                curOutLevel += outLevelStep;
                 // ---- Dimension Stereo Ensemble Chorus ----
                 chorusLfo1 += chLfo1Inc; if (chorusLfo1 >= 1.0f) chorusLfo1 -= 1.0f;
                 chorusLfo2 += chLfo2Inc; if (chorusLfo2 >= 1.0f) chorusLfo2 -= 1.0f;
@@ -1227,7 +1325,7 @@ public:
                                                  + 0.22f * readRing<kChorusBufSize>(chorusBufL, chorusWrite, dR2));
                 chorusWrite = (chorusWrite + 1) & kChorusBufMask;
 
-                // ---- Warm 240/360 ms Stereo Dotted-Eighth Tape Ping-Pong Echo (SR/2) ----
+                // ---- Warm Stereo Dotted-Eighth Tape Ping-Pong Echo (SR/2) ----
                 smoothedEchoFb += fbSmoothCoeff * (targetEchoFb - smoothedEchoFb);
                 echoAccL += bEchoL[i];
                 echoAccR += bEchoR[i];
@@ -1238,13 +1336,13 @@ public:
                     const float inR = 0.5f * echoAccR;
                     echoAccL = 0.0f; echoAccR = 0.0f;
 
-                    echoTapL += 0.004f * (targetTapL - echoTapL);
-                    echoTapR += 0.004f * (targetTapR - echoTapR);
+                    echoTapL += echoTapSmoothCoeff * (targetTapL - echoTapL);
+                    echoTapR += echoTapSmoothCoeff * (targetTapR - echoTapR);
                     echoLfoPhase += echoLfoInc; if (echoLfoPhase >= 1.0f) echoLfoPhase -= 1.0f;
                     const float mod = echoModDepth * (0.55f + 0.75f * driveAmount) * fastSinUnit(echoLfoPhase);
 
-                    const float rawTapL = readRing<kEchoBufSize>(echoBufL, echoWrite, std::clamp(echoTapL + mod, 16.0f, static_cast<float>(kEchoBufSize - 32)));
-                    const float rawTapR = readRing<kEchoBufSize>(echoBufR, echoWrite, std::clamp(echoTapR - mod, 16.0f, static_cast<float>(kEchoBufSize - 32)));
+                    const float rawTapL = readRing<kEchoBufSize>(echoBufL, echoWrite, std::clamp(echoTapL + mod, 16.0f, static_cast<float>(kEchoBufSize - 48)));
+                    const float rawTapR = readRing<kEchoBufSize>(echoBufR, echoWrite, std::clamp(echoTapR - mod, 16.0f, static_cast<float>(kEchoBufSize - 48)));
 
                     echoLpL += echoLpCoeff * (rawTapL - echoLpL);
                     echoHpL += echoHpCoeff * (echoLpL - echoHpL);
@@ -1266,7 +1364,7 @@ public:
                     echoPrevOutL = echoCurOutL; echoPrevOutR = echoCurOutR;
                     echoCurOutL = filtL; echoCurOutR = filtR;
                     const float ee = filtL * filtL + filtR * filtR + wL * wL + wR * wR;
-                    echoEnergy = 0.9980f * echoEnergy + 0.0020f * ee;
+                    echoEnergy = echoEnergyDecay * echoEnergy + echoEAlpha * ee;
                     if (echoEnergy < 1e-12f) echoEnergy = 0.0f;
 
                     echoOutL = filtL; echoOutR = filtR;
@@ -1330,7 +1428,7 @@ public:
                     shimSilkL     = 0.85f * fastSoftSat(shimLp2L * (1.0f / 0.85f));
                     shimSilkR     = 0.85f * fastSoftSat(shimLp2R * (1.0f / 0.85f));
 
-                    shimEnergy = 0.9985f * shimEnergy + 0.0015f * (shimSilkL * shimSilkL + shimSilkR * shimSilkR);
+                    shimEnergy = shimEnergyDecay * shimEnergy + shimEAlpha * (shimSilkL * shimSilkL + shimSilkR * shimSilkR);
                 }
 
                 const float mean = 0.5f * (d[0] + d[1] + d[2] + d[3]);
@@ -1353,15 +1451,15 @@ public:
                     revWrite[cu] = (revWrite[cu] + 1) & kRevBufMask;
                     eAcc += nxt * nxt;
                 }
-                revEnergy = 0.9990f * revEnergy + 0.0010f * eAcc;
+                revEnergy = revEnergyDecay * revEnergy + revEAlpha * eAcc;
 
                 const float wetL = wetMixScale * (0.76f * d[0] + 0.52f * d[2] + 0.20f * d[1])
                                  + shimDirectGain * (0.84f * shimSilkL + 0.26f * shimSilkR);
                 const float wetR = wetMixScale * (0.76f * d[1] + 0.52f * d[3] + 0.20f * d[0])
                                  + shimDirectGain * (0.84f * shimSilkR + 0.26f * shimSilkL);
 
-                float sigL = (bDryL[i] + chOutL + echoWet * echoOutL + wetL) * outLevel;
-                float sigR = (bDryR[i] + chOutR + echoWet * echoOutR + wetR) * outLevel;
+                float sigL = (bDryL[i] + chOutL + echoWet * echoOutL + wetL) * curOutLevel;
+                float sigR = (bDryR[i] + chOutR + echoWet * echoOutR + wetR) * curOutLevel;
 
                 // Gentle studio-console 250 Hz mud-taming bell EQ
                 {
@@ -1374,21 +1472,26 @@ public:
                     sigR -= mudCutAmt * mudBpR;
                 }
 
-                // Macro 3: Real Cytomic ZDF 2-pole Resonant Stereo Lowpass SVF (120 Hz .. 18 kHz, Q 0.71..5.2)
+                // Macro 3: Real Cytomic ZDF 2-pole Resonant Stereo Lowpass SVF (smoothed per-sample!)
                 if (applyMasterLp) {
+                    curSvfA1   += sA1Step;
+                    curSvfA2   += sA2Step;
+                    curSvfA3   += sA3Step;
+                    curSvfComp += sCompStep;
+
                     const float v3L = sigL - masterLp2L;
-                    const float v1L = svfA1 * masterLp1L + svfA2 * v3L;
-                    const float v2L = masterLp2L + svfA2 * masterLp1L + svfA3 * v3L;
+                    const float v1L = curSvfA1 * masterLp1L + curSvfA2 * v3L;
+                    const float v2L = masterLp2L + curSvfA2 * masterLp1L + curSvfA3 * v3L;
                     masterLp1L = 2.0f * v1L - masterLp1L;
                     masterLp2L = 2.0f * v2L - masterLp2L;
-                    sigL = v2L * svfResComp;
+                    sigL = v2L * curSvfComp;
 
                     const float v3R = sigR - masterLp2R;
-                    const float v1R = svfA1 * masterLp1R + svfA2 * v3R;
-                    const float v2R = masterLp2R + svfA2 * masterLp1R + svfA3 * v3R;
+                    const float v1R = curSvfA1 * masterLp1R + curSvfA2 * v3R;
+                    const float v2R = masterLp2R + curSvfA2 * masterLp1R + curSvfA3 * v3R;
                     masterLp1R = 2.0f * v1R - masterLp1R;
                     masterLp2R = 2.0f * v2R - masterLp2R;
-                    sigR = v2R * svfResComp;
+                    sigR = v2R * curSvfComp;
                 }
 
                 // Macro 4: Real 2-Axis Analog Saturation (Y = drive gain, X = warm asymmetric tube vs crisp symmetric crunch)
@@ -1397,8 +1500,8 @@ public:
                     const float pR = sigR * masterDrive;
                     const float sL = fastSoftSat(pL + masterAsym * pL * pL) * masterDriveComp;
                     const float sR = fastSoftSat(pR + masterAsym * pR * pR) * masterDriveComp;
-                    masterDcL += 0.0012f * (sL - masterDcL);
-                    masterDcR += 0.0012f * (sR - masterDcR);
+                    masterDcL += masterDcCoeff * (sL - masterDcL);
+                    masterDcR += masterDcCoeff * (sR - masterDcR);
                     sigL = 0.89f * fastSoftSat((sL - masterDcL) * (1.0f / 0.89f));
                     sigR = 0.89f * fastSoftSat((sR - masterDcR) * (1.0f / 0.89f));
                 } else {
@@ -1415,23 +1518,44 @@ public:
             // Flush any tiny tail denormals once per 64-sample micro-block (zero per-sample branch!)
             if (revEnergy < 1e-12f) revEnergy = 0.0f;
             if (shimEnergy < 1e-12f) shimEnergy = 0.0f;
+            if (std::abs(revSendHpL) < 1e-12f) revSendHpL = 0.0f;
+            if (std::abs(revSendHpR) < 1e-12f) revSendHpR = 0.0f;
             for (int c = 0; c < 4; ++c) {
                 const size_t cu = static_cast<size_t>(c);
                 if (std::abs(revLp[cu]) < 1e-12f) revLp[cu] = 0.0f;
                 if (std::abs(revHp[cu]) < 1e-12f) revHp[cu] = 0.0f;
             }
+            if (std::abs(shimHpL) < 1e-12f) shimHpL = 0.0f;
+            if (std::abs(shimHpR) < 1e-12f) shimHpR = 0.0f;
             if (std::abs(shimLp1L) < 1e-12f) shimLp1L = 0.0f;
             if (std::abs(shimLp2L) < 1e-12f) shimLp2L = 0.0f;
             if (std::abs(shimLp1R) < 1e-12f) shimLp1R = 0.0f;
             if (std::abs(shimLp2R) < 1e-12f) shimLp2R = 0.0f;
             if (std::abs(shimSilkPrevL) < 1e-12f) shimSilkPrevL = 0.0f;
             if (std::abs(shimSilkPrevR) < 1e-12f) shimSilkPrevR = 0.0f;
+            if (std::abs(echoLpL) < 1e-12f) echoLpL = 0.0f;
+            if (std::abs(echoLpR) < 1e-12f) echoLpR = 0.0f;
+            if (std::abs(echoHpL) < 1e-12f) echoHpL = 0.0f;
+            if (std::abs(echoHpR) < 1e-12f) echoHpR = 0.0f;
+            if (std::abs(echoPrevOutL) < 1e-12f) echoPrevOutL = 0.0f;
+            if (std::abs(echoPrevOutR) < 1e-12f) echoPrevOutR = 0.0f;
+            if (std::abs(echoCurOutL) < 1e-12f) echoCurOutL = 0.0f;
+            if (std::abs(echoCurOutR) < 1e-12f) echoCurOutR = 0.0f;
             if (std::abs(mudLpL) < 1e-12f) mudLpL = 0.0f;
+            if (std::abs(mudBpL) < 1e-12f) mudBpL = 0.0f;
             if (std::abs(mudLpR) < 1e-12f) mudLpR = 0.0f;
+            if (std::abs(mudBpR) < 1e-12f) mudBpR = 0.0f;
+            if (std::abs(masterLp1L) < 1e-12f) masterLp1L = 0.0f;
             if (std::abs(masterLp2L) < 1e-12f) masterLp2L = 0.0f;
+            if (std::abs(masterLp1R) < 1e-12f) masterLp1R = 0.0f;
             if (std::abs(masterLp2R) < 1e-12f) masterLp2R = 0.0f;
             if (std::abs(masterDcL) < 1e-12f) masterDcL = 0.0f;
             if (std::abs(masterDcR) < 1e-12f) masterDcR = 0.0f;
+            if (std::abs(pinkB0) < 1e-12f) pinkB0 = 0.0f;
+            if (std::abs(pinkB1) < 1e-12f) pinkB1 = 0.0f;
+            if (std::abs(pinkB2) < 1e-12f) pinkB2 = 0.0f;
+            if (std::abs(rosinLp) < 1e-12f) rosinLp = 0.0f;
+            if (std::abs(rosinBp) < 1e-12f) rosinBp = 0.0f;
         }
     }
 
@@ -1488,10 +1612,19 @@ private:
         const int m1 = (m0 + 1) & mask;
         return buf[static_cast<size_t>(m0)] + frac * (buf[static_cast<size_t>(m1)] - buf[static_cast<size_t>(m0)]);
     }
-    static inline float readHannPitch(const std::array<float, 8192>& buf, int writePos, float ph, float gLen) {
+    static constexpr int kMaxRevTap      = 8192;  // Full 96 kHz headroom for 3671*2 + LFO mod!
+    static constexpr int kRevBufMask     = kMaxRevTap - 1;
+    static constexpr int kChorusBufSize  = 2048;  // Full 96 kHz headroom for 12.4ms + depth!
+    static constexpr int kChorusBufMask  = kChorusBufSize - 1;
+    static constexpr int kShimmerBufSize = 16384; // Full-rate 96 kHz -> 170 ms max, zero aliasing!
+    static constexpr int kShimmerBufMask = kShimmerBufSize - 1;
+    static constexpr int kEchoBufSize    = 32768; // SR/2 -> 682 ms max even at 96 kHz!
+    static constexpr int kEchoBufMask    = kEchoBufSize - 1;
+
+    static inline float readHannPitch(const std::array<float, kShimmerBufSize>& buf, int writePos, float ph, float gLen) {
         const float phB = (ph >= 0.5f) ? (ph - 0.5f) : (ph + 0.5f);
-        const float sA = readRing<8192>(buf, writePos, 4.0f + (1.0f - ph)  * gLen);
-        const float sB = readRing<8192>(buf, writePos, 4.0f + (1.0f - phB) * gLen);
+        const float sA = readRing<kShimmerBufSize>(buf, writePos, 4.0f + (1.0f - ph)  * gLen);
+        const float sB = readRing<kShimmerBufSize>(buf, writePos, 4.0f + (1.0f - phB) * gLen);
         const float wA = 0.5f - 0.5f * fastCosUnit(ph);
         return wA * sA + (1.0f - wA) * sB;
     }
@@ -1509,15 +1642,6 @@ private:
         svfResComp = 1.0f / (1.0f + 0.22f * toneResonance);
         masterToneCoeff = svfA2;
     }
-
-    static constexpr int kMaxRevTap      = 4096;
-    static constexpr int kRevBufMask     = kMaxRevTap - 1;
-    static constexpr int kChorusBufSize  = 1024;
-    static constexpr int kChorusBufMask  = kChorusBufSize - 1;
-    static constexpr int kShimmerBufSize = 8192;  // Full-rate 48 kHz -> 170 ms max, zero aliasing!
-    static constexpr int kShimmerBufMask = kShimmerBufSize - 1;
-    static constexpr int kEchoBufSize    = 16384; // SR/2 -> 682 ms max @ 48 kHz
-    static constexpr int kEchoBufMask    = kEchoBufSize - 1;
 
     struct Voice {
         bool active{false};
@@ -1586,8 +1710,10 @@ private:
         uint64_t oldest = UINT64_MAX;
         for (int i = 0; i < MAX_SYNTH_VOICES; ++i) {
             const auto& v = voices[static_cast<size_t>(i)];
-            if (v.lastMaxEnv < bestEnv - 0.05f || (std::abs(v.lastMaxEnv - bestEnv) <= 0.05f && v.birthOrder < oldest)) {
-                bestEnv = v.lastMaxEnv;
+            // Protect newborn voices triggered in the current audio block from being stolen before rendering!
+            const float effEnv = (v.noteAgeSec == 0.0f && !v.releasing) ? 1.0f : v.lastMaxEnv;
+            if (effEnv < bestEnv - 0.05f || (std::abs(effEnv - bestEnv) <= 0.05f && v.birthOrder < oldest)) {
+                bestEnv = effEnv;
                 oldest = v.birthOrder;
                 bestIdx = i;
             }
@@ -1621,9 +1747,17 @@ private:
     float vangAtt{0.0014f}, vangRel{0.9999f}, vangBrAtt{0.00038f};
     float glAtt{0.0021f}, glDec{0.9999f}, glRel{0.9999f}, glHitDec{0.9999f};
     float fastRelMul{0.9987f}, fbSmoothCoeff{0.00038f};
+    float bendSmoothCoeff{0.55f}, layerFadeCoeff{0.20f};
+    float mkDcCoeff{0.0018f}, masterDcCoeff{0.0012f}, echoTapSmoothCoeff{0.004f};
+    float echoEnergyDecay{0.9980f}, shimEnergyDecay{0.9985f}, revEnergyDecay{0.9990f};
+    float svfSmoothCoeff{0.25f};
 
     float masterToneCoeff{0.72f};
     float svfA1{0.5f}, svfA2{0.25f}, svfA3{0.125f}, svfResComp{1.0f};
+    float smoothSvfA1{0.5f}, smoothSvfA2{0.25f}, smoothSvfA3{0.125f}, smoothSvfResComp{1.0f};
+    bool wasMasterLpApplied{false};
+    float prevOutLevel{0.0f};
+    std::array<float, 5> layerGain{0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     float masterLp1L{0.0f}, masterLp2L{0.0f};
     float masterLp1R{0.0f}, masterLp2R{0.0f};
     float masterDcL{0.0f}, masterDcR{0.0f};

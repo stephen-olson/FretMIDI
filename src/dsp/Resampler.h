@@ -23,21 +23,34 @@ public:
         inputSR = (inputSampleRate > 1000.0) ? inputSampleRate : 44100.0;
         ratio = inputSR / TARGET_SR;
         isExact44k1 = std::abs(inputSR - 44100.0) < 1.0;
+        // Only apply anti-aliasing LPF when downsampling (inputSR > TARGET_SR + 1).
+        // When upsampling (e.g. 16 kHz / 8 kHz Bluetooth HFP mics), bypass LPF so poles never leave unit circle!
+        useLpf = (inputSR > TARGET_SR + 1.0);
 
-        // 2nd-order causal Butterworth low-pass at 9.8 kHz (below 11.025 kHz Nyquist)
-        const double fc = 9800.0;
-        const double w0 = 2.0 * M_PI * fc / inputSR;
-        const double cosw = std::cos(w0);
-        const double sinw = std::sin(w0);
-        const double alpha = sinw / std::sqrt(2.0);
-        const double a0 = 1.0 + alpha;
-        b0 = static_cast<float>(((1.0 - cosw) * 0.5) / a0);
-        b1 = static_cast<float>((1.0 - cosw) / a0);
-        b2 = b0;
-        a1 = static_cast<float>((-2.0 * cosw) / a0);
-        a2 = static_cast<float>((1.0 - alpha) / a0);
+        if (useLpf) {
+            // 2nd-order causal Butterworth low-pass strictly clamped below Nyquist (< 0.44 * inputSR)
+            const double fc = std::min(9800.0, 0.44 * inputSR);
+            const double w0 = 2.0 * M_PI * fc / inputSR;
+            const double cosw = std::cos(w0);
+            const double sinw = std::sin(w0);
+            const double alpha = sinw / std::sqrt(2.0);
+            const double a0 = 1.0 + alpha;
+            b0 = static_cast<float>(((1.0 - cosw) * 0.5) / a0);
+            b1 = static_cast<float>((1.0 - cosw) / a0);
+            b2 = b0;
+            a1 = static_cast<float>((-2.0 * cosw) / a0);
+            a2 = static_cast<float>((1.0 - alpha) / a0);
+        } else {
+            b0 = 1.0f; b1 = 0.0f; b2 = 0.0f; a1 = 0.0f; a2 = 0.0f;
+        }
 
         reset();
+    }
+
+    int maxOutputSamples(int numIn) const {
+        if (numIn <= 0) return 16;
+        const double invR = (ratio > 0.05) ? (1.0 / ratio) : 1.0;
+        return static_cast<int>(std::ceil(static_cast<double>(numIn) * invR)) + 16;
     }
 
     void reset() {
@@ -76,13 +89,18 @@ public:
             return n;
         }
 
-        // General sample rate (48 kHz, 88.2 kHz, 96 kHz, etc.)
+        // General sample rate (48 kHz, 88.2 kHz, 96 kHz, 16 kHz, 8 kHz, etc.)
         for (int i = 0; i < numIn && outCount < maxOut; ++i) {
             float x = inBuf[i];
-            // Direct Form II Transposed biquad LPF
-            float y = b0 * x + z1;
-            z1 = b1 * x - a1 * y + z2;
-            z2 = b2 * x - a2 * y;
+            float y = x;
+            if (useLpf) {
+                // Direct Form II Transposed biquad LPF (guaranteed stable for inputSR > 22,050 Hz)
+                y = b0 * x + z1;
+                z1 = b1 * x - a1 * y + z2;
+                z2 = b2 * x - a2 * y;
+                if (std::abs(z1) < 1e-18f) z1 = 0.0f;
+                if (std::abs(z2) < 1e-18f) z2 = 0.0f;
+            }
 
             // Emit interpolated output sample whenever fracPos falls within [0, 1)
             while (fracPos < 1.0 && outCount < maxOut) {
@@ -100,6 +118,7 @@ private:
     double inputSR{44100.0};
     double ratio{2.0};
     bool isExact44k1{true};
+    bool useLpf{true};
 
     // Biquad LPF state
     float b0{1.0f}, b1{0.0f}, b2{0.0f}, a1{0.0f}, a2{0.0f};

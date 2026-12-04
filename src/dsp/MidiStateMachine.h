@@ -144,7 +144,7 @@ public:
         bool bassOctave{false};         // Piano-hand sub-octave doubler on lowest active voice (MPE Ch 8)
         ScaleType scaleType{ScaleType::Off};
         int scaleRoot{0};               // 0=C .. 11=B
-        bool hexStringMpe{false};       // Virtual Hexaphonic 1-note-per-string MPE (Ch 2=E2 .. Ch 7=E4)
+        bool hexStringMpe{false};       // Virtual Hexaphonic 1-note-per-string MPE (Ch 2=E2 .. Ch 7=E4); enabled by default in Mac/Web hosts
         std::array<int, 6> tuningOpenMidi{40, 45, 50, 55, 59, 64};
         // FretMIDI v10: Dual-Mode Live (0 ms) vs Studio (+11.6 ms / 2-hop lookahead) & Articulation-Aware Tracking!
         bool studioMode{false};              // false = strict 0.000e+00 Live Mode; true = +11.6ms 2-hop Studio Quality Mode!
@@ -338,10 +338,30 @@ public:
         }
 
         // Forensic Fix #1: Separate exactClaimed vs bendClaimed!
+        // Pre-seed all active voice onset pitches so stepSettledBend can NEVER step onto a pitch held by a higher-index voice!
         std::array<bool, N_SEMITONES> exactClaimed{};
         std::array<bool, N_SEMITONES> bendClaimed{};
         exactClaimed.fill(false);
         bendClaimed.fill(false);
+        for (int vi = 0; vi < MAX_VOICES; ++vi) {
+            if (voices[vi].active) {
+                const int sInit = std::clamp(voices[vi].midiOnset - MIDI_MIN, 0, N_SEMITONES - 1);
+                exactClaimed[static_cast<size_t>(sInit)] = true;
+            }
+        }
+
+        // In Standard MIDI (non-MPE single-channel) bend mode, elect ONE lead pitch-bend owner (newest unlatched
+        // active voice) so polyphonic chords never zipper-fight on the shared PitchBend wheel!
+        int stdBendOwnerIdx = -1;
+        if (bendEnabled && !mpeEnabled) {
+            int newestFrame = -1;
+            for (int vi = 0; vi < MAX_VOICES; ++vi) {
+                if (voices[vi].active && !voices[vi].latched && voices[vi].onsetFrame >= newestFrame) {
+                    newestFrame = voices[vi].onsetFrame;
+                    stdBendOwnerIdx = vi;
+                }
+            }
+        }
 
         const int cc74Target = std::clamp(static_cast<int>(std::lround(brightnessNorm * 127.0f)), 0, 127);
 
@@ -392,8 +412,11 @@ public:
                     if (++v.bendStepCount >= cfg.stepBendHoldFrames) {
                         const int newMidi = std::clamp(MIDI_MIN + sCur, cfg.minMidiNote, cfg.maxMidiNote);
                         const int newS = newMidi - MIDI_MIN;
-                        if (newMidi != v.midiOnset && !exactClaimed[static_cast<size_t>(newS)]) {
+                        const int newEmitted = computeEmittedMidi(newMidi, v.assignedString);
+                        if (newMidi != v.midiOnset && newEmitted != v.emittedMidiNote &&
+                            !exactClaimed[static_cast<size_t>(newS)]) {
                             emitNoteOff(v, outEvents, evCount, maxEvents);
+                            exactClaimed[static_cast<size_t>(sOnset)] = false;
                             lastClosedFrame[sOnset] = frameCounter;
                             lastDropFrame[static_cast<size_t>(sOnset)] = frameCounter;
                             v.midiOnset = newMidi;
@@ -406,6 +429,11 @@ public:
                             v.silentCount = 0;
                             v.bendStepCount = 0;
                             v.bendUnlocked = false;
+                            v.onsetArmed = false;
+                            const float initRaStep = (reattackProb != nullptr) ? reattackProb[static_cast<size_t>(newS)]
+                                                                               : onsetProb[static_cast<size_t>(newS)];
+                            v.peakOnset = initRaStep;
+                            v.minOnsetSincePeak = initRaStep;
                             v.lastPitchWheel = 8192;
                             emitNoteOn(v, cc74Target, outEvents, evCount, maxEvents);
                             exactClaimed[static_cast<size_t>(newS)] = true;
@@ -562,9 +590,10 @@ public:
                     v.latched = true;
                 } else {
                     closeVoice(v, outEvents, evCount, maxEvents);
+                    exactClaimed[static_cast<size_t>(sOnset)] = false;
                 }
             } else {
-                if (bendEnabled) {
+                if (bendEnabled && (mpeEnabled || vi == stdBendOwnerIdx)) {
                     float rawBend = v.curMidi - static_cast<float>(v.midiOnset);
                     float effBend = applyBendDeadzone(rawBend, v.bendUnlocked);
                     int pbVal = semitonesToPitchWheel(effBend);
@@ -1140,7 +1169,7 @@ public:
                     int slot = -1;
                     // In explicit Hex MPE mode (or neural hex mode), enforce 1 voice per physical string AND
                     // prevent MPE channel collisions if hexStringMpe was toggled ON mid-chord!
-                    if ((cfg.hexStringMpe || (useHexNeural && stringProbs != nullptr)) && mpeEnabled && physStr >= 0) {
+                    if (cfg.hexStringMpe && mpeEnabled && physStr >= 0) {
                         const int targetCh = 2 + physStr;
                         for (int vi = 0; vi < MAX_VOICES; ++vi) {
                             if (voices[vi].active &&
@@ -1193,7 +1222,7 @@ public:
                         }
                         if (bestA > 0 && bestP >= 0.42f) v.articulation = static_cast<uint8_t>(bestA);
                     }
-                    v.channel = ((cfg.hexStringMpe || (useHexNeural && stringProbs != nullptr)) && mpeEnabled && physStr >= 0)
+                    v.channel = (cfg.hexStringMpe && mpeEnabled && physStr >= 0)
                                     ? (2 + physStr)
                                     : allocChannel();
                     v.peakRms = curRms;
@@ -1802,15 +1831,19 @@ private:
         if (count < maxEvents) out[count++] = ev;
     }
 
-    void emitNoteOn(Voice& v, int cc74Init, MidiEvent* out, int& count, int maxEvents, float pullbackSec = 0.0f) {
+    int computeEmittedMidi(int midiOnset, int assignedString) const {
         int strOct = 0;
-        if (v.assignedString >= 0 && v.assignedString < 6) {
-            const auto sm = cfg.stringMode[static_cast<size_t>(v.assignedString)];
+        if (assignedString >= 0 && assignedString < 6) {
+            const auto sm = cfg.stringMode[static_cast<size_t>(assignedString)];
             if (sm == StringMode::SubOct) strOct = -1;
             else if (sm == StringMode::UpOct) strOct = 1;
         }
-        const int snapped = quantizeMidiToScale(v.midiOnset);
-        v.emittedMidiNote = std::clamp(snapped + std::clamp(cfg.octaveShift + strOct, -3, 3) * 12, 0, 127);
+        const int snapped = quantizeMidiToScale(midiOnset);
+        return std::clamp(snapped + std::clamp(cfg.octaveShift + strOct, -3, 3) * 12, 0, 127);
+    }
+
+    void emitNoteOn(Voice& v, int cc74Init, MidiEvent* out, int& count, int maxEvents, float pullbackSec = 0.0f) {
+        v.emittedMidiNote = computeEmittedMidi(v.midiOnset, v.assignedString);
 
         // Collision guard: in Standard single-channel MIDI mode (or if two voices share a channel & snapped pitch),
         // close any colliding guitar OR BASS OCT voice cleanly BEFORE emitting NoteOn so synths never suffer
@@ -1850,7 +1883,18 @@ private:
     void emitNoteOff(Voice& v, MidiEvent* out, int& count, int maxEvents, float pullbackSec = 0.0f) {
         pushEvent(out, count, maxEvents, {EventType::NoteOff, v.channel, v.emittedMidiNote, 0, -1, pullbackSec});
         if (cfg.bendMode != BendMode::Off && v.lastPitchWheel != 8192) {
-            pushEvent(out, count, maxEvents, {EventType::PitchBend, v.channel, 8192, 0, -1, pullbackSec});
+            bool otherOnChannel = false;
+            if (cfg.bendMode == BendMode::Standard) {
+                for (const auto& o : voices) {
+                    if (&o != &v && o.active && o.channel == v.channel) {
+                        otherOnChannel = true;
+                        break;
+                    }
+                }
+            }
+            if (!otherOnChannel) {
+                pushEvent(out, count, maxEvents, {EventType::PitchBend, v.channel, 8192, 0, -1, pullbackSec});
+            }
             v.lastPitchWheel = 8192;
         }
     }

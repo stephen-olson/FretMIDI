@@ -17,6 +17,7 @@ checkpoints/*
 !checkpoints/decoder_v14_tuned.json
 !checkpoints/titan_v15.fmw
 !checkpoints/titan_v15_aux1.fmw
+!checkpoints/titan_v16_aux1.fmw
 !checkpoints/web_v14_aux.fmw
 !checkpoints/causal_guitar_v15_titan_soup.pt
 

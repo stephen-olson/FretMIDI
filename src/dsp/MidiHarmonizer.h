@@ -168,12 +168,14 @@ public:
         if (!outEvents || maxOut <= 0) return 0;
         int outCount = 0;
 
-        auto emit = [&](const MidiStateMachine::MidiEvent& ev, int /*sampleOffset*/, bool isHarm) {
+        auto emit = [&](const MidiStateMachine::MidiEvent& ev, int /*sampleOffset*/, bool isHarm) -> bool {
             if (outCount < maxOut) {
                 outEvents[outCount] = ev;
                 if (outIsHarmony != nullptr) outIsHarmony[outCount] = isHarm;
                 ++outCount;
+                return true;
             }
+            return false;
         };
 
         if (reconcilePending) {
@@ -206,13 +208,15 @@ public:
         if (!outEvents || maxOut <= 0) return 0;
         int outCount = 0;
 
-        auto emit = [&](const MidiStateMachine::MidiEvent& ev, int sampleOffset, bool isHarm) {
+        auto emit = [&](const MidiStateMachine::MidiEvent& ev, int sampleOffset, bool isHarm) -> bool {
             if (outCount < maxOut) {
                 outEvents[outCount].sampleOffset = sampleOffset;
                 outEvents[outCount].ev = ev;
                 if (outIsHarmony != nullptr) outIsHarmony[outCount] = isHarm;
                 ++outCount;
+                return true;
             }
+            return false;
         };
 
         if (reconcilePending) {
@@ -489,19 +493,21 @@ private:
                     MidiStateMachine::EventType::NoteOff, static_cast<int>(cu), static_cast<int>(nu), 0, stringIdx, pullbackSec
                 }, sampleOffset, false);
             }
-            emit(MidiStateMachine::MidiEvent{
+            if (emit(MidiStateMachine::MidiEvent{
                 MidiStateMachine::EventType::NoteOn, static_cast<int>(cu), static_cast<int>(nu),
                 std::clamp(vel, 1, 127), stringIdx, pullbackSec
-            }, sampleOffset, false);
-            if (srcRef[cu][nu] < 255u) ++srcRef[cu][nu];
+            }, sampleOffset, false)) {
+                if (srcRef[cu][nu] < 255u) ++srcRef[cu][nu];
+            }
         } else {
+            bool ok = true;
             if (prevTotal == 0) {
-                emit(MidiStateMachine::MidiEvent{
+                ok = emit(MidiStateMachine::MidiEvent{
                     MidiStateMachine::EventType::NoteOn, static_cast<int>(cu), static_cast<int>(nu),
                     std::clamp(vel, 1, 127), -1, pullbackSec
                 }, sampleOffset, true);
             }
-            if (harmRef[cu][nu] < 255u) ++harmRef[cu][nu];
+            if (ok && harmRef[cu][nu] < 255u) ++harmRef[cu][nu];
         }
     }
 

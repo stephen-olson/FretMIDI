@@ -1,9 +1,10 @@
-// FretMIDI v15 Live WebAssembly AudioWorkletProcessor
+// Felt v16 Live WebAssembly AudioWorkletProcessor
 // Runs the exact C++ SynthBleedCanceller + GuitarMidiEngine + MidiHarmonizer + PreviewSynth
-// in real time at 128-sample Web Audio quanta (zero audio-thread heap allocations in WASM).
-import createFretMIDIWasm from './fretmidi_wasm.js?v=15.3';
+// in real time at 128-sample Web Audio quanta (zero audio-thread heap allocations!).
+import createFretMIDIWasm from './fretmidi_wasm.js?v=16.0';
 
 const TELEMETRY_FLOATS = 56;
+const MAX_CHUNK = 512;
 
 class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
   constructor() {
@@ -16,6 +17,11 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
     this.telemPtr = 0;
     this.midiPtr = 0;
     this.frameCounter = 0;
+    // Reusable telemetry buffer (zero 125 Hz GC churn on audio thread!)
+    this.telemSnap = new Float32Array(TELEMETRY_FLOATS);
+    // Smooth stereo-to-mono auto-routing state (prevents -6 dB loss on 1-ch USB interfaces!)
+    this.ch0Ema = 0.0;
+    this.ch1Ema = 0.0;
 
     this.port.onmessage = (e) => this._onMessage(e.data);
   }
@@ -24,9 +30,8 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
     if (!this.ready || !this.mod) return;
     const outHeap = this.mod.HEAPF32;
     const tIdx = this.telemPtr >> 2;
-    const snap = new Float32Array(TELEMETRY_FLOATS);
-    snap.set(outHeap.subarray(tIdx, tIdx + TELEMETRY_FLOATS));
-    this.port.postMessage({ type: 'telemetry', data: snap }, [snap.buffer]);
+    this.telemSnap.set(outHeap.subarray(tIdx, tIdx + TELEMETRY_FLOATS));
+    this.port.postMessage({ type: 'telemetry', data: this.telemSnap });
   }
 
   async _onMessage(msg) {
@@ -46,16 +51,24 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
           },
         });
 
-        this.mod._fm_init(sampleRate, 512);
+        this.mod._fm_init(sampleRate, MAX_CHUNK);
 
-        // Allocate audio I/O scratch buffers once (zero audio-thread allocations!)
-        this.inPtr = this.mod._fm_alloc(512 * 4);
-        this.outLPtr = this.mod._fm_alloc(512 * 4);
-        this.outRPtr = this.mod._fm_alloc(512 * 4);
+        // Allocate audio I/O scratch buffers once (strict OOM check!)
+        this.inPtr = this.mod._fm_alloc(MAX_CHUNK * 4);
+        this.outLPtr = this.mod._fm_alloc(MAX_CHUNK * 4);
+        this.outRPtr = this.mod._fm_alloc(MAX_CHUNK * 4);
+        if (!this.inPtr || !this.outLPtr || !this.outRPtr) {
+          this.port.postMessage({ type: 'error', message: 'WASM audio buffer allocation failed (out of memory).' });
+          return;
+        }
 
         // Copy model weights into WASM heap and load
         const wBytes = new Uint8Array(weightsBytes);
         const wPtr = this.mod._fm_alloc(wBytes.byteLength);
+        if (!wPtr) {
+          this.port.postMessage({ type: 'error', message: 'WASM weight buffer allocation failed (out of memory).' });
+          return;
+        }
         this.mod.HEAPU8.set(wBytes, wPtr);
         const ok = this.mod._fm_load_weights(wPtr, wBytes.byteLength);
         this.mod._fm_free(wPtr);
@@ -179,9 +192,9 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
     if (!out || out.length === 0) return true;
     const outL = out[0];
     const outR = out.length > 1 ? out[1] : null;
-    const n = outL.length;
+    const totalN = outL.length;
 
-    if (!this.ready || !this.mod || n > 512) {
+    if (!this.ready || !this.mod || totalN <= 0) {
       outL.fill(0);
       if (outR) outR.fill(0);
       return true;
@@ -191,40 +204,65 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
     const inCh0 = inp && inp.length > 0 ? inp[0] : null;
     const inCh1 = inp && inp.length > 1 ? inp[1] : null;
 
-    const heapF = this.mod.HEAPF32;
-    const inIdx = this.inPtr >> 2;
-
+    // Auto-detect single-sided stereo USB interface (e.g., guitar on Ch1 or Ch2 only)
+    // vs dual-mono wireless mic (DJI Mic) so neither clips nor loses -6 dB SNR!
+    let w0 = 1.0, w1 = 0.0;
     if (inCh0 && inCh1) {
-      // Equal-power mono sum handles both 2-ch USB interfaces (guitar on Ch1 or Ch2)
-      // and dual-mono wireless receivers (e.g. DJI Mic USB-C) without clipping
-      for (let i = 0; i < n; ++i) {
-        heapF[inIdx + i] = 0.70710678 * (inCh0[i] + inCh1[i]);
+      let e0 = 0.0, e1 = 0.0;
+      for (let i = 0; i < totalN; ++i) {
+        const a = inCh0[i], b = inCh1[i];
+        e0 += a * a;
+        e1 += b * b;
       }
-    } else if (inCh0) {
-      heapF.set(inCh0, inIdx);
-    } else {
-      heapF.fill(0, inIdx, inIdx + n);
+      this.ch0Ema = this.ch0Ema * 0.94 + (e0 / totalN) * 0.06;
+      this.ch1Ema = this.ch1Ema * 0.94 + (e1 / totalN) * 0.06;
+      const r0 = Math.sqrt(this.ch0Ema);
+      const r1 = Math.sqrt(this.ch1Ema);
+      if (r0 > 1e-4 && r1 < r0 * 0.12) {
+        w0 = 1.0; w1 = 0.0;
+      } else if (r1 > 1e-4 && r0 < r1 * 0.12) {
+        w0 = 0.0; w1 = 1.0;
+      } else {
+        w0 = 0.70710678; w1 = 0.70710678;
+      }
     }
 
-    const nEv = this.mod._fm_process(this.inPtr, this.outLPtr, this.outRPtr, n);
+    let totalEv = 0;
+    let offset = 0;
+    while (offset < totalN) {
+      const n = Math.min(MAX_CHUNK, totalN - offset);
+      const heapF = this.mod.HEAPF32;
+      const inIdx = this.inPtr >> 2;
 
-    // Re-read HEAPF32 in case WASM memory ever grew (safe & cheap)
-    const outHeap = this.mod.HEAPF32;
-    const outLIdx = this.outLPtr >> 2;
-    const outRIdx = this.outRPtr >> 2;
-    outL.set(outHeap.subarray(outLIdx, outLIdx + n));
-    if (outR) {
-      outR.set(outHeap.subarray(outRIdx, outRIdx + n));
-    }
+      if (inCh0 && inCh1) {
+        for (let i = 0; i < n; ++i) {
+          heapF[inIdx + i] = w0 * inCh0[offset + i] + w1 * inCh1[offset + i];
+        }
+      } else if (inCh0) {
+        heapF.set(inCh0.subarray(offset, offset + n), inIdx);
+      } else {
+        heapF.fill(0, inIdx, inIdx + n);
+      }
 
-    if (nEv > 0) {
-      this._emitMidi(nEv);
+      const nEv = this.mod._fm_process(this.inPtr, this.outLPtr, this.outRPtr, n);
+      const outHeap = this.mod.HEAPF32;
+      const outLIdx = this.outLPtr >> 2;
+      const outRIdx = this.outRPtr >> 2;
+      outL.set(outHeap.subarray(outLIdx, outLIdx + n), offset);
+      if (outR) {
+        outR.set(outHeap.subarray(outRIdx, outRIdx + n), offset);
+      }
+      if (nEv > 0) {
+        this._emitMidi(nEv);
+        totalEv += nEv;
+      }
+      offset += n;
     }
 
     // Stream lightweight 56-float telemetry IMMEDIATELY on any note event (0-block visual lag!)
-    // plus every 3 blocks (~8 ms / 125 Hz) for ultra-smooth pitch ribbon, bends, meter & ERLE.
+    // plus every 4 blocks (~10 ms / ~94 Hz) for silky pitch ribbon, bends, meter & ERLE.
     this.frameCounter++;
-    if (nEv > 0 || this.frameCounter >= 3) {
+    if (totalEv > 0 || this.frameCounter >= 4) {
       this.frameCounter = 0;
       this._postTelemetry();
     }

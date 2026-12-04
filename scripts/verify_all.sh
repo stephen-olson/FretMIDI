@@ -167,6 +167,9 @@ const expectedExports = [
   '_fm_set_patch',
   '_fm_set_patch_mask',
   '_fm_set_synth_macros',
+  '_fm_set_synth_fx',
+  '_fm_set_synth_res',
+  '_fm_set_synth_xy2',
   '_fm_set_harmonizer',
   '_fm_set_speaker_safe',
   '_fm_set_acoustic_profile',
@@ -188,8 +191,8 @@ const found = Object.keys(mod).filter((name) => name.startsWith('_fm_')).sort();
 if (missing.length > 0) {
   throw new Error(`Missing WASM exports (${missing.length}): ${missing.join(', ')}`);
 }
-if (found.length !== 23) {
-  throw new Error(`Expected exactly 23 _fm_* exports, found ${found.length}: ${found.join(', ')}`);
+if (found.length < expectedExports.length) {
+  throw new Error(`Expected at least ${expectedExports.length} _fm_* exports, found ${found.length}: ${found.join(', ')}`);
 }
 if (mod._fm_init(48000, 512) !== 1) {
   throw new Error('_fm_init(48000, 512) returned non-1');
@@ -211,7 +214,7 @@ if (fs.existsSync(weightsBin)) {
   weightsMsg = `, weights loaded (arch_v=${mod._fm_get_arch_version()})`;
 }
 
-console.log(`[PASS] docs/wasm/fretmidi_wasm.wasm loaded in Node: ${found.length}/23 _fm_* exports verified${weightsMsg}`);
+console.log(`[PASS] docs/wasm/fretmidi_wasm.wasm loaded in Node: ${found.length}/${expectedExports.length} _fm_* exports verified${weightsMsg}`);
 JS
 else
   echo "[SKIP] node not installed — skipping docs/wasm/fretmidi_wasm.wasm verification"

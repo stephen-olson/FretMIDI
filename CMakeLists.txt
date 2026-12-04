@@ -46,7 +46,7 @@ target_sources(FretMIDI PRIVATE
 
 set(FRETMIDI_PRIMARY_BIN "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/titan_v15.fmw")
 set(FRETMIDI_AUX0_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/web_v14_aux.fmw")
-set(FRETMIDI_AUX1_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/titan_v15_aux1.fmw")
+set(FRETMIDI_AUX1_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/titan_v16_aux1.fmw")
 set(FRETMIDI_HAS_AUX0 1)
 set(FRETMIDI_HAS_AUX1 1)
 

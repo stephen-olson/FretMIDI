@@ -57,6 +57,11 @@ from aug_v12 import (
     sample_uneven_chord_chunk,
 )
 from aug_v15 import apply_v15_domain_randomization
+from aug_v16_vocal_room import (
+    sample_human_vocal_chunk,
+    sample_hard_negative_chunk,
+    sample_drop_c_and_jazz_chunk,
+)
 
 
 # ==============================================================================
@@ -441,7 +446,6 @@ def load_v15_datasets(data_root: Path, need_val: bool = True):
     base_train._assert_zero_test_leakage(gs_train, gt_train, idmt_train)
 
     egdb_train = t10.EgdbCache(data_root / "egdb", split="train")
-    egdb_val = t10.EgdbCache(data_root / "egdb", split="val")
     gaps_train = t10.GapsCache(data_root / "gaps")
     chord6_bank = base_train.RealDISingleNoteBank(gt_train=gt_train, idmt_train=idmt_train)
     t10.augment_bank_with_egfxset(chord6_bank, data_root / "egfxset")
@@ -455,14 +459,20 @@ def load_v15_datasets(data_root: Path, need_val: bool = True):
 
     val_pack = None
     if need_val:
+        import gc
         fe = CausalFrontendV7(SR)
+        egdb_val = t10.EgdbCache(data_root / "egdb", split="val")
         gs_val_c = base_train.GuitarSetCache(splits["val"])
         for it in gs_val_c.items:
             assert it["name"].startswith("04_") and not it["name"].startswith("05_"), f"LEAKAGE: {it['name']}"
         gs_f = [(it["name"], it["notes"], it["duration"], *t11._extract_leveled(fe, it["audio"])) for it in gs_val_c.items[::2]]
+        del gs_val_c
         eg_f = [(it["name"], it["notes"], it["duration"], *t11._extract_leveled(fe, it["pcm16"].astype(np.float32) / 32768.0)) for it in egdb_val.items]
+        del egdb_val
         idmt_val_c = IdmtGuitarCache(data_root / "idmt_guitar", split="val", electric_only=True, min_notes=4)
         id_f = [(it["name"], it["notes"], it["duration"], *t11._extract_leveled(fe, it["audio"])) for it in idmt_val_c.items[::3][:20]]
+        del idmt_val_c
+        gc.collect()
 
         rng_v = np.random.default_rng(121212)
         ch4_f = []
@@ -498,18 +508,19 @@ def load_v15_datasets(data_root: Path, need_val: bool = True):
 
 
 MIX_PRESETS: Dict[str, List[float]] = {
-    # Order: fast_fingerstyle, gaps, uneven_chord, chord6_real, elec_phrase, poly_mixup, guitartechs, egdb, guitarset, idmt, silence
-    "balanced":            [0.22, 0.14, 0.11, 0.08, 0.06, 0.05, 0.11, 0.11, 0.08, 0.01, 0.03],
-    "electric":            [0.18, 0.08, 0.10, 0.08, 0.11, 0.07, 0.16, 0.14, 0.04, 0.01, 0.03],
-    "classical_bluegrass": [0.30, 0.22, 0.09, 0.06, 0.03, 0.03, 0.06, 0.05, 0.12, 0.01, 0.03],
-    "fingerstyle":         [0.28, 0.16, 0.11, 0.07, 0.06, 0.04, 0.09, 0.08, 0.07, 0.01, 0.03],
-    "chords":              [0.16, 0.12, 0.17, 0.14, 0.06, 0.05, 0.10, 0.10, 0.06, 0.01, 0.03],
-    "clean_hex":           [0.18, 0.13, 0.13, 0.11, 0.06, 0.05, 0.12, 0.11, 0.07, 0.01, 0.03],
+    # Order: fast_fingerstyle, gaps, uneven_chord, chord6_real, elec_phrase, poly_mixup, guitartechs, egdb, guitarset, idmt, silence, vocal_phrase, hard_neg, drop_c_jazz
+    "balanced":            [0.22, 0.14, 0.11, 0.08, 0.06, 0.05, 0.11, 0.11, 0.08, 0.01, 0.03, 0.00, 0.00, 0.00],
+    "electric":            [0.18, 0.08, 0.10, 0.08, 0.11, 0.07, 0.16, 0.14, 0.04, 0.01, 0.03, 0.00, 0.00, 0.00],
+    "classical_bluegrass": [0.30, 0.22, 0.09, 0.06, 0.03, 0.03, 0.06, 0.05, 0.12, 0.01, 0.03, 0.00, 0.00, 0.00],
+    "fingerstyle":         [0.28, 0.16, 0.11, 0.07, 0.06, 0.04, 0.09, 0.08, 0.07, 0.01, 0.03, 0.00, 0.00, 0.00],
+    "chords":              [0.16, 0.12, 0.17, 0.14, 0.06, 0.05, 0.10, 0.10, 0.06, 0.01, 0.03, 0.00, 0.00, 0.00],
+    "clean_hex":           [0.18, 0.13, 0.13, 0.11, 0.06, 0.05, 0.12, 0.11, 0.07, 0.01, 0.03, 0.00, 0.00, 0.00],
+    "vocal_room_v16":      [0.09, 0.06, 0.06, 0.06, 0.04, 0.03, 0.10, 0.10, 0.08, 0.01, 0.03, 0.18, 0.06, 0.10],
 }
 
 
 class FretMidiV15IterableDataset(IterableDataset):
-    """Fork-safe multi-process on-the-fly 72-ch feature + heavy electric realism generator."""
+    """Fork-safe multi-process on-the-fly 72-ch feature + heavy electric & vocal realism generator."""
 
     def __init__(
         self,
@@ -528,6 +539,7 @@ class FretMidiV15IterableDataset(IterableDataset):
         self.sources = [
             "fast_fingerstyle", "gaps", "uneven_chord", "chord6_real", "elec_phrase",
             "poly_mixup", "guitartechs", "egdb", "guitarset", "idmt", "silence",
+            "vocal_phrase", "hard_neg", "drop_c_jazz",
         ]
 
     def __iter__(self):
@@ -560,6 +572,15 @@ class FretMidiV15IterableDataset(IterableDataset):
                     ).astype(np.float32)
                 audio = np.clip(audio, -1.0, 1.0).astype(np.float32)
                 notes, contours = [], []
+            elif pick == "vocal_phrase":
+                is_electric = False
+                audio, notes, contours = sample_human_vocal_chunk(rng, chunk_samples, chunk_sec)
+            elif pick == "hard_neg":
+                is_electric = False
+                audio, notes, contours = sample_hard_negative_chunk(rng, chunk_samples, chunk_sec)
+            elif pick == "drop_c_jazz":
+                is_electric = True
+                audio, notes, contours = sample_drop_c_and_jazz_chunk(tp["chord6_bank"], rng, chunk_samples, chunk_sec)
             elif pick == "fast_fingerstyle":
                 # 65% acoustic nylon/steel classical & bluegrass mic/piezo, 35% electric DI/amp
                 is_electric = bool(rng.random() < 0.35)
@@ -607,10 +628,14 @@ class FretMidiV15IterableDataset(IterableDataset):
                     is_electric_di=is_electric, apply_aug=True, v6_physics=True, v8_apex=True,
                 )
 
-            if pick != "silence":
+            if pick not in ("silence", "hard_neg", "vocal_phrase"):
                 audio = apply_v15_domain_randomization(audio, rng, is_electric=is_electric, strength=self.aug_strength)
                 if rng.random() < 0.78:
                     gain_db = float(rng.uniform(-16.0, 6.0))
+                    audio = np.clip(audio * (10.0 ** (gain_db / 20.0)), -0.99, 0.99).astype(np.float32)
+            elif pick == "vocal_phrase":
+                if rng.random() < 0.70:
+                    gain_db = float(rng.uniform(-14.0, 5.0))
                     audio = np.clip(audio * (10.0 ** (gain_db / 20.0)), -0.99, 0.99).astype(np.float32)
 
             leveled, raw_rms = causal_auto_level(audio)

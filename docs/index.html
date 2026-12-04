@@ -13,8 +13,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23F6F5F0'/%3E%3Crect x='24' y='24' width='464' height='464' rx='72' fill='%23FFFFFF' stroke='%231E1D1B' stroke-width='12'/%3E%3Ccircle cx='396' cy='116' r='30' fill='%23E8502A'/%3E%3Cpath d='M84 304 C150 304 176 196 244 196 C312 196 336 284 428 242' fill='none' stroke='%237C64C8' stroke-width='16' stroke-linecap='round' opacity='0.78'/%3E%3Cpath d='M84 338 C156 338 180 236 248 236 C316 236 340 326 428 286' fill='none' stroke='%232A8C62' stroke-width='24' stroke-linecap='round'/%3E%3Ccircle cx='428' cy='286' r='14' fill='%231E1D1B'/%3E%3C/svg%3E" />
-<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23F6F5F0'/%3E%3Crect x='24' y='24' width='464' height='464' rx='72' fill='%23FFFFFF' stroke='%231E1D1B' stroke-width='12'/%3E%3Ccircle cx='396' cy='116' r='30' fill='%23E8502A'/%3E%3Cpath d='M84 304 C150 304 176 196 244 196 C312 196 336 284 428 242' fill='none' stroke='%237C64C8' stroke-width='16' stroke-linecap='round' opacity='0.78'/%3E%3Cpath d='M84 338 C156 338 180 236 248 236 C316 236 340 326 428 286' fill='none' stroke='%232A8C62' stroke-width='24' stroke-linecap='round'/%3E%3Ccircle cx='428' cy='286' r='14' fill='%231E1D1B'/%3E%3C/svg%3E" />
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+<link rel="apple-touch-icon" sizes="192x192" href="icons/icon-192.png" />
 <script>
 (() => {
   try {
@@ -1325,7 +1325,11 @@
     .kbtn-start { padding: 0 10px; }
     .kbtn-icon { width: 30px; padding: 0; }
     .upper-deck { padding: 10px 11px; gap: 9px; }
-    .screen-frame { height: 142px; }
+    .screen-frame { height: 148px; }
+    .screen-hud-tr { gap: 4px; max-width: calc(100% - 62px); flex-wrap: nowrap; }
+    .chord-name { font-size: 1.02rem; }
+    .chord-sub { display: none; }
+    .tiny-act { height: 20px; padding: 0 5px; font-size: 0.54rem; }
     .screen-foot { flex-wrap: wrap; gap: 4px 8px; }
     .bay-left { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; }
     .bay-top-row { flex: 0 0 auto; gap: 10px; }
@@ -1419,7 +1423,7 @@
           </div>
         </div>
 
-        <div class="mic-inline" title="Select audio input device (DJI Mic, USB-C interface, or built-in mic)">
+        <div class="mic-inline" title="Select audio input device (Wireless Mic, USB-C interface, or built-in mic)">
           <span id="dot" class="mic-dot"></span>
           <select id="inputSelect" class="micro-select" aria-label="Audio input device">
             <option value="">default mic</option>
@@ -1688,7 +1692,7 @@
             <span id="safeBtnLbl">Speaker-Safe: Off</span>
           </button>
           <div class="safe-desc">
-            Acoustic / DJI Mic beside a speaker: mutes dry monitor &amp; cancels 20&ndash;29 dB of synth speaker bleed in WebAssembly before neural tracking.
+            Acoustic / mic beside a speaker: mutes dry monitor &amp; cancels up to 45 dB of speaker synth bleed in WebAssembly before neural tracking.
           </div>
         </div>
         <div class="erle-box">
@@ -1699,7 +1703,7 @@
 
       <div class="settings-grid">
         <div class="s-field">
-          <label for="inputSelectFull">audio input (dji mic / usb / phone)</label>
+          <label for="inputSelectFull">audio input (wireless / usb / phone)</label>
           <div class="input-row">
             <select id="inputSelectFull" class="s-select">
               <option value="">Default Microphone / Input</option>
@@ -1875,6 +1879,7 @@
         mix: 0.85, warp: 0.30, warpRate: 0.30, delay: 0.24, delayTime: 0.38,
       },
       harm: { mode: 3, key: 4, scale: 0, customMask: 64, snapToScale: true, mix: 0.58 },
+      gateDb: -58,
       speakerSafe: true,
       acousticProfile: true,
     },
@@ -2174,6 +2179,8 @@
     let dragging = false;
     let startY = 0;
     let startVal = 0;
+    let lastTapTs = 0;
+    let lastTapY = 0;
 
     const commit = (raw) => {
       const clamped = Math.max(min, Math.min(max, raw));
@@ -2184,10 +2191,18 @@
 
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      const now = performance.now();
+      if (e.pointerType === 'touch' && now - lastTapTs < 320 && Math.abs(e.clientY - lastTapY) < 24) {
+        lastTapTs = 0;
+        commit(defaultVal);
+        return;
+      }
+      lastTapTs = now;
+      lastTapY = e.clientY;
       dragging = true;
       startY = e.clientY;
       startVal = getVal();
-      el.setPointerCapture(e.pointerId);
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
     });
     el.addEventListener('pointermove', (e) => {
       if (!dragging) return;
@@ -2196,6 +2211,7 @@
     const endDrag = () => { dragging = false; };
     el.addEventListener('pointerup', endDrag);
     el.addEventListener('pointercancel', endDrag);
+    el.addEventListener('lostpointercapture', endDrag);
     el.addEventListener('dblclick', () => commit(defaultVal));
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -2231,6 +2247,8 @@
 
   {
     let draggingGate = false;
+    let lastGateTapTs = 0;
+    let lastGateTapY = 0;
     const setGateFromY = (clientY) => {
       const r = meterGateDrag.getBoundingClientRect();
       const ny = Math.max(0, Math.min(1, 1 - (clientY - r.top) / Math.max(1, r.height)));
@@ -2238,11 +2256,23 @@
       gateDb = db;
       updateGateUi();
       worklet?.port.postMessage({ type: 'gateDb', value: gateDb });
+      scheduleSaveState();
     };
     meterGateDrag.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      const now = performance.now();
+      if (e.pointerType === 'touch' && now - lastGateTapTs < 320 && Math.abs(e.clientY - lastGateTapY) < 24) {
+        lastGateTapTs = 0;
+        gateDb = -64;
+        updateGateUi();
+        worklet?.port.postMessage({ type: 'gateDb', value: gateDb });
+        scheduleSaveState();
+        return;
+      }
+      lastGateTapTs = now;
+      lastGateTapY = e.clientY;
       draggingGate = true;
-      meterGateDrag.setPointerCapture(e.pointerId);
+      try { meterGateDrag.setPointerCapture(e.pointerId); } catch (_) {}
       setGateFromY(e.clientY);
     });
     meterGateDrag.addEventListener('pointermove', (e) => {
@@ -2252,10 +2282,12 @@
     const endG = () => { draggingGate = false; };
     meterGateDrag.addEventListener('pointerup', endG);
     meterGateDrag.addEventListener('pointercancel', endG);
+    meterGateDrag.addEventListener('lostpointercapture', endG);
     meterGateDrag.addEventListener('dblclick', () => {
       gateDb = -64;
       updateGateUi();
       worklet?.port.postMessage({ type: 'gateDb', value: gateDb });
+      scheduleSaveState();
     });
     meterGateDrag.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -2272,9 +2304,12 @@
     });
   }
 
-  // ---- TRUE Free 2D XY Pad Binding (Zero Locked Rails, 100% Still When Untouched) ----
+  // ---- TRUE Free 2D XY Pad Binding (Zero Locked Rails, 100% Still When Untouched, Touch Double-Tap Reset) ----
   function bindXYPad(el, { key, primaryAxis, defaultX, defaultY, onXY }) {
     let dragging = false;
+    let lastTapTs = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
 
     const commit = (nx, ny) => {
       const cx = Math.max(0, Math.min(1, nx));
@@ -2285,11 +2320,12 @@
       const pv = primaryAxis === 'x' ? cx : cy;
       el.setAttribute('aria-valuenow', String(Math.round(pv * 100)));
       drawAllArtPads();
+      scheduleSaveState();
     };
 
     const setFromEvent = (e) => {
       const rect = el.getBoundingClientRect();
-      const pad = 7;
+      const pad = 9;
       const nx = (e.clientX - rect.left - pad) / Math.max(1, rect.width - pad * 2);
       const ny = 1 - (e.clientY - rect.top - pad) / Math.max(1, rect.height - pad * 2);
       commit(nx, ny);
@@ -2297,8 +2333,18 @@
 
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      const now = performance.now();
+      if (e.pointerType === 'touch' && now - lastTapTs < 320 &&
+          Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 24) {
+        lastTapTs = 0;
+        commit(defaultX, defaultY);
+        return;
+      }
+      lastTapTs = now;
+      lastTapX = e.clientX;
+      lastTapY = e.clientY;
       dragging = true;
-      el.setPointerCapture(e.pointerId);
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
       setFromEvent(e);
     });
     el.addEventListener('pointermove', (e) => {
@@ -2308,6 +2354,7 @@
     const endDrag = () => { dragging = false; };
     el.addEventListener('pointerup', endDrag);
     el.addEventListener('pointercancel', endDrag);
+    el.addEventListener('lostpointercapture', endDrag);
     el.addEventListener('dblclick', () => commit(defaultX, defaultY));
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -2465,7 +2512,7 @@
     drawReticle(ctx, rx, ry, palette.sage);
   }
 
-  // 02 FILTER: X = lowpass cutoff (120Hz..18kHz), Y = real ZDF SVF resonance Q (0.71..5.2)
+  // 02 FILTER: X = lowpass cutoff (120Hz..18kHz), Y = real ZDF SVF resonance Q (0.71..5.2), 1:1 reticle right on knee!
   function drawArtTone() {
     const { ctx, w, h } = artCanvases.tone;
     ctx.clearRect(0, 0, w, h);
@@ -2474,11 +2521,12 @@
     const v = padXY.tone.x;
     const res = padXY.tone.y;
     const pad = 8;
-    const floorY = h - 16;
-    const rx = pad + (0.06 + 0.88 * v) * (w - pad * 2);
-    const passY = Math.round(floorY * 0.50);
+    const floorY = h - 15;
+    const [dotX, dotY] = xyToCanvas(v, res, w, h, 9);
+    const rx = dotX;
+    const passY = floorY - 10;
     const slopeEnd = Math.min(w - pad, rx + Math.max(14, (w - pad * 2) * 0.22));
-    const peakY = Math.max(9, passY - res * (passY - 10));
+    const peakY = Math.max(7, Math.min(passY, dotY));
 
     ctx.strokeStyle = palette.hair;
     ctx.lineWidth = 0.85;
@@ -2533,7 +2581,8 @@
     ctx.textAlign = 'right';
     ctx.fillText('HI', w - pad, h - 5);
 
-    drawReticle(ctx, rx, peakY, palette.cobalt);
+    drawXYGuides(ctx, dotX, dotY, w, h, palette.cobalt);
+    drawReticle(ctx, dotX, dotY, palette.cobalt);
   }
 
   // 03 SHIMMER: Y = octave shimmer level & feedback, X = +1 warm (left) -> +2 crystal air (right)
@@ -2622,9 +2671,9 @@
     ctx.textAlign = 'right';
     ctx.fillText(color < 0.45 ? 'WARM' : 'AIR', w - pad, h - 5);
 
-    const ry = Math.max(yOct2, Math.min(yDry, reachY));
-    drawXYGuides(ctx, starX, ry, w, h, palette.ochre);
-    drawReticle(ctx, starX, ry, palette.ochre);
+    const [dotX, dotY] = xyToCanvas(color, amt, w, h, 9);
+    drawXYGuides(ctx, dotX, dotY, w, h, palette.ochre);
+    drawReticle(ctx, dotX, dotY, palette.ochre);
   }
 
   // 04 DRIVE: Y = saturation gain, X = asymmetric even-harmonic TUBE (left) -> symmetric CRISP crunch (right)
@@ -2788,10 +2837,9 @@
     ctx.textAlign = 'right';
     ctx.fillText(delayMs + 'ms', w - pad, h - 5);
 
-    const rx = Math.max(dryX + 4, Math.min(w - pad - 3, dryX + 6 + timeN * (availW - 8)));
-    const ry = Math.max(topY, Math.min(floorY - 2, floorY - amt * maxH));
-    drawXYGuides(ctx, rx, ry, w, h, palette.ochre);
-    drawReticle(ctx, rx, ry, palette.ochre);
+    const [dotX, dotY] = xyToCanvas(timeN, amt, w, h, 9);
+    drawXYGuides(ctx, dotX, dotY, w, h, palette.ochre);
+    drawReticle(ctx, dotX, dotY, palette.ochre);
   }
 
   // 06 REVERB: Y = room size & depth (ROOM -> HALL), X = FDN damping brightness (DARK 1.2kHz -> BRIGHT 9.8kHz)
@@ -2850,6 +2898,7 @@
     ctx.textAlign = 'right';
     ctx.fillText(tone < 0.45 ? 'DARK' : 'BRIGHT', w - 8, h - 5);
 
+    drawXYGuides(ctx, vx, vy, w, h, palette.iris);
     drawReticle(ctx, vx, vy, palette.iris);
   }
 
@@ -3111,6 +3160,10 @@
         recOpenNotes.delete(`${ch}:${a & 0x7f}`);
       } else if (type === 2) {
         recEvents.push({ tMs, type: 2, ch, a: a & 0x3fff, b: 0 });
+      } else if (type === 3) {
+        recEvents.push({ tMs, type: 3, ch, a: b & 0x7f, b: 0 });
+      } else if (type === 4) {
+        recEvents.push({ tMs, type: 4, ch, a: b & 0x7f, b: 0 });
       }
     }
     if (addedNotes) updateRecUi();
@@ -3126,9 +3179,16 @@
   function buildSmfType0(events) {
     const PPQ = 480;
     const track = [];
-    const nameBytes = [70, 101, 108, 116, 32, 118, 49, 53]; // "Felt v15"
+    const nameBytes = [70, 101, 108, 116, 32, 84, 97, 107, 101]; // "Felt Take"
     track.push(0x00, 0xFF, 0x03, nameBytes.length, ...nameBytes);
     track.push(0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20);
+    // Emit MPE +/-48 semitone Pitch Bend Range RPN (CC 101=0, 100=0, 6=48, 38=0) on member channels 2..8
+    if (bendMode === 2) {
+      for (let ch = 1; ch <= 7; ++ch) {
+        const st = 0xB0 | ch;
+        track.push(0x00, st, 101, 0, 0x00, st, 100, 0, 0x00, st, 6, 48, 0x00, st, 38, 0);
+      }
+    }
 
     const t0 = events.length > 0 ? events[0].tMs : 0;
     const sorted = events.map((ev, idx) => ({
@@ -3143,6 +3203,8 @@
       if (type === 0) track.push(0x90 | (ch & 0x0f), a & 0x7f, Math.max(1, b & 0x7f));
       else if (type === 1) track.push(0x80 | (ch & 0x0f), a & 0x7f, 0x00);
       else if (type === 2) track.push(0xE0 | (ch & 0x0f), a & 0x7f, (a >> 7) & 0x7f);
+      else if (type === 3) track.push(0xD0 | (ch & 0x0f), a & 0x7f);
+      else if (type === 4) track.push(0xB0 | (ch & 0x0f), 74, a & 0x7f);
     }
     track.push(0x00, 0xFF, 0x2F, 0x00);
 
@@ -3156,22 +3218,39 @@
     return new Uint8Array([...header, ...track]);
   }
 
-  function exportMidiFile() {
+  async function exportMidiFile() {
     if (recActive) stopMidiRec();
     if (recEvents.length === 0) return;
-    const blob = new Blob([buildSmfType0(recEvents)], { type: 'audio/midi' });
+    const nowD = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const fname = `felt-take-${nowD.getFullYear()}${pad2(nowD.getMonth() + 1)}${pad2(nowD.getDate())}-${pad2(nowD.getHours())}${pad2(nowD.getMinutes())}${pad2(nowD.getSeconds())}.mid`;
+    const smfBytes = buildSmfType0(recEvents);
+    const blob = new Blob([smfBytes], { type: 'audio/midi' });
+    // Prefer native iOS/mobile share sheet when supported for File objects
+    if (navigator.canShare && typeof File !== 'undefined') {
+      try {
+        const f = new File([smfBytes], fname, { type: 'audio/midi' });
+        if (navigator.canShare({ files: [f] })) {
+          await navigator.share({ files: [f], title: 'Felt MIDI Take' });
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'felt-take.mid';
+    a.download = fname;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    setTimeout(() => URL.revokeObjectURL(url), 2500);
     const prevMsg = statusEl.textContent;
-    statusEl.textContent = 'saved felt-take.mid';
+    const savedMsg = `saved ${fname}`;
+    statusEl.textContent = savedMsg;
     setTimeout(() => {
-      if (statusEl.textContent === 'saved felt-take.mid') statusEl.textContent = prevMsg;
+      if (statusEl.textContent === savedMsg) statusEl.textContent = prevMsg;
     }, 2600);
   }
 
@@ -3251,19 +3330,31 @@
     } catch (_) {}
   }
 
+  function flushMidiAllNotesOff(port) {
+    if (!port) return;
+    try {
+      for (let ch = 0; ch < 16; ++ch) {
+        port.send([0xB0 | ch, 123, 0]);
+        port.send([0xB0 | ch, 64, 0]);
+      }
+    } catch (_) {}
+  }
+
   function sendMidi(count, evs) {
     if (!midiOut || count <= 0) return;
-    for (let i = 0; i < count; ++i) {
-      const type = evs[i * 4];
-      const ch = Math.max(0, Math.min(15, (evs[i * 4 + 1] | 0) - 1));
-      const a = evs[i * 4 + 2] | 0;
-      const b = evs[i * 4 + 3] | 0;
-      if (type === 0) midiOut.send([0x90 | ch, a & 0x7f, b & 0x7f]);
-      else if (type === 1) midiOut.send([0x80 | ch, a & 0x7f, 0]);
-      else if (type === 2) midiOut.send([0xE0 | ch, a & 0x7f, (a >> 7) & 0x7f]);
-      else if (type === 3) midiOut.send([0xD0 | ch, b & 0x7f]);
-      else if (type === 4) midiOut.send([0xB0 | ch, 74, b & 0x7f]);
-    }
+    try {
+      for (let i = 0; i < count; ++i) {
+        const type = evs[i * 4];
+        const ch = Math.max(0, Math.min(15, (evs[i * 4 + 1] | 0) - 1));
+        const a = evs[i * 4 + 2] | 0;
+        const b = evs[i * 4 + 3] | 0;
+        if (type === 0) midiOut.send([0x90 | ch, a & 0x7f, b & 0x7f]);
+        else if (type === 1) midiOut.send([0x80 | ch, a & 0x7f, 0]);
+        else if (type === 2) midiOut.send([0xE0 | ch, a & 0x7f, (a >> 7) & 0x7f]);
+        else if (type === 3) midiOut.send([0xD0 | ch, b & 0x7f]);
+        else if (type === 4) midiOut.send([0xB0 | ch, 74, b & 0x7f]);
+      }
+    } catch (_) {}
   }
 
   // ---- Worklet Parameter Sync (Includes warp & delay!) ----
@@ -3288,11 +3379,18 @@
     if (!audioCtx) {
       try { audioCtx = new AudioCtx({ latencyHint: 'interactive' }); }
       catch (_) { audioCtx = new AudioCtx(); }
+      audioCtx.onstatechange = () => {
+        if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && (live || demo)) {
+          audioCtx.resume().catch(() => {});
+        }
+      };
     }
     if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
       audioCtx.resume().catch(() => {});
     }
   }
+
+  let workletModuleLoaded = false;
 
   async function ensureEngine() {
     unlockAudioContextSync();
@@ -3304,43 +3402,56 @@
     setStatus('loading', 'loading wasm engine...');
     if (!wasmBuf || !weightsBuf) {
       const [w, m] = await Promise.all([
-        fetch('wasm/fretmidi_wasm.wasm?v=15.3'),
-        fetch('wasm/fretmidi_browser.fmw'),
+        fetch('wasm/fretmidi_wasm.wasm?v=16.0'),
+        fetch('wasm/fretmidi_browser.fmw?v=16.0'),
       ]);
       if (!w.ok || !m.ok) throw new Error('Engine files failed to load.');
       [wasmBuf, weightsBuf] = await Promise.all([w.arrayBuffer(), m.arrayBuffer()]);
     }
     if (!audioCtx.audioWorklet) throw new Error('AudioWorklet requires HTTPS (or localhost).');
 
-    await audioCtx.audioWorklet.addModule('wasm/fretmidi-worklet.js?v=15.3');
-    worklet = new AudioWorkletNode(audioCtx, 'fretmidi-processor', {
+    if (!workletModuleLoaded) {
+      await audioCtx.audioWorklet.addModule('wasm/fretmidi-worklet.js?v=16.0');
+      workletModuleLoaded = true;
+    }
+
+    const node = new AudioWorkletNode(audioCtx, 'fretmidi-processor', {
       numberOfInputs: 1,
       numberOfOutputs: 1,
       outputChannelCount: [2],
     });
 
     // Attach honest parallel AnalyserNode for wet synth oscilloscope (zero dry leak!)
-    synthAnalyser = audioCtx.createAnalyser();
-    synthAnalyser.fftSize = 1024;
-    synthAnalyser.smoothingTimeConstant = 0.8;
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.8;
 
-    worklet.connect(audioCtx.destination);
-    worklet.connect(synthAnalyser);
+    node.connect(audioCtx.destination);
+    node.connect(analyser);
 
-    await new Promise((resolve, reject) => {
-      worklet.port.onmessage = (e) => {
-        if (e.data?.type === 'ready') {
-          worklet.port.onmessage = onWorkletMsg;
-          resolve();
-        } else if (e.data?.type === 'error') {
-          reject(new Error(e.data.message));
-        }
-      };
-      const wc = wasmBuf.slice(0);
-      const mc = weightsBuf.slice(0);
-      worklet.port.postMessage({ type: 'init', wasmBytes: wc, weightsBytes: mc }, [wc, mc]);
-    });
+    try {
+      await new Promise((resolve, reject) => {
+        node.port.onmessage = (e) => {
+          if (e.data?.type === 'ready') {
+            node.port.onmessage = onWorkletMsg;
+            resolve();
+          } else if (e.data?.type === 'error') {
+            reject(new Error(e.data.message));
+          }
+        };
+        const wc = wasmBuf.slice(0);
+        const mc = weightsBuf.slice(0);
+        node.port.postMessage({ type: 'init', wasmBytes: wc, weightsBytes: mc }, [wc, mc]);
+      });
+    } catch (err) {
+      try { node.disconnect(); } catch (_) {}
+      worklet = null;
+      synthAnalyser = null;
+      throw err;
+    }
 
+    worklet = node;
+    synthAnalyser = analyser;
     if (audioCtx.state !== 'running') await audioCtx.resume();
     syncAllParams();
     btnPanic.disabled = false;
@@ -3368,11 +3479,17 @@
     }
   }
 
-  function updateLiveHud() {
+  let lastHudDomMs = 0;
+  let lastNotesHtml = '';
+
+  function updateLiveHud(forceDom = false) {
     const rms = telem[0] || 0;
     rawMeterDb = rms > 1e-6 ? 20 * Math.log10(rms) : -80;
 
     const now = performance.now();
+    if (!forceDom && (now - lastHudDomMs) < 33) return;
+    lastHudDomMs = now;
+
     const autoGain = telem[1] || 1.0;
     autoGainPill.textContent = `auto-level ${autoGain.toFixed(1)}x \u00B7 add to home screen on ios/android`;
 
@@ -3393,7 +3510,11 @@
       const hm = Math.round(telem[43 + i]);
       if (hm >= 0 && hm <= 127) tags.push(`<span class="note-tag harm">\u2726${noteName(hm)}</span>`);
     }
-    notesEl.innerHTML = tags.join('');
+    const html = tags.join('');
+    if (html !== lastNotesHtml) {
+      lastNotesHtml = html;
+      notesEl.innerHTML = html;
+    }
 
     renderChordHero(detectChord(activeMidi), now);
     ksFeedActiveGuitar(activeMidi, activeVels, now);
@@ -3441,6 +3562,7 @@
       echoCancellation: osEchoAssist,
       noiseSuppression: false,
       autoGainControl: false,
+      channelCount: { ideal: 2 },
       latency: { ideal: 0.005 },
     };
     if (deviceId) {
@@ -3457,20 +3579,31 @@
     return await navigator.mediaDevices.getUserMedia({ audio: baseConstraints });
   }
 
+  let audioBusy = false;
+
   async function toggleLive() {
+    if (audioBusy) return;
     if (live) {
       stopMic();
       worklet?.port.postMessage({ type: 'panic' });
       setStatus('off', 'stopped');
       return;
     }
+    audioBusy = true;
     try {
       unlockAudioContextSync();
-      stopDemo();
+      if (demo) {
+        stopDemo();
+        worklet?.port.postMessage({ type: 'panic' });
+      }
       await ensureEngine();
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone capture requires HTTPS on mobile.');
       setStatus('loading', 'opening audio input...');
       micStream = await openMicStream(inputSelect.value);
+      // Critical on iOS Safari: re-resume AudioContext AFTER getUserMedia permission prompt!
+      if (audioCtx && audioCtx.state !== 'running') {
+        await audioCtx.resume();
+      }
       await refreshInputs();
 
       const activeTrack = micStream.getAudioTracks()[0];
@@ -3491,24 +3624,32 @@
     } catch (err) {
       stopMic();
       setStatus('error', err.message || 'microphone permission denied');
+    } finally {
+      audioBusy = false;
     }
   }
 
   async function toggleDemo() {
+    if (audioBusy) return;
     if (demo) {
       stopDemo();
       worklet?.port.postMessage({ type: 'panic' });
       setStatus('off', 'stopped');
       return;
     }
+    audioBusy = true;
     try {
       unlockAudioContextSync();
-      stopMic();
+      if (live) {
+        stopMic();
+        worklet?.port.postMessage({ type: 'panic' });
+      }
       await ensureEngine();
       setStatus('loading', 'loading sample guitar...');
       const res = await fetch('demos/chord6_guitar.m4a');
       if (!res.ok) throw new Error('Sample guitar clip failed to load.');
       const buf = await audioCtx.decodeAudioData(await res.arrayBuffer());
+      if (audioCtx.state !== 'running') await audioCtx.resume();
       demoSrc = audioCtx.createBufferSource();
       demoSrc.buffer = buf;
       demoSrc.loop = true;
@@ -3522,6 +3663,8 @@
     } catch (err) {
       stopDemo();
       setStatus('error', err.message || 'failed to play sample');
+    } finally {
+      audioBusy = false;
     }
   }
 
@@ -3613,21 +3756,20 @@
       btnDry.disabled = true;
       btnDry.className = 's-btn locked-safe';
       btnDry.textContent = 'Dry Muted (Safe)';
-      btnAcoustic.classList.add('active');
-      btnAcoustic.textContent = 'Acoustic: On (Safe)';
     } else {
       btnDry.disabled = false;
       btnDry.className = 's-btn' + (dry ? ' active' : '');
       btnDry.textContent = dry ? 'Hear Guitar: On' : 'Hear Guitar: Off';
-      btnAcoustic.classList.toggle('active', acousticProfile);
-      btnAcoustic.textContent = acousticProfile ? 'Acoustic: On' : 'Acoustic: Off';
     }
+    btnAcoustic.classList.toggle('active', acousticProfile);
+    btnAcoustic.textContent = acousticProfile ? 'Acoustic: On' : 'Acoustic: Off';
     worklet?.port.postMessage({ type: 'speakerSafe', value: speakerSafe });
     worklet?.port.postMessage({ type: 'dryThru', value: speakerSafe ? false : dry });
-    updateLiveHud();
+    updateLiveHud(true);
+    scheduleSaveState();
   }
 
-  function applySoundscape(idx) {
+  function applySoundscape(idx, skipSave = false) {
     const i = (idx + SOUNDSCAPES.length) % SOUNDSCAPES.length;
     const sc = SOUNDSCAPES[i];
     if (!sc) return;
@@ -3669,11 +3811,16 @@
     harmState.mix = sc.harm.mix;
     updateHarmonizerUi();
 
+    gateDb = sc.gateDb ?? -64;
+    updateGateUi();
+    worklet?.port.postMessage({ type: 'gateDb', value: gateDb });
+
     acousticProfile = sc.acousticProfile;
     speakerSafe = sc.speakerSafe;
     worklet?.port.postMessage({ type: 'acousticProfile', value: acousticProfile });
     updateSpeakerSafeUi();
     updateMacroLabels();
+    if (!skipSave) scheduleSaveState();
   }
 
   // ---- Retina DPR Canvas Resize ----
@@ -3719,7 +3866,7 @@
   window.addEventListener('resize', resizeAllCanvases);
 
   // ---- 01 / PITCH: PURE, CALM Real-Time Pitch & Chord Screen (ZERO Fake Waves, ZERO Right-Edge Clutter!) ----
-  const MIDI_MIN = 40; // E2 (piano keyboard low bound)
+  const MIDI_MIN = 36; // C2 (covers Drop C & Drop D on Piano!)
   const MIDI_MAX = 88; // E6 (piano keyboard high bound)
   const GRID_NOTES = [
     { m: 40, label: 'E2', strong: true },
@@ -4269,17 +4416,17 @@
   bindDial(dialGain, {
     min: -12, max: 24, step: 0.5, defaultVal: 0,
     getVal: () => gainDb,
-    setVal: (v) => { gainDb = v; updateDialsUi(); worklet?.port.postMessage({ type: 'gainDb', value: gainDb }); },
+    setVal: (v) => { gainDb = v; updateDialsUi(); worklet?.port.postMessage({ type: 'gainDb', value: gainDb }); scheduleSaveState(); },
   });
   bindDial(dialMix, {
     min: 0, max: 100, step: 1, defaultVal: 100,
     getVal: () => synthMacros.mix * 100,
-    setVal: (v) => { markPresetEdited(); synthMacros.mix = v / 100; updateDialsUi(); sendSynthMacros(); },
+    setVal: (v) => { markPresetEdited(); synthMacros.mix = v / 100; updateDialsUi(); sendSynthMacros(); scheduleSaveState(); },
   });
   bindDial(dialHarm, {
     min: 0, max: 100, step: 1, defaultVal: 72,
     getVal: () => harmState.mix * 100,
-    setVal: (v) => { markPresetEdited(); harmState.mix = v / 100; updateDialsUi(); updateHarmonizerUi(); },
+    setVal: (v) => { markPresetEdited(); harmState.mix = v / 100; updateDialsUi(); updateHarmonizerUi(); scheduleSaveState(); },
   });
 
   // ---- Bind 6 True 2-Axis (X + Y) Real-DSP FX Pads ----
@@ -4378,12 +4525,12 @@
   btnSpeakerSafe.onclick = toggleSpeakerSafe;
 
   btnAcoustic.onclick = () => {
-    if (speakerSafe) return;
     markPresetEdited();
     acousticProfile = !acousticProfile;
     btnAcoustic.classList.toggle('active', acousticProfile);
     btnAcoustic.textContent = acousticProfile ? 'Acoustic: On' : 'Acoustic: Off';
     worklet?.port.postMessage({ type: 'acousticProfile', value: acousticProfile });
+    scheduleSaveState();
   };
 
   btnDry.onclick = () => {
@@ -4403,6 +4550,7 @@
     patchMask ^= (Number(b.dataset.bit) | 0);
     updateSynthUi();
     worklet?.port.postMessage({ type: 'patchMask', value: patchMask });
+    scheduleSaveState();
   };
 
   $('intervalRow').onclick = (e) => {
@@ -4415,6 +4563,7 @@
     harmState.customMask = baseMask;
     harmState.mode = baseMask === 0 ? 0 : 8;
     updateHarmonizerUi();
+    scheduleSaveState();
   };
 
   harmPresetSelect.onchange = () => {
@@ -4424,11 +4573,12 @@
     if (mode !== 8 && mode !== 0) harmState.customMask = PRESET_MASKS[mode] || 0;
     else if (mode === 8 && harmState.customMask === 0) harmState.customMask = 8 | 32;
     updateHarmonizerUi();
+    scheduleSaveState();
   };
 
-  keySelect.onchange = () => { markPresetEdited(); harmState.key = Number(keySelect.value) | 0; updateHarmonizerUi(); };
-  scaleSelect.onchange = () => { markPresetEdited(); harmState.scale = Number(scaleSelect.value) | 0; updateHarmonizerUi(); };
-  btnSnap.onclick = () => { harmState.snapToScale = !harmState.snapToScale; updateHarmonizerUi(); };
+  keySelect.onchange = () => { markPresetEdited(); harmState.key = Number(keySelect.value) | 0; updateHarmonizerUi(); scheduleSaveState(); };
+  scaleSelect.onchange = () => { markPresetEdited(); harmState.scale = Number(scaleSelect.value) | 0; updateHarmonizerUi(); scheduleSaveState(); };
+  btnSnap.onclick = () => { harmState.snapToScale = !harmState.snapToScale; updateHarmonizerUi(); scheduleSaveState(); };
 
   $('modeSeg').onclick = (e) => {
     const b = e.target.closest('button[data-studio]');
@@ -4436,6 +4586,7 @@
     studio = Number(b.dataset.studio) ? 1 : 0;
     updateTrackingSegmentsUi();
     worklet?.port.postMessage({ type: 'studio', value: studio });
+    scheduleSaveState();
   };
 
   $('bendSeg').onclick = (e) => {
@@ -4444,6 +4595,7 @@
     bendMode = Number(b.dataset.bend) | 0;
     updateTrackingSegmentsUi();
     worklet?.port.postMessage({ type: 'bendMode', value: bendMode });
+    scheduleSaveState();
   };
 
   $('octSeg').onclick = (e) => {
@@ -4452,6 +4604,7 @@
     octaveShift = Number(b.dataset.oct) | 0;
     updateTrackingSegmentsUi();
     worklet?.port.postMessage({ type: 'octave', value: octaveShift });
+    scheduleSaveState();
   };
 
   $('micModeSeg').onclick = async (e) => {
@@ -4469,12 +4622,88 @@
   };
   inputSelect.onchange = () => onInputSelectionChange(inputSelect.value);
   inputSelectFull.onchange = () => onInputSelectionChange(inputSelectFull.value);
-  midiSelect.onchange = () => { midiOut = midiAccess?.outputs.get(midiSelect.value) || null; };
+  midiSelect.onchange = () => {
+    const nextPort = midiAccess?.outputs.get(midiSelect.value) || null;
+    if (midiOut && midiOut !== nextPort) flushMidiAllNotesOff(midiOut);
+    midiOut = nextPort;
+  };
 
-  // Boot cleanly on Preset 01: 'tape deck tone'
-  applySoundscape(0);
-  updateGateUi();
-  updateTrackingSegmentsUi();
+  // ---- LocalStorage Persistence (Debounced, Safe Fallback) ----
+  const STATE_KEY = 'felt-state-v16';
+  let saveTimer = null;
+  function scheduleSaveState() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(STATE_KEY, JSON.stringify({
+          preset: currentPresetIdx,
+          edited: presetEdited,
+          patchMask,
+          synthMacros,
+          harmState,
+          gainDb,
+          gateDb,
+          speakerSafe,
+          acousticProfile,
+          studio,
+          bendMode,
+          octaveShift,
+        }));
+      } catch (_) {}
+    }, 250);
+  }
+
+  function restoreSavedState() {
+    try {
+      const raw = localStorage.getItem(STATE_KEY);
+      if (!raw) return false;
+      const st = JSON.parse(raw);
+      if (!st || typeof st !== 'object') return false;
+      if (typeof st.preset === 'number') currentPresetIdx = Math.max(0, Math.min(SOUNDSCAPES.length - 1, st.preset | 0));
+      applySoundscape(currentPresetIdx, true);
+      if (st.edited) {
+        presetEdited = true;
+        if (typeof st.patchMask === 'number') patchMask = st.patchMask | 0;
+        if (st.synthMacros && typeof st.synthMacros === 'object') Object.assign(synthMacros, st.synthMacros);
+        if (st.harmState && typeof st.harmState === 'object') Object.assign(harmState, st.harmState);
+        if (typeof st.speakerSafe === 'boolean') speakerSafe = st.speakerSafe;
+        if (typeof st.acousticProfile === 'boolean') acousticProfile = st.acousticProfile;
+      }
+      if (typeof st.gainDb === 'number') gainDb = Math.max(-12, Math.min(24, st.gainDb));
+      if (typeof st.gateDb === 'number') gateDb = Math.max(-75, Math.min(-20, st.gateDb));
+      if (typeof st.studio === 'number') studio = st.studio ? 1 : 0;
+      if (typeof st.bendMode === 'number') bendMode = Math.max(0, Math.min(2, st.bendMode | 0));
+      if (typeof st.octaveShift === 'number') octaveShift = Math.max(-2, Math.min(2, st.octaveShift | 0));
+      padXY.warp    = { x: synthMacros.warp,         y: synthMacros.warpRate };
+      padXY.tone    = { x: synthMacros.tone,         y: synthMacros.res };
+      padXY.shimmer = { x: synthMacros.shimmerColor, y: synthMacros.shimmer };
+      padXY.drive   = { x: synthMacros.driveBias,    y: synthMacros.drive };
+      padXY.delay   = { x: synthMacros.delayTime,    y: synthMacros.delay };
+      padXY.space   = { x: synthMacros.reverbTone,   y: synthMacros.space };
+      updatePresetHeaderUi();
+      updateSynthUi();
+      updateHarmonizerUi();
+      updateSpeakerSafeUi();
+      updateMacroLabels();
+      updateGateUi();
+      updateTrackingSegmentsUi();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Register offline-capable Service Worker for instant mobile/PWA launch
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // Boot cleanly on saved state or Preset 01: 'tape deck tone'
+  if (!restoreSavedState()) {
+    applySoundscape(0, true);
+    updateGateUi();
+    updateTrackingSegmentsUi();
+  }
   resizeAllCanvases();
   refreshInputs();
   initMidi();

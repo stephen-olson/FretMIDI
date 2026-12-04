@@ -59,15 +59,15 @@ ul { padding-left: 20px; }
 li { margin-bottom: 6px; }
 </style></head>
 <body>
-<h1>Welcome to FretMIDI v15 — 3-Brain Parallel Neural Guitar Engine</h1>
-<p>Plug any standard electric or acoustic guitar — or a wireless acoustic mic — straight into your Mac with no hex pickup and no calibration required.</p>
+<h1>Welcome to Felt — Neural Guitar &amp; Vocal Synth Instrument</h1>
+<p>Plug any electric or acoustic guitar, or sing into a mic or wireless transmitter straight into your Mac — no hex pickup and no calibration required.</p>
 <ul>
-  <li><strong>FretMIDI.vst3 &amp; FretMIDI.app</strong> — Installs <code>FretMIDI.vst3</code> to <code>/Library/Audio/Plug-Ins/VST3/</code> (Ableton Live 12 &amp; any VST3 DAW) and <code>FretMIDI.app</code> to <code>/Applications/</code> with 64-sample low-latency auto-config &amp; CoreMIDI MPE output</li>
-  <li><strong>3-Brain Parallel Neural Engine (Zero Extra Latency)</strong> — Runs <code>Titan v15 + Aux-1 + Web</code> simultaneously on Apple Silicon with 72-ch Complex-RLS Kalman Innovation + HexSlotSSM, delivering our Fast Classical &amp; Bluegrass Fingerstyle breakthrough and full 6-Notes-At-Once simultaneous chord tracking</li>
-  <li><strong>60fps Real-Time Multi-Voice Pitch &amp; Harmony Visualizer</strong> — Continuous per-string pitch-bend ribbons, ethereal harmony trails, live chord detection, sweet-spot input meter, and an animated 6-string fretboard</li>
-  <li><strong>Multi-Layer Studio Synth Voices</strong> — Stack any combination of 5 24-voice MPE studio layers (<em>tape</em>, <em>bowed</em>, <em>organ</em>, <em>brass</em>, <em>glass</em>) with Warm Tape Saturation, Stereo Chorus, and Modulated Octave Shimmer Space</li>
+  <li><strong>Felt Standalone &amp; VST3 Plugin</strong> — Installs <code>FretMIDI.vst3</code> to <code>/Library/Audio/Plug-Ins/VST3/</code> (any VST3 DAW) and <code>FretMIDI.app</code> to <code>/Applications/</code> with 64-sample low-latency auto-config &amp; CoreMIDI MPE output</li>
+  <li><strong>Guitar + Vocal Engine (Zero Extra Latency)</strong> — Runs our 3-Brain Parallel Neural Guitar Engine alongside a dedicated low-latency Harmonic-YIN Vocal Mode for expressive singing and humming with sub-cent pitch tracking</li>
+  <li><strong>True 2-Axis Sound Sculpting Pads</strong> — Direct X/Y tactile control across Warp, Filter, Shimmer, Drive, Delay, and Reverb with zero idle clutter and real-time harmonic visuals</li>
+  <li><strong>Multi-Layer Studio Synth Voices</strong> — Stack any combination of 5 24-voice MPE studio layers (<em>tape</em>, <em>bowed</em>, <em>organ</em>, <em>brass</em>, <em>glass</em>) with Warm Tape Saturation, Stereo Chorus, Delay, and Shimmer Space</li>
   <li><strong>Polyphonic In-Key Harmonizer (-12 to +14)</strong> — Zero-latency diatonic &amp; custom interval stacking (<em>Open Fifths</em>, <em>Velvet 9th</em>, <em>Triad</em>, <em>Oct Halo</em>) that follows per-string MPE bends automatically</li>
-  <li><strong>Speaker-Safe Anti-Feedback Acoustic Mic Mode</strong> — Built-in NLMS acoustic bleed cancellation lets you play acoustic guitar or wireless mics alongside live speakers without howling, paired with Zero-Calibration Auto-Leveling</li>
+  <li><strong>Speaker-Safe Acoustic Bleed Cancellation</strong> — Built-in NLMS + spectral-gate bleed cancellation lets you play acoustic guitar or sing next to live speakers without howling or false triggers</li>
 </ul>
 </body>
 </html>
@@ -76,7 +76,7 @@ HTML
 cat > "$STAGE_DIR/distribution.xml" << 'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>FretMIDI v15 (3-Brain Parallel Neural Guitar-to-MIDI, Studio Synths &amp; Harmonizer)</title>
+    <title>Felt — Neural Guitar &amp; Vocal Synth Instrument (Standalone + VST3)</title>
     <welcome file="welcome.html" mime-type="text/html"/>
     <options customize="allow" require-scripts="false" hostArchitectures="arm64"/>
     <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="true"/>
@@ -84,10 +84,10 @@ cat > "$STAGE_DIR/distribution.xml" << 'XML'
         <line choice="choice_vst3"/>
         <line choice="choice_app"/>
     </choices-outline>
-    <choice id="choice_vst3" title="FretMIDI VST3 Plugin" description="VST3 plugin for Ableton Live 12 and compatible macOS DAWs featuring the 3-Brain Parallel Neural Engine, 60fps Pitch &amp; Harmony Visualizer, Polyphonic In-Key Harmonizer, and Speaker-Safe Acoustic Mic mode." selected="true">
+    <choice id="choice_vst3" title="Felt VST3 Plugin" description="VST3 plugin for macOS DAWs featuring the 3-Brain Parallel Neural Guitar Engine, Harmonic-YIN Vocal Mode, True 2-Axis Sound Sculpting Pads, Polyphonic In-Key Harmonizer, and Speaker-Safe Acoustic Bleed Cancellation." selected="true">
         <pkg-ref id="com.fretmidi.vst3"/>
     </choice>
-    <choice id="choice_app" title="FretMIDI Standalone App" description="Standalone macOS app with 64-sample low-latency auto-config, 60fps Pitch &amp; Harmony Visualizer, 24-voice multi-layer studio synth voices (tape, bowed, organ, brass, glass) with Modulated Octave Shimmer Space, Polyphonic In-Key Harmonizer (-12 to +14), Speaker-Safe Anti-Feedback Acoustic Mic mode, and CoreMIDI MPE output." selected="true">
+    <choice id="choice_app" title="Felt Standalone App" description="Standalone macOS app with 64-sample low-latency auto-config, 3-Brain Neural Guitar + Vocal Tracking, True 2-Axis FX Pads, 24-voice multi-layer studio synth voices, Polyphonic In-Key Harmonizer, Speaker-Safe Acoustic Bleed Cancellation, and CoreMIDI MPE output." selected="true">
         <pkg-ref id="com.fretmidi.standalone"/>
     </choice>
     <pkg-ref id="com.fretmidi.vst3" version="15.0.0" onConclusion="none">FretMIDI_VST3.pkg</pkg-ref>

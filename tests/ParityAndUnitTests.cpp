@@ -847,6 +847,7 @@ int main(int argc, char** argv) {
         cfgV7.octaveConfirmFrames = 2;
         cfgV7.subOctOpBypass = 0.78f;
         cfgV7.hexMode = true;
+        cfgV7.hexStringMpe = true;
         smV7.setConfig(cfgV7);
 
         std::array<float, CausalFrontend::N_SEMITONES> f{}, o{};

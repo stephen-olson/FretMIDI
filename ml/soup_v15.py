@@ -64,10 +64,21 @@ def greedy_soup_variant(
     eval_bs = 8 if is_web else 4
 
     model = build_model(arch_version=10, c_fine=cf, c_semi=cs).to(device).eval()
+    import os
+    try:
+        ram_gb = (os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / (1024 ** 3)
+    except Exception:
+        ram_gb = 16.0
+    nw = 0 if ram_gb < 24.0 else min(2, max(0, (os.cpu_count() or 2) - 1))
+    vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if device.type == "cuda" else 32.0
+    bn_bs = (4 if is_web else 2) if vram_gb < 20.0 else (16 if is_web else 12)
+    bn_chunk = 256 if vram_gb < 20.0 else 384
+    if vram_gb < 20.0:
+        eval_bs = 4 if is_web else 2
     loader = make_v15_dataloader(
-        train_pack, batch_size=24 if not is_web else 32, chunk_frames=384,
+        train_pack, batch_size=bn_bs, chunk_frames=bn_chunk,
         seed=2026999, mix_preset="balanced", aug_strength=1.0,
-        num_workers=4, pin_memory=(device.type == "cuda"),
+        num_workers=nw, pin_memory=(device.type == "cuda"),
     )
     it_loader = iter(loader)
 
@@ -124,6 +135,8 @@ def greedy_soup_variant(
                 if best_trial is None or ev_t["comb"] > best_trial[0]:
                     best_trial = (ev_t["comb"], label, blended, ev_t)
                     improved = True
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
         if improved and best_trial is not None:
             best_comb, win_lbl, best_sd, best_ev = best_trial
             soup_sds = [best_sd]

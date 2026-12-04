@@ -88,6 +88,8 @@ public:
     bool isSustainActive() const { return uiSustainActive.load(std::memory_order_relaxed); }
     int getEngineArchVersion() const { return engine.getArchVersion(); }
     bool isVirtualMidiActive() const;
+    int getActiveInputChannels() const { return uiActiveInputChannels.load(std::memory_order_relaxed); }
+    void applyPendingLatencyOnMessageThread();
 
     // Lock-free real-time audio oscilloscope ring buffers (guitar input & wet synth output)
     static constexpr int kScopeSize = 512;
@@ -182,6 +184,7 @@ private:
         std::atomic<float>* scaleRoot{nullptr};
         std::atomic<float>* hexStringMpe{nullptr};
         std::atomic<float>* studioMode{nullptr};
+        std::atomic<float>* inputChannelMode{nullptr};
         std::array<std::atomic<float>*, 6> strMode{};
     } params;
     fretmidi::GuitarMidiEngine engine;
@@ -205,26 +208,32 @@ private:
                fretmidi::GuitarMidiEngine::MAX_OUT_EVENTS> harmEventScratch{};
 
     float smoothedInputGain{1.0f};
+    float inCh0Env{0.0f};
+    float inCh1Env{0.0f};
     bool midiSustainPedalDown{false};
     bool wasPlaying{false};
     bool wasTunerMode{false};
     std::atomic<bool> panicRequested{false};
     std::atomic<bool> tunerMode{false};
+    std::atomic<int> pendingLatencySamples{-1};
+    std::atomic<int> uiActiveInputChannels{2};
 
-    // Zero-allocation fixed-capacity MIDI take recorder
+    // Zero-allocation fixed-capacity full-MPE MIDI take recorder
     struct RecordedMidiEvent {
         uint64_t sampleTime{0};
-        uint8_t type{0};      // 0 = NoteOn, 1 = NoteOff
+        uint8_t type{0};      // 0=NoteOn, 1=NoteOff, 2=PitchBend, 3=CC74, 4=Pressure
         uint8_t channel{1};   // 1..16
-        uint8_t note{60};     // 0..127
-        uint8_t velocity{0};  // 0..127
+        uint16_t data1{60};   // note / cc / 14-bit pitch wheel
+        uint8_t data2{0};     // velocity / value
     };
     std::array<RecordedMidiEvent, kMaxRecordedEvents> recEvents{};
     std::atomic<bool> midiRecording{false};
     std::atomic<bool> recResetRequested{false};
+    std::atomic<uint32_t> recWriteInFlight{0};
     std::atomic<int> recEventCount{0};
     std::atomic<int> recNoteOnCount{0};
     std::atomic<double> recSampleRate{48000.0};
+    std::atomic<double> recHostBpm{120.0};
     uint64_t recSampleCursor{0};
     bool wasMidiRecording{false};
 
