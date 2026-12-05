@@ -1,17 +1,17 @@
-// Felt v16 Offline-Capable Service Worker
+// Felt v18 Offline-Capable Service Worker
 // Caches the app shell, WebAssembly binary, AudioWorklet, icons, and neural weights
 // so Felt launches instantaneously from iOS/Android Home Screen even with airplane mode ON.
-const CACHE_NAME = 'felt-pwa-v16.0';
+const CACHE_NAME = 'felt-pwa-v18.0';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './wasm/fretmidi-worklet.js?v=16.0',
-  './wasm/fretmidi_wasm.js?v=16.0',
-  './wasm/fretmidi_wasm.wasm?v=16.0',
-  './wasm/fretmidi_browser.fmw?v=16.0',
+  './wasm/fretmidi-worklet.js?v=18.0',
+  './wasm/fretmidi_wasm.js?v=18.0',
+  './wasm/fretmidi_wasm.wasm?v=18.0',
+  './wasm/fretmidi_browser.fmw?v=18.0',
 ];
 
 self.addEventListener('install', (event) => {

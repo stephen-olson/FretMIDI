@@ -70,6 +70,23 @@ class EgdbCache:
         else:
             raise ValueError(split)
 
+        n_aligned_fix = 0
+        from dataset_guitartechs import estimate_midi_offset_sec
+
+        def _onset_rms_jump(aud_f32: np.ndarray, nts: List[Dict], shift_s: float = 0.0) -> float:
+            win = int(0.025 * SR)
+            n_s = len(aud_f32)
+            jumps = []
+            for nt in nts:
+                t = float(nt["onset"]) + shift_s
+                i0 = int(round(t * SR))
+                if i0 < win or i0 + win >= n_s:
+                    continue
+                pre = float(np.sqrt(np.mean(aud_f32[i0 - win : i0] ** 2) + 1e-10))
+                post = float(np.sqrt(np.mean(aud_f32[i0 : i0 + win] ** 2) + 1e-10))
+                jumps.append(max(0.0, post - pre))
+            return float(np.mean(jumps)) if jumps else 0.0
+
         for jp in sorted(lbl_dir.glob("*.json"), key=lambda p: int(p.stem) if p.stem.isdigit() else 9999):
             if not jp.stem.isdigit():
                 continue
@@ -84,6 +101,23 @@ class EgdbCache:
             notes = rec.get("notes", [])
             if not notes:
                 continue
+            # Waveform-verified alignment rescue ONLY on split == "train" (never touches val or test!)
+            if split == "train":
+                wp_di = egdb_dir / "audio_DI_22k" / f"{cid}.wav"
+                if wp_di.exists():
+                    aud_di = _load_wav_int16(wp_di).astype(np.float32) / 32768.0
+                    sh, z = estimate_midi_offset_sec(aud_di, notes, sr=SR, max_shift_sec=0.15)
+                    if z >= 4.8 and 0.018 <= abs(sh) <= 0.145:
+                        j_before = _onset_rms_jump(aud_di, notes, 0.0)
+                        j_after = _onset_rms_jump(aud_di, notes, sh)
+                        if j_after > j_before * 1.15 and j_after > 0.004:
+                            dur_di = len(aud_di) / float(SR)
+                            notes = [
+                                dict(nt, onset=max(0.0, float(nt["onset"]) + sh), offset=min(dur_di, max(0.01, float(nt["offset"]) + sh)))
+                                for nt in notes
+                                if float(nt["offset"]) + sh > 0.01 and float(nt["onset"]) + sh < dur_di - 0.01
+                            ]
+                            n_aligned_fix += 1
             has_vel_dyn = len({round(float(n.get("velocity", 0.5)), 2) for n in notes}) >= 4
             for ptag, sub in packs:
                 wp = egdb_dir / sub / f"{cid}.wav"
@@ -104,7 +138,8 @@ class EgdbCache:
                     "is_electric": True,
                 })
         n_notes = sum(len(it["notes"]) for it in self.items)
-        print(f"EGDB [{split:5s}]: {len(self.items)} tracks ({n_notes:,} aligned notes, exact 6-string tagged!)", flush=True)
+        fix_str = f", fixed {n_aligned_fix} misaligned train clips" if n_aligned_fix else ""
+        print(f"EGDB [{split:5s}]: {len(self.items)} tracks ({n_notes:,} aligned notes, exact 6-string tagged!{fix_str})", flush=True)
 
 
 class GapsCache:
@@ -222,8 +257,8 @@ def sample_compact_real_chunk(
     valid_vel = bool(item.get("valid_vel", False))
 
     shift_st = 0
-    if pitch_shift_aug and rng.random() < 0.28:
-        shift_st = int(rng.choice([-3, -2, -1, -1, 1, 1, 2, 3]))
+    if pitch_shift_aug and rng.random() < 0.30:
+        shift_st = int(rng.choice([-4, -3, -2, -1, -1, 1, 1, 2, 3]))
     rate = 2.0 ** (shift_st / 12.0)
     src_needed = int(math.ceil(chunk_samples * rate)) + 4
 

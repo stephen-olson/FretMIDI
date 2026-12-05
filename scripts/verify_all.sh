@@ -127,7 +127,7 @@ python3 ml/eval_cpp.py
 
 echo ""
 echo "======================================================================"
-echo "7/7  Browser WebAssembly Load & 23 _fm_* Exports Check (Node)"
+echo "7/7  Browser WebAssembly Load & 32 _fm_* Exports Check (Node)"
 echo "======================================================================"
 if command -v node >/dev/null 2>&1; then
   node --input-type=module - <<'JS'
@@ -171,6 +171,12 @@ const expectedExports = [
   '_fm_set_synth_res',
   '_fm_set_synth_xy2',
   '_fm_set_harmonizer',
+  '_fm_set_vocal_mode',
+  '_fm_set_mono_mode',
+  '_fm_set_hold',
+  '_fm_set_sensitivity',
+  '_fm_set_tuner_mode',
+  '_fm_set_vel_press_mode',
   '_fm_set_speaker_safe',
   '_fm_set_acoustic_profile',
   '_fm_set_studio',

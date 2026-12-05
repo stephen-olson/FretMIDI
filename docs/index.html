@@ -146,8 +146,60 @@
   .brand-lock {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 9px;
     user-select: none;
+  }
+  .mode-switch {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+    height: 28px;
+    background: var(--screen);
+    margin-left: 2px;
+  }
+  .mode-switch button {
+    border: none;
+    border-right: 1px solid var(--hair);
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.64rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 0 9px;
+    cursor: pointer;
+    transition: background 0.1s, color 0.1s;
+  }
+  .mode-switch button:last-child { border-right: none; }
+  .mode-switch button:hover:not(.active) { background: var(--bay); color: var(--ink); }
+  .mode-switch button.active { background: var(--ink); color: var(--chassis); }
+  .preset-idx.vocal { color: var(--cobalt); }
+  .preset-item-hdr {
+    padding: 5px 11px 3px;
+    font-family: var(--mono);
+    font-size: 0.56rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    text-transform: uppercase;
+    border-top: 1px solid var(--hair-soft);
+  }
+  .preset-item-hdr:first-child { border-top: none; }
+  .link-toggle.hold-on { color: var(--iris); font-weight: 600; }
+  .link-toggle.tuner-on { color: var(--vermilion); font-weight: 600; }
+  .sens-wrap { display: flex; align-items: center; gap: 8px; height: 29px; }
+  .sens-range {
+    flex: 1;
+    accent-color: var(--sage);
+    cursor: pointer;
+  }
+  .sens-val {
+    font-family: var(--mono);
+    font-size: 0.64rem;
+    color: var(--ink);
+    min-width: 32px;
+    text-align: right;
   }
   .brand-led {
     width: 8px;
@@ -554,7 +606,7 @@
     line-height: 1;
   }
 
-  /* 1-Tap DJI Mic Selector inside Left Input Bay */
+  /* 1-Tap Wireless/USB Mic Selector inside Left Input Bay */
   .mic-inline {
     display: flex;
     align-items: center;
@@ -1019,7 +1071,7 @@
 
   .interval-row {
     display: grid;
-    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-columns: repeat(10, minmax(0, 1fr));
     border: 1px solid var(--border);
     border-radius: 4px;
     overflow: hidden;
@@ -1032,8 +1084,9 @@
     background: var(--screen);
     color: var(--ink-soft);
     font-family: var(--mono);
-    font-size: 0.66rem;
+    font-size: 0.62rem;
     font-weight: 600;
+    padding: 0 1px;
     cursor: pointer;
     transition: background 0.1s, color 0.1s;
   }
@@ -1319,6 +1372,8 @@
     body { padding: max(8px, env(safe-area-inset-top)) 8px max(14px, env(safe-area-inset-bottom)); }
     .deck-head { padding: 10px 11px; gap: 7px; }
     .wordmark { font-size: 1.32rem; }
+    .mode-switch { height: 26px; }
+    .mode-switch button { padding: 0 7px; font-size: 0.58rem; }
     .unit-code { display: none; }
     .head-actions { gap: 4px; }
     .kbtn { height: 30px; padding: 0 7px; font-size: 0.62rem; }
@@ -1342,10 +1397,10 @@
     .voices-bay, .harm-bay, .lower-right { padding: 11px; }
     .scope-frame { height: 108px; }
     .art-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
-    .interval-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .interval-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     .int-btn { height: 34px; border-bottom: 1px solid var(--hair); }
-    .int-btn:nth-child(4n) { border-right: none; }
-    .int-btn:nth-child(n+5) { border-bottom: none; }
+    .int-btn:nth-child(5n) { border-right: none; }
+    .int-btn:nth-child(n+6) { border-bottom: none; }
     .settings-grid { grid-template-columns: 1fr; }
     .safe-left { min-width: 0; }
   }
@@ -1360,6 +1415,10 @@
       <div class="brand-lock">
         <span class="brand-led" aria-hidden="true"></span>
         <div class="wordmark">Felt</div>
+        <div class="mode-switch" id="inputModeSeg" role="group" aria-label="Input mode">
+          <button type="button" data-vocal="0" class="active" title="Guitar mode: 6-string polyphonic neural MPE engine">guitar</button>
+          <button type="button" data-vocal="1" title="Vocal mode: dedicated singing pitch engine (C2..C6, vibrato-proof, choir harmonies)">vocal</button>
+        </div>
       </div>
 
       <div class="preset-wrap">
@@ -1367,7 +1426,7 @@
           <button type="button" id="btnPrevPreset" class="preset-arrow" aria-label="Previous preset" title="Previous preset">&larr;</button>
           <button type="button" id="btnPresetName" class="preset-btn" aria-haspopup="listbox" aria-expanded="false">
             <span id="presetIdx" class="preset-idx">01</span>
-            <span id="presetTitle" class="preset-title">tape deck tone</span>
+            <span id="presetTitle" class="preset-title">tape deck</span>
           </button>
           <button type="button" id="btnNextPreset" class="preset-arrow" aria-label="Next preset" title="Next preset">&rarr;</button>
         </div>
@@ -1391,7 +1450,7 @@
         <div class="bay-top-row">
           <div class="enc-col">
             <span class="enc-lbl"><i style="background:var(--sage);"></i>input</span>
-            <div id="dialGain" class="dial" role="slider" tabindex="0" aria-label="Input gain" aria-valuemin="-12" aria-valuemax="24" aria-valuenow="0" title="Drag vertically to adjust input trim -12 to +24 dB (double-click to reset)">
+            <div id="dialGain" class="dial" role="slider" tabindex="0" aria-label="Input gain" aria-valuemin="-18" aria-valuemax="24" aria-valuenow="0" title="Drag vertically to adjust input trim -18 to +24 dB (double-click to reset)">
               <svg viewBox="0 0 64 64">
                 <g class="enc-ticks" id="dialGainTicks"></g>
                 <path class="enc-track" id="dialGainTrack" />
@@ -1417,7 +1476,7 @@
               <span class="sweet-lbl">sweet<br>spot</span>
               <div class="vmeter-readouts">
                 <span id="meterDb" class="vmeter-db">-&infin;</span>
-                <span id="gateDbLbl" class="vmeter-gate-db" title="Noise gate threshold">G -64</span>
+                <span id="gateDbLbl" class="vmeter-gate-db" title="Noise gate threshold">G -59</span>
               </div>
             </div>
           </div>
@@ -1435,7 +1494,7 @@
         <div class="screen-frame">
           <canvas id="pitchCanvas"></canvas>
 
-          <div class="screen-idx"><span>PITCH</span></div>
+          <div class="screen-idx"><span id="pitchStamp">PITCH</span></div>
 
           <div class="screen-hud-tr">
             <div id="chordHero" class="chord-badge" aria-live="polite">
@@ -1462,6 +1521,8 @@
             <button type="button" id="fbToggle" class="link-toggle" aria-expanded="false">fret</button>
             <span class="sep-slash">/</span>
             <button type="button" id="btnKeysToggle" class="link-toggle" aria-expanded="false">keys</button>
+            <span class="sep-slash">/</span>
+            <button type="button" id="btnTuner" class="link-toggle" aria-pressed="false" title="Built-in mute chromatic strobe tuner (Guitar E2..E4 or Vocal C2..C6)">tuner</button>
           </div>
         </div>
       </div>
@@ -1500,7 +1561,9 @@
         </div>
 
         <div class="bay-foot">
-          <button type="button" id="btnSafeHero" class="link-toggle safe-on" title="Speaker-Safe NLMS anti-feedback (~-46 dB speaker bleed cancellation)">
+          <button type="button" id="btnHold" class="link-toggle" aria-pressed="false" title="Sustain / Hold latch active chord or vocal pad">hold</button>
+          <span class="sep-slash">/</span>
+          <button type="button" id="btnSafeHero" class="link-toggle safe-on" title="Speaker-Safe AEC v2 anti-feedback (up to 55 dB speaker bleed cancellation)">
             <span class="safe-pip" aria-hidden="true"></span><span id="safeHeroLbl">speaker-safe</span>
           </button>
           <span class="sep-slash">/</span>
@@ -1575,20 +1638,22 @@
               <option value="6">Open Fifths</option>
               <option value="7">Velvet 9th</option>
               <option value="8">Custom</option>
+              <option value="9">Choir Below</option>
+              <option value="10">Close Choir</option>
             </select>
 
             <select id="keySelect" class="inline-sel" aria-label="Musical key">
               <option value="0">C</option>
               <option value="1">C#</option>
               <option value="2">D</option>
-              <option value="3">D#</option>
+              <option value="3">Eb</option>
               <option value="4" selected>E</option>
               <option value="5">F</option>
               <option value="6">F#</option>
               <option value="7">G</option>
-              <option value="8">G#</option>
+              <option value="8">Ab</option>
               <option value="9">A</option>
-              <option value="10">A#</option>
+              <option value="10">Bb</option>
               <option value="11">B</option>
             </select>
 
@@ -1608,7 +1673,9 @@
           <div class="interval-row" id="intervalRow" role="group" aria-label="Harmony intervals">
             <button type="button" class="int-btn" data-bit="1">-12</button>
             <button type="button" class="int-btn" data-bit="2">-7</button>
+            <button type="button" class="int-btn" data-bit="512">-6</button>
             <button type="button" class="int-btn" data-bit="4">-5</button>
+            <button type="button" class="int-btn" data-bit="256">-3</button>
             <button type="button" class="int-btn" data-bit="8">+3</button>
             <button type="button" class="int-btn" data-bit="16">+5</button>
             <button type="button" class="int-btn" data-bit="32">+7</button>
@@ -1692,7 +1759,7 @@
             <span id="safeBtnLbl">Speaker-Safe: Off</span>
           </button>
           <div class="safe-desc">
-            Acoustic / mic beside a speaker: mutes dry monitor &amp; cancels up to 45 dB of speaker synth bleed in WebAssembly before neural tracking.
+            Acoustic / mic beside a speaker: mutes dry monitor &amp; cancels up to 55 dB of speaker synth bleed (stereo NLMS + 4-band Wiener) before tracking.
           </div>
         </div>
         <div class="erle-box">
@@ -1721,10 +1788,26 @@
         </div>
 
         <div class="s-field">
-          <label>tracking mode</label>
+          <label>tracking latency</label>
           <div class="seg" id="modeSeg">
             <button type="button" data-studio="0" class="active">Live 0ms</button>
             <button type="button" data-studio="1">Studio</button>
+          </div>
+        </div>
+
+        <div class="s-field">
+          <label>play mode</label>
+          <div class="seg" id="polySeg">
+            <button type="button" data-mono="0" class="active">Poly (6)</button>
+            <button type="button" data-mono="1">Mono Lead</button>
+          </div>
+        </div>
+
+        <div class="s-field">
+          <label for="sensRange">note sensitivity</label>
+          <div class="sens-wrap">
+            <input type="range" id="sensRange" class="sens-range" min="0" max="100" step="1" value="50" />
+            <span id="sensVal" class="sens-val">50%</span>
           </div>
         </div>
 
@@ -1787,12 +1870,19 @@
 (() => {
   'use strict';
 
-  const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const NOTE_NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
   const STRING_LABELS = ['E2', 'A2', 'D3', 'G3', 'B3', 'E4'];
   const STRING_OPEN = [40, 45, 50, 55, 59, 64];
+  const VOCAL_OCT_NOTES = [
+    { m: 36, label: 'C2' },
+    { m: 48, label: 'C3' },
+    { m: 60, label: 'C4' },
+    { m: 72, label: 'C5' },
+    { m: 84, label: 'C6' },
+  ];
   const SCALE_SHORT = ['maj', 'min', 'lyd', 'dor', 'mix', 'pent+', 'pent-'];
 
-  // Exact preset -> interval bitmask mirror of MidiHarmonizer::presetToIntervals
+  // Exact preset -> interval bitmask mirror of MidiHarmonizer::presetToIntervals (10-bit)
   const PRESET_MASKS = {
     0: 0,
     1: 8,
@@ -1802,6 +1892,8 @@
     5: 8 | 32,
     6: 1 | 32 | 64,
     7: 32 | 128,
+    9: 1 | 4 | 256,       // Choir Below (-12, -5, -3)
+    10: 512 | 256 | 8,    // Close Choir (-6, -3, +3)
   };
   const PRESET_NAMES = {
     0: 'off',
@@ -1813,13 +1905,16 @@
     6: 'open fifths',
     7: 'velvet 9th',
     8: 'custom',
+    9: 'choir below',
+    10: 'close choir',
   };
 
-  // 5 Original Soundscapes (Preset 01 = default 'tape deck tone'; Speaker-Safe ON across all presets!)
+  // 8 Original Soundscapes — 1:1 parity with Felt Mac (6 Guitar + 2 Dedicated Vocal Choir!)
   const SOUNDSCAPES = [
     {
-      label: 'tape deck tone',
+      label: 'tape deck',
       sub: 'warm vintage cassette',
+      vocal: false,
       patchMask: 1, // tape
       macros: {
         space: 0.44, reverbTone: 0.44, shimmer: 0.14, shimmerColor: 0.42,
@@ -1827,38 +1922,38 @@
         mix: 1.00, warp: 0.58, warpRate: 0.38, delay: 0.30, delayTime: 0.45,
       },
       harm: { mode: 0, key: 4, scale: 0, customMask: 0, snapToScale: true, mix: 0.72 },
-      speakerSafe: true,
-      acousticProfile: false,
+      gateDb: -58.5, sensitivity: 0.50, speakerSafe: false, acousticProfile: false,
     },
     {
       label: 'still water',
-      sub: 'clean ambient room',
+      sub: 'bowed chamber strings',
+      vocal: false,
       patchMask: 2, // bowed
       macros: {
-        space: 0.72, reverbTone: 0.54, shimmer: 0.36, shimmerColor: 0.50,
+        space: 0.72, reverbTone: 0.54, shimmer: 0.34, shimmerColor: 0.50,
         tone: 0.72, res: 0.15, drive: 0.18, driveBias: 0.20,
         mix: 1.00, warp: 0.44, warpRate: 0.26, delay: 0.38, delayTime: 0.58,
       },
       harm: { mode: 0, key: 4, scale: 0, customMask: 0, snapToScale: true, mix: 0.72 },
-      speakerSafe: true,
-      acousticProfile: false,
+      gateDb: -58.5, sensitivity: 0.50, speakerSafe: false, acousticProfile: false,
     },
     {
-      label: 'glass cathedral',
-      sub: 'bowed + glass fifths',
-      patchMask: 18, // bowed | glass
+      label: 'warm organ',
+      sub: 'tape + sub drawbar',
+      vocal: false,
+      patchMask: 5, // tape | organ
       macros: {
-        space: 0.86, reverbTone: 0.82, shimmer: 0.78, shimmerColor: 0.82,
-        tone: 0.76, res: 0.22, drive: 0.18, driveBias: 0.35,
-        mix: 1.00, warp: 0.42, warpRate: 0.32, delay: 0.46, delayTime: 0.65,
+        space: 0.52, reverbTone: 0.46, shimmer: 0.12, shimmerColor: 0.40,
+        tone: 0.68, res: 0.16, drive: 0.38, driveBias: 0.22,
+        mix: 1.00, warp: 0.40, warpRate: 0.34, delay: 0.22, delayTime: 0.42,
       },
-      harm: { mode: 6, key: 4, scale: 0, customMask: 97, snapToScale: true, mix: 0.78 },
-      speakerSafe: true,
-      acousticProfile: false,
+      harm: { mode: 0, key: 4, scale: 0, customMask: 0, snapToScale: true, mix: 0.72 },
+      gateDb: -58.5, sensitivity: 0.50, speakerSafe: false, acousticProfile: false,
     },
     {
       label: 'velvet ninth',
       sub: 'tape + glass ninth',
+      vocal: false,
       patchMask: 17, // tape | glass
       macros: {
         space: 0.72, reverbTone: 0.56, shimmer: 0.62, shimmerColor: 0.64,
@@ -1866,22 +1961,59 @@
         mix: 1.00, warp: 0.52, warpRate: 0.44, delay: 0.42, delayTime: 0.50,
       },
       harm: { mode: 7, key: 4, scale: 0, customMask: 160, snapToScale: true, mix: 0.74 },
-      speakerSafe: true,
-      acousticProfile: false,
+      gateDb: -58.5, sensitivity: 0.50, speakerSafe: false, acousticProfile: false,
+    },
+    {
+      label: 'brass horizon',
+      sub: 'organ + brass fifth',
+      vocal: false,
+      patchMask: 12, // organ | brass
+      macros: {
+        space: 0.78, reverbTone: 0.58, shimmer: 0.42, shimmerColor: 0.58,
+        tone: 0.66, res: 0.28, drive: 0.34, driveBias: 0.36,
+        mix: 1.00, warp: 0.48, warpRate: 0.30, delay: 0.36, delayTime: 0.52,
+      },
+      harm: { mode: 4, key: 4, scale: 0, customMask: 96, snapToScale: true, mix: 0.72 },
+      gateDb: -58.5, sensitivity: 0.50, speakerSafe: false, acousticProfile: false,
     },
     {
       label: 'open air',
       sub: 'speaker-safe acoustic',
+      vocal: false,
       patchMask: 3, // tape | bowed
       macros: {
-        space: 0.56, reverbTone: 0.52, shimmer: 0.42, shimmerColor: 0.48,
-        tone: 0.66, res: 0.14, drive: 0.24, driveBias: 0.32,
-        mix: 0.85, warp: 0.30, warpRate: 0.30, delay: 0.24, delayTime: 0.38,
+        space: 0.58, reverbTone: 0.52, shimmer: 0.42, shimmerColor: 0.48,
+        tone: 0.68, res: 0.14, drive: 0.22, driveBias: 0.30,
+        mix: 0.88, warp: 0.30, warpRate: 0.30, delay: 0.24, delayTime: 0.38,
       },
       harm: { mode: 3, key: 4, scale: 0, customMask: 64, snapToScale: true, mix: 0.58 },
-      gateDb: -58,
-      speakerSafe: true,
-      acousticProfile: true,
+      gateDb: -58, sensitivity: 0.50, speakerSafe: true, acousticProfile: true,
+    },
+    {
+      label: 'vocal choir',
+      sub: 'singing choir below',
+      vocal: true,
+      patchMask: 20, // organ | glass
+      macros: {
+        space: 0.70, reverbTone: 0.62, shimmer: 0.34, shimmerColor: 0.52,
+        tone: 0.78, res: 0.12, drive: 0.16, driveBias: 0.18,
+        mix: 0.94, warp: 0.38, warpRate: 0.28, delay: 0.26, delayTime: 0.46,
+      },
+      harm: { mode: 9, key: 4, scale: 0, customMask: 261, snapToScale: true, mix: 0.80 },
+      gateDb: -54, sensitivity: 0.55, speakerSafe: true, acousticProfile: true,
+    },
+    {
+      label: 'vocal bloom',
+      sub: 'close vocal harmony',
+      vocal: true,
+      patchMask: 18, // bowed | glass
+      macros: {
+        space: 0.82, reverbTone: 0.70, shimmer: 0.56, shimmerColor: 0.66,
+        tone: 0.74, res: 0.14, drive: 0.14, driveBias: 0.20,
+        mix: 0.96, warp: 0.44, warpRate: 0.30, delay: 0.34, delayTime: 0.54,
+      },
+      harm: { mode: 10, key: 4, scale: 0, customMask: 776, snapToScale: true, mix: 0.78 },
+      gateDb: -54, sensitivity: 0.55, speakerSafe: true, acousticProfile: true,
     },
   ];
 
@@ -1917,6 +2049,11 @@
   const pianoDrawer = $('pianoDrawer');
   const fbToggle = $('fbToggle');
   const fbSection = $('fbSection');
+  const btnTuner = $('btnTuner');
+  const btnHold = $('btnHold');
+  const pitchStamp = $('pitchStamp');
+  const sensRange = $('sensRange');
+  const sensVal = $('sensVal');
 
   const dot = $('dot');
   const statusEl = $('status');
@@ -2021,10 +2158,15 @@
   let live = false;
   let demo = false;
   let dry = false;
+  let vocalMode = false;
+  let monoMode = false;
+  let holdActive = false;
+  let tunerMode = false;
+  let sensitivity = 0.50;
   let studio = 0;
   let bendMode = 2; // MPE
   let octaveShift = 0;
-  let speakerSafe = true;
+  let speakerSafe = false;
   let acousticProfile = false;
   let osEchoAssist = false;
   let patchMask = 1; // tape
@@ -2065,12 +2207,12 @@
   };
 
   let gainDb = 0;
-  let gateDb = -64;
+  let gateDb = -58.5;
   let currentPresetIdx = 0;
   let presetEdited = false;
 
-  // Live 56-float telemetry buffer from WASM
-  let telem = new Float32Array(56);
+  // Live 60-float telemetry buffer from WASM ([56..59] = tuner state)
+  let telem = new Float32Array(60);
   for (let k = 0; k < 6; ++k) { telem[10 + k] = -1; telem[16 + k] = -1; }
   for (let k = 0; k < 12; ++k) { telem[43 + k] = -1; }
 
@@ -2227,7 +2369,7 @@
   }
 
   function updateDialsUi() {
-    renderDialSvg('dialGain', (gainDb + 12) / 36, 12 / 36);
+    renderDialSvg('dialGain', (gainDb + 18) / 42, 18 / 42);
     dialGainVal.textContent = (gainDb > 0 ? '+' : '') + gainDb.toFixed(1) + ' dB';
 
     renderDialSvg('dialMix', synthMacros.mix, null);
@@ -2911,9 +3053,22 @@
     drawArtSpace();
   }
 
+  function clearPitchHistory() {
+    for (let i = 0; i < HIST_LEN; ++i) {
+      for (let k = 0; k < 6; ++k) pitchHist[i].voices[k].active = false;
+      pitchHist[i].harm.length = 0;
+    }
+  }
+
   function updateTrackingSegmentsUi() {
+    $('inputModeSeg').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', (Number(b.dataset.vocal) !== 0) === vocalMode);
+    });
     $('modeSeg').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', (Number(b.dataset.studio) ? 1 : 0) === studio);
+    });
+    $('polySeg').querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', (Number(b.dataset.mono) !== 0) === (monoMode || vocalMode));
     });
     $('bendSeg').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', (Number(b.dataset.bend) | 0) === bendMode);
@@ -2921,6 +3076,15 @@
     $('octSeg').querySelectorAll('button').forEach((b) => {
       b.classList.toggle('active', (Number(b.dataset.oct) | 0) === octaveShift);
     });
+    const sensPct = Math.round(sensitivity * 100);
+    sensRange.value = String(sensPct);
+    sensVal.textContent = sensPct + '%';
+    btnHold.classList.toggle('hold-on', holdActive);
+    btnHold.setAttribute('aria-pressed', String(holdActive));
+    btnTuner.classList.toggle('tuner-on', tunerMode);
+    btnTuner.textContent = tunerMode ? 'tuning' : 'tuner';
+    btnTuner.setAttribute('aria-pressed', String(tunerMode));
+    pitchStamp.textContent = tunerMode ? 'TUNER' : (vocalMode ? 'VOCAL PITCH' : 'PITCH');
   }
 
   // ---- Extended Jazz / Neo-Soul Chord Recognition ----
@@ -3357,9 +3521,14 @@
     } catch (_) {}
   }
 
-  // ---- Worklet Parameter Sync (Includes warp & delay!) ----
+  // ---- Worklet Parameter Sync (Full v17 Mac Parity!) ----
   function syncAllParams() {
     if (!worklet) return;
+    worklet.port.postMessage({ type: 'vocalMode', value: vocalMode });
+    worklet.port.postMessage({ type: 'monoMode', value: monoMode || vocalMode });
+    worklet.port.postMessage({ type: 'hold', value: holdActive });
+    worklet.port.postMessage({ type: 'sensitivity', value: sensitivity });
+    worklet.port.postMessage({ type: 'tunerMode', value: tunerMode });
     worklet.port.postMessage({ type: 'patchMask', value: patchMask });
     worklet.port.postMessage({ type: 'synthMacros', ...synthMacros });
     worklet.port.postMessage({ type: 'harmonizer', ...harmState });
@@ -3402,8 +3571,8 @@
     setStatus('loading', 'loading wasm engine...');
     if (!wasmBuf || !weightsBuf) {
       const [w, m] = await Promise.all([
-        fetch('wasm/fretmidi_wasm.wasm?v=16.0'),
-        fetch('wasm/fretmidi_browser.fmw?v=16.0'),
+        fetch('wasm/fretmidi_wasm.wasm?v=18.0'),
+        fetch('wasm/fretmidi_browser.fmw?v=18.0'),
       ]);
       if (!w.ok || !m.ok) throw new Error('Engine files failed to load.');
       [wasmBuf, weightsBuf] = await Promise.all([w.arrayBuffer(), m.arrayBuffer()]);
@@ -3411,7 +3580,7 @@
     if (!audioCtx.audioWorklet) throw new Error('AudioWorklet requires HTTPS (or localhost).');
 
     if (!workletModuleLoaded) {
-      await audioCtx.audioWorklet.addModule('wasm/fretmidi-worklet.js?v=16.0');
+      await audioCtx.audioWorklet.addModule('wasm/fretmidi-worklet.js?v=18.0');
       workletModuleLoaded = true;
     }
 
@@ -3516,18 +3685,28 @@
       notesEl.innerHTML = html;
     }
 
-    renderChordHero(detectChord(activeMidi), now);
+    const chordObj = detectChord(activeMidi);
+    if (!tunerMode && !chordObj && vocalMode && activeMidi.length === 1) {
+      let bendCts = 0;
+      for (let k = 0; k < 6; ++k) {
+        if (telem[4 + k] > 0.5) { bendCts = Math.round((telem[22 + k] || 0) * 100); break; }
+      }
+      const sign = bendCts >= 0 ? '+' : '';
+      renderChordHero({ name: noteName(activeMidi[0]), label: `${sign}${bendCts} ct` }, now);
+    } else {
+      renderChordHero(tunerMode ? null : chordObj, now);
+    }
     ksFeedActiveGuitar(activeMidi, activeVels, now);
 
     const erleDb = Math.max(0, telem[40] || 0);
     const delayLocked = (telem[41] || 0) > 0.5;
     if (speakerSafe) {
-      erleFill.style.width = Math.min(100, (erleDb / 46) * 100).toFixed(1) + '%';
-      if (delayLocked) {
+      erleFill.style.width = Math.min(100, (erleDb / 55) * 100).toFixed(1) + '%';
+      if (delayLocked && erleDb >= 1.5) {
         erleVal.textContent = `ERLE -${erleDb.toFixed(1)} dB`;
         safeHeroLbl.textContent = `safe -${Math.round(erleDb)}dB`;
       } else {
-        erleVal.textContent = 'NLMS armed';
+        erleVal.textContent = 'AEC v2 armed';
         safeHeroLbl.textContent = 'speaker-safe';
       }
     } else {
@@ -3671,7 +3850,15 @@
   // ---- Preset Bar & UI Sync Helpers ----
   function renderPresetMenu() {
     presetMenu.innerHTML = '';
+    const addHdr = (txt) => {
+      const h = document.createElement('div');
+      h.className = 'preset-item-hdr';
+      h.textContent = txt;
+      presetMenu.appendChild(h);
+    };
     SOUNDSCAPES.forEach((sc, idx) => {
+      if (idx === 0) addHdr('Guitar');
+      if (idx === 6) addHdr('Vocal');
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'preset-item' + (!presetEdited && idx === currentPresetIdx ? ' active' : '');
@@ -3690,6 +3877,7 @@
   function updatePresetHeaderUi() {
     const sc = SOUNDSCAPES[currentPresetIdx] || SOUNDSCAPES[0];
     presetIdxEl.textContent = String(currentPresetIdx + 1).padStart(2, '0');
+    presetIdxEl.classList.toggle('vocal', !!sc.vocal);
     presetTitleEl.textContent = sc.label;
     btnPresetName.classList.toggle('edited', presetEdited);
     renderPresetMenu();
@@ -3811,6 +3999,15 @@
     harmState.mix = sc.harm.mix;
     updateHarmonizerUi();
 
+    const prevVocal = vocalMode;
+    vocalMode = !!sc.vocal;
+    monoMode = vocalMode;
+    if (prevVocal !== vocalMode) clearPitchHistory();
+    sensitivity = sc.sensitivity ?? 0.50;
+    worklet?.port.postMessage({ type: 'vocalMode', value: vocalMode });
+    worklet?.port.postMessage({ type: 'monoMode', value: monoMode });
+    worklet?.port.postMessage({ type: 'sensitivity', value: sensitivity });
+
     gateDb = sc.gateDb ?? -64;
     updateGateUi();
     worklet?.port.postMessage({ type: 'gateDb', value: gateDb });
@@ -3819,6 +4016,7 @@
     speakerSafe = sc.speakerSafe;
     worklet?.port.postMessage({ type: 'acousticProfile', value: acousticProfile });
     updateSpeakerSafeUi();
+    updateTrackingSegmentsUi();
     updateMacroLabels();
     if (!skipSave) scheduleSaveState();
   }
@@ -3899,8 +4097,112 @@
     }
   }
 
+  function drawHeroTuner(W, H) {
+    const det = (telem[56] || 0) > 0.5;
+    const freq = telem[57] || 0;
+    const midi = Math.round(telem[58] || 69);
+    const cents = Math.max(-50, Math.min(50, telem[59] || 0));
+    const inTune = det && Math.abs(cents) <= 3.0;
+    const col = !det ? palette.muted : (inTune ? palette.sage : palette.vermilion);
+
+    pitchCtx.clearRect(0, 0, W, H);
+
+    // Subtle header stamp right
+    pitchCtx.font = '600 8.5px "JetBrains Mono", ui-monospace, monospace';
+    pitchCtx.textAlign = 'right';
+    pitchCtx.textBaseline = 'top';
+    pitchCtx.fillStyle = palette.vermilion;
+    pitchCtx.fillText('MIDI MUTED', W - 12, 9);
+
+    const cx = W * 0.5;
+    pitchCtx.textAlign = 'center';
+    pitchCtx.textBaseline = 'middle';
+    pitchCtx.font = '700 32px "Space Grotesk", "Inter", sans-serif';
+    pitchCtx.fillStyle = det ? (inTune ? palette.sage : palette.ink) : hexAlpha(palette.muted, 0.48);
+    pitchCtx.fillText(det ? noteName(midi) : '--', cx, H * 0.30);
+
+    pitchCtx.font = det ? '600 9.5px "JetBrains Mono", ui-monospace, monospace' : '400 11px "Inter", sans-serif';
+    pitchCtx.fillStyle = det ? col : hexAlpha(palette.muted, 0.78);
+    const subTxt = det
+      ? `${freq.toFixed(1)} HZ  ${inTune ? 'IN TUNE' : (cents >= 0 ? '+' : '') + cents.toFixed(1) + ' CT'}`
+      : (vocalMode ? 'sing a steady note...' : 'pluck any open string...');
+    pitchCtx.fillText(subTxt, cx, H * 0.49);
+
+    // Horizontal cents strobe bar (-50 .. +50 ct)
+    const sx0 = 28, sx1 = W - 28, sw = Math.max(60, sx1 - sx0), smid = (sx0 + sx1) * 0.5;
+    const sy = H * 0.65;
+    const sweetHalf = (3.5 / 50) * (sw * 0.5);
+    pitchCtx.fillStyle = hexAlpha(palette.sage, inTune ? 0.28 : 0.16);
+    pitchCtx.fillRect(smid - sweetHalf, sy - 6, sweetHalf * 2, 12);
+
+    pitchCtx.strokeStyle = palette.border;
+    pitchCtx.lineWidth = 1;
+    pitchCtx.beginPath();
+    pitchCtx.moveTo(sx0, sy);
+    pitchCtx.lineTo(sx1, sy);
+    pitchCtx.stroke();
+
+    for (const tv of [-50, -25, -10, 0, 10, 25, 50]) {
+      const tx = smid + (tv / 50) * (sw * 0.5);
+      pitchCtx.strokeStyle = tv === 0 ? palette.sage : hexAlpha(palette.muted, 0.55);
+      pitchCtx.lineWidth = tv === 0 ? 1.5 : 0.9;
+      pitchCtx.beginPath();
+      pitchCtx.moveTo(tx, sy - (tv === 0 ? 6 : 3.5));
+      pitchCtx.lineTo(tx, sy + (tv === 0 ? 6 : 3.5));
+      pitchCtx.stroke();
+    }
+
+    if (det) {
+      const nx = smid + (cents / 50) * (sw * 0.5);
+      pitchCtx.fillStyle = col;
+      pitchCtx.beginPath();
+      pitchCtx.moveTo(nx, sy - 7.5);
+      pitchCtx.lineTo(nx + 4.5, sy);
+      pitchCtx.lineTo(nx, sy + 7.5);
+      pitchCtx.lineTo(nx - 4.5, sy);
+      pitchCtx.closePath();
+      pitchCtx.fill();
+    }
+
+    // Adaptive bottom reference row: 5 vocal octaves (C2..C6) or 6 open strings (E2..E4)
+    const items = vocalMode ? VOCAL_OCT_NOTES.map((v) => v.label) : STRING_LABELS;
+    let activeIdx = -1;
+    if (det) {
+      if (vocalMode) {
+        activeIdx = Math.max(0, Math.min(4, Math.floor((midi - 36) / 12)));
+      } else {
+        let bestD = 99;
+        STRING_OPEN.forEach((sm, idx) => {
+          const d = Math.abs(midi - sm);
+          if (d < bestD) { bestD = d; activeIdx = idx; }
+        });
+        if (bestD > 2) activeIdx = -1;
+      }
+    }
+    const cellW = Math.min(48, Math.floor((W - 40) / items.length));
+    const rowX = Math.round(cx - (items.length * cellW) * 0.5);
+    const rowY = Math.round(H - 25);
+    pitchCtx.font = '600 8.5px "JetBrains Mono", ui-monospace, monospace';
+    items.forEach((lbl, idx) => {
+      const x = rowX + idx * cellW;
+      const isT = idx === activeIdx;
+      pitchCtx.fillStyle = isT ? (inTune ? palette.sage : palette.ink) : palette.screen;
+      pitchCtx.fillRect(x, rowY, cellW, 18);
+      pitchCtx.strokeStyle = palette.border;
+      pitchCtx.lineWidth = 0.85;
+      pitchCtx.strokeRect(x + 0.5, rowY + 0.5, cellW - 0.5, 17);
+      pitchCtx.fillStyle = isT ? palette.screen : palette.muted;
+      pitchCtx.fillText(lbl, x + cellW * 0.5, rowY + 9.5);
+    });
+  }
+
   function drawHeroPitch() {
     const W = pitchW, H = pitchH;
+    if (tunerMode) {
+      drawHeroTuner(W, H);
+      return;
+    }
+
     const padL = 28, padR = 14, padT = 24, padB = 14;
     const plotW = Math.max(40, W - padL - padR);
     const plotH = Math.max(40, H - padT - padB);
@@ -3909,8 +4211,18 @@
     const e4TopY = padT + plotH * 0.14;
     const e2BotY = padT + plotH;
     const strSpan = (e2BotY - e4TopY) / 5;
+    const vocSpan = (e2BotY - e4TopY) / 4;
 
     const pitchToY = (midi) => {
+      if (vocalMode) {
+        const vLo = 36, vHi = 84;
+        if (midi <= vLo) return Math.min(e2BotY + 6, e2BotY + (vLo - midi) * (vocSpan / 12));
+        if (midi >= vHi) {
+          const nHi = Math.max(0, Math.min(1, (midi - vHi) / 12));
+          return e4TopY - nHi * (e4TopY - 8);
+        }
+        return e2BotY - ((midi - vLo) / (vHi - vLo)) * (e2BotY - e4TopY);
+      }
       const lo = GRID_NOTES[0].m;
       const hi = GRID_NOTES[5].m;
       if (midi <= lo) return Math.min(e2BotY + 6, e2BotY + (lo - midi) * (strSpan / 5));
@@ -3930,13 +4242,15 @@
 
     pitchCtx.clearRect(0, 0, W, H);
 
-    // All 6 open guitar strings evenly spaced across the full screen height
+    // Adaptive evenly spaced reference axis: C2..C6 octaves in Vocal Mode, E2..E4 strings in Guitar Mode
     pitchCtx.font = '500 8.5px "JetBrains Mono", ui-monospace, monospace';
     pitchCtx.textAlign = 'right';
     pitchCtx.textBaseline = 'middle';
-    for (let s = 0; s < GRID_NOTES.length; ++s) {
-      const g = GRID_NOTES[s];
-      const y = Math.round(e2BotY - s * strSpan) + 0.5;
+    const axisList = vocalMode ? VOCAL_OCT_NOTES : GRID_NOTES;
+    const axisSpan = vocalMode ? vocSpan : strSpan;
+    for (let s = 0; s < axisList.length; ++s) {
+      const g = axisList[s];
+      const y = Math.round(e2BotY - s * axisSpan) + 0.5;
       pitchCtx.strokeStyle = palette.hairSoft;
       pitchCtx.lineWidth = 0.85;
       pitchCtx.beginPath();
@@ -3957,6 +4271,7 @@
     pitchCtx.stroke();
 
     const stepX = plotW / (HIST_LEN - 1);
+    let anyActiveDrawn = false;
 
     // 1. Soft Iris Harmonizer Pitch Trails
     const activeHarmSpans = new Map();
@@ -3964,6 +4279,7 @@
       const idx = (histHead - age + HIST_LEN) % HIST_LEN;
       const x = playheadX - age * stepX;
       const hList = pitchHist[idx].harm;
+      if (hList.length > 0) anyActiveDrawn = true;
       const curSet = new Set(hList);
       for (const [m, pts] of activeHarmSpans.entries()) {
         if (!curSet.has(m)) { drawHarmonyTrail(pts, playheadX, plotW); activeHarmSpans.delete(m); }
@@ -3976,13 +4292,14 @@
     }
     for (const pts of activeHarmSpans.values()) drawHarmonyTrail(pts, playheadX, plotW);
 
-    // 2. Live Botanical Field-Sage Guitar Pitch Ribbons
+    // 2. Live Botanical Field-Sage Pitch Ribbons
     for (let k = 0; k < 6; ++k) {
       let seg = [];
       let segVel = 0.7;
 
       const flushSeg = () => {
         if (seg.length < 2) { seg = []; return; }
+        anyActiveDrawn = true;
         const tailA = Math.max(0.08, 1 - (playheadX - seg[0].x) / plotW);
         const headA = Math.max(0.32, 1 - (playheadX - seg[seg.length - 1].x) / plotW);
         const grad = pitchCtx.createLinearGradient(seg[0].x, 0, seg[seg.length - 1].x, 0);
@@ -4018,6 +4335,7 @@
     // 3. Clean Playhead Dots ONLY (Zero redundant right-edge stacked note labels!)
     const curFrame = pitchHist[histHead];
     for (const hm of curFrame.harm) {
+      anyActiveDrawn = true;
       const y = pitchToY(hm);
       pitchCtx.fillStyle = palette.iris;
       pitchCtx.beginPath();
@@ -4027,6 +4345,7 @@
     for (let k = 0; k < 6; ++k) {
       const v = curFrame.voices[k];
       if (!v.active) continue;
+      anyActiveDrawn = true;
       const y = pitchToY(v.pitch);
       pitchCtx.fillStyle = palette.sage;
       pitchCtx.beginPath();
@@ -4036,6 +4355,15 @@
       pitchCtx.beginPath();
       pitchCtx.arc(playheadX, y, 1.3, 0, Math.PI * 2);
       pitchCtx.fill();
+    }
+
+    // Completely calm, still idle state (ZERO fake wiggling!)
+    if (!anyActiveDrawn) {
+      pitchCtx.font = '400 12px "Inter", sans-serif';
+      pitchCtx.textAlign = 'center';
+      pitchCtx.textBaseline = 'middle';
+      pitchCtx.fillStyle = hexAlpha(palette.muted, 0.72);
+      pitchCtx.fillText(vocalMode ? 'sing a note...' : 'play a note...', padL + plotW * 0.5, padT + plotH * 0.5);
     }
   }
 
@@ -4414,7 +4742,7 @@
 
   // ---- Bind 3 Hardware Encoders ----
   bindDial(dialGain, {
-    min: -12, max: 24, step: 0.5, defaultVal: 0,
+    min: -18, max: 24, step: 0.5, defaultVal: 0,
     getVal: () => gainDb,
     setVal: (v) => { gainDb = v; updateDialsUi(); worklet?.port.postMessage({ type: 'gainDb', value: gainDb }); scheduleSaveState(); },
   });
@@ -4580,6 +4908,49 @@
   scaleSelect.onchange = () => { markPresetEdited(); harmState.scale = Number(scaleSelect.value) | 0; updateHarmonizerUi(); scheduleSaveState(); };
   btnSnap.onclick = () => { harmState.snapToScale = !harmState.snapToScale; updateHarmonizerUi(); scheduleSaveState(); };
 
+  $('inputModeSeg').onclick = (e) => {
+    const b = e.target.closest('button[data-vocal]');
+    if (!b) return;
+    const wantVocal = Number(b.dataset.vocal) !== 0;
+    if (wantVocal === vocalMode) return;
+    markPresetEdited();
+    vocalMode = wantVocal;
+    monoMode = wantVocal;
+    clearPitchHistory();
+    worklet?.port.postMessage({ type: 'vocalMode', value: vocalMode });
+    worklet?.port.postMessage({ type: 'monoMode', value: monoMode });
+    updateTrackingSegmentsUi();
+    scheduleSaveState();
+  };
+
+  $('polySeg').onclick = (e) => {
+    const b = e.target.closest('button[data-mono]');
+    if (!b) return;
+    monoMode = Number(b.dataset.mono) !== 0;
+    worklet?.port.postMessage({ type: 'monoMode', value: monoMode || vocalMode });
+    updateTrackingSegmentsUi();
+    scheduleSaveState();
+  };
+
+  sensRange.oninput = () => {
+    sensitivity = Math.max(0, Math.min(1, Number(sensRange.value) / 100));
+    sensVal.textContent = Math.round(sensitivity * 100) + '%';
+    worklet?.port.postMessage({ type: 'sensitivity', value: sensitivity });
+    scheduleSaveState();
+  };
+
+  btnHold.onclick = () => {
+    holdActive = !holdActive;
+    worklet?.port.postMessage({ type: 'hold', value: holdActive });
+    updateTrackingSegmentsUi();
+  };
+
+  btnTuner.onclick = () => {
+    tunerMode = !tunerMode;
+    worklet?.port.postMessage({ type: 'tunerMode', value: tunerMode });
+    updateTrackingSegmentsUi();
+  };
+
   $('modeSeg').onclick = (e) => {
     const b = e.target.closest('button[data-studio]');
     if (!b) return;
@@ -4629,7 +5000,7 @@
   };
 
   // ---- LocalStorage Persistence (Debounced, Safe Fallback) ----
-  const STATE_KEY = 'felt-state-v16';
+  const STATE_KEY = 'felt-state-v18';
   let saveTimer = null;
   function scheduleSaveState() {
     if (saveTimer) clearTimeout(saveTimer);
@@ -4638,6 +5009,9 @@
         localStorage.setItem(STATE_KEY, JSON.stringify({
           preset: currentPresetIdx,
           edited: presetEdited,
+          vocalMode,
+          monoMode,
+          sensitivity,
           patchMask,
           synthMacros,
           harmState,
@@ -4663,13 +5037,16 @@
       applySoundscape(currentPresetIdx, true);
       if (st.edited) {
         presetEdited = true;
+        if (typeof st.vocalMode === 'boolean') vocalMode = st.vocalMode;
+        if (typeof st.monoMode === 'boolean') monoMode = st.monoMode;
         if (typeof st.patchMask === 'number') patchMask = st.patchMask | 0;
         if (st.synthMacros && typeof st.synthMacros === 'object') Object.assign(synthMacros, st.synthMacros);
         if (st.harmState && typeof st.harmState === 'object') Object.assign(harmState, st.harmState);
         if (typeof st.speakerSafe === 'boolean') speakerSafe = st.speakerSafe;
         if (typeof st.acousticProfile === 'boolean') acousticProfile = st.acousticProfile;
       }
-      if (typeof st.gainDb === 'number') gainDb = Math.max(-12, Math.min(24, st.gainDb));
+      if (typeof st.sensitivity === 'number') sensitivity = Math.max(0, Math.min(1, st.sensitivity));
+      if (typeof st.gainDb === 'number') gainDb = Math.max(-18, Math.min(24, st.gainDb));
       if (typeof st.gateDb === 'number') gateDb = Math.max(-75, Math.min(-20, st.gateDb));
       if (typeof st.studio === 'number') studio = st.studio ? 1 : 0;
       if (typeof st.bendMode === 'number') bendMode = Math.max(0, Math.min(2, st.bendMode | 0));

@@ -191,8 +191,11 @@ def sample_human_vocal_chunk(
             "offset": t_cur + dur,
             "midi": midi_p,
             "string": -1,
+            "canonical_string": -1,
             "velocity": vel_norm,
+            "canonical_vel": vel_norm,
             "artic": 0,
+            "artic_cls": 0,
         })
         # Exact continuous pitch contour at hop rate: flat List[Tuple[float, float]] matching build_frame_targets_v7!
         n_hop = max(2, int(round(dur * SR / HOP)))
@@ -351,7 +354,8 @@ def sample_drop_c_and_jazz_chunk(
                 audio[s0:s1] += seg[: s1 - s0]
                 notes.append({
                     "onset": t_on, "offset": min(chunk_sec - 0.02, t_on + dur),
-                    "midi": p, "string": k if k < 3 else -1, "velocity": vel, "artic": 0,
+                    "midi": p, "string": k if k < 3 else -1, "canonical_string": k if k < 3 else -1,
+                    "velocity": vel, "canonical_vel": vel, "artic": 0, "artic_cls": 0,
                 })
             t_cur += dur + float(rng.uniform(0.02, 0.12))
     else:
@@ -388,7 +392,8 @@ def sample_drop_c_and_jazz_chunk(
                 audio[s0:s1] += seg[: s1 - s0]
                 notes.append({
                     "onset": t_on, "offset": min(chunk_sec - 0.02, t_on + dur),
-                    "midi": p, "string": -1, "velocity": vel, "artic": 0,
+                    "midi": p, "string": -1, "canonical_string": -1,
+                    "velocity": vel, "canonical_vel": vel, "artic": 0, "artic_cls": 0,
                 })
             t_cur += dur + float(rng.uniform(0.03, 0.14))
 

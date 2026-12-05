@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #if !defined(__EMSCRIPTEN__)
+#include <chrono>
 #include <thread>
 #if defined(__APPLE__)
 #include <pthread/qos.h>
@@ -202,6 +203,7 @@ public:
 
     void resetYinAssistState() {
         yinRing.fill(0.0f);
+        yinHpfRing.fill(0.0f);
         yinWritePos = 0;
         yinSamplesSeen = 0;
         yinHasPrev = false;
@@ -209,6 +211,22 @@ public:
         yinPrevSemi = -1;
         yinConfirmedSemi = -1;
         yinHoldStreak = 0;
+        vocalHpfZ1 = 0.0f;
+        vocalHpfZ2 = 0.0f;
+        vocalPitchHist.fill(60.0f);
+        vocalPitchHistCount = 0;
+        vocalPitchHistPos = 0;
+        vocalLockedSemi = -1;
+        vocalCandidateSemi = -1;
+        vocalCandidateStreak = 0;
+        vocalCandidateStartMidi = 60.0f;
+        vocalNoteAgeHops = 0;
+        vocalRmsFast = 0.0f;
+        vocalRmsPeak = 0.0f;
+        vocalRmsValley = 0.0f;
+        vocalSyllableArmed = false;
+        vocalUnvoicedStreak = 0;
+        vocalLastVoicedMidi = 60.0f;
     }
 
     void resetMidiStateMachine() {
@@ -456,7 +474,6 @@ public:
             pushYinHop128(hop128);
             leveledRms = rawHopRms;
         }
-        (void)leveledRms;
         const float hopRms = rawHopRms;
         lastRms = hopRms;
         lastBrightness = frontend.getLastBrightness();
@@ -465,10 +482,15 @@ public:
             extractTimbre53x4(featBuf.data(), rawTimbre53x4.data());
         }
 
-        runNeuralHop(hasOffset, hasHexVel, hasArtic, hasDualV14);
-
-        if (curCfg.vocalMelodicAssist) {
-            applyMonophonicYinAssist(hopRms, curCfg, hasOffset);
+        if (curCfg.vocalMode) {
+            // Dedicated Studio Vocal Engine v2: skips heavy guitar CNN brains (<1% CPU, 0 consonant ghosts!)
+            // and runs 80Hz plosive HPF + V/UV sibilant rejector + extended-range vibrato-proof YIN!
+            applyDedicatedVocalTracker(hopRms, curCfg, hasOffset);
+        } else {
+            runNeuralHop(hasOffset, hasHexVel, hasArtic, hasDualV14);
+            if (curCfg.vocalMelodicAssist) {
+                applyMonophonicYinAssist(hopRms, curCfg, hasOffset);
+            }
         }
 
         std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> hopEvs{};
@@ -485,7 +507,8 @@ public:
                 hasTimbre ? rawTimbre53x4.data() : nullptr,
                 hasDualV14 ? reattackProb.data() : nullptr,
                 hasDualV14 ? ageProb.data() : nullptr,
-                nullptr);
+                nullptr,
+                leveledRms);
         } else {
             // Studio Quality Mode (+11.6ms / 2-hop lookahead): zero extra neural CPU!
             auto& slot = studioRing[static_cast<size_t>(studioWritePos)];
@@ -500,6 +523,7 @@ public:
             slot.agep = ageProb;
             slot.timbre53x4 = rawTimbre53x4;
             slot.rms = hopRms;
+            slot.leveledRms = leveledRms;
             slot.brightness = lastBrightness;
             slot.hasOffset = hasOffset;
             slot.hasHexVel = hasHexVel;
@@ -542,18 +566,19 @@ public:
                         opEff[su] = std::max(f0.op[su], 0.88f * o1Safe);
                     }
                     if (f0.hasHexVel) {
-                        // Settled-body Virtual Hex blend over [t-2, t-1, t] weighted by frame confidence!
-                        const float w0 = 0.25f + f0.fp[su];
-                        const float w1 = 0.35f + 1.35f * f1.fp[su];
-                        const float w2 = 0.35f + 1.45f * f2.fp[su];
-                        const float invW = 1.0f / (w0 + w1 + w2);
+                        // v18 Peak-fp Virtual Hex Selection: pick settled-body string probs from argmax_{f0,f1,f2} fp[s]
+                        // (+5.6% real electric DI Hex accuracy vs naive blending!)
+                        const auto& bestF = (f2.fp[su] >= f1.fp[su] && f2.fp[su] >= f0.fp[su])
+                                                ? f2
+                                                : ((f1.fp[su] >= f0.fp[su]) ? f1 : f0);
                         for (int k = 0; k < 6; ++k) {
                             const size_t idxK = su * 6u + static_cast<size_t>(k);
-                            strEff[idxK] = (w0 * f0.strp[idxK] + w1 * f1.strp[idxK] + w2 * f2.strp[idxK]) * invW;
+                            strEff[idxK] = bestF.strp[idxK];
                         }
                     }
                 }
                 const float effRms = std::max(f0.rms, 0.85f * f1.rms);
+                const float effExpRms = std::max(f0.leveledRms, 0.85f * f1.leveledRms);
                 nEv = midiSM.processFrame(
                     fpEff.data(), opEff.data(), f0.cp.data(), effRms,
                     hopEvs.data(), static_cast<int>(hopEvs.size()),
@@ -565,7 +590,8 @@ public:
                     f0.hasTimbre ? f1.timbre53x4.data() : nullptr,
                     f0.hasDualV14 ? f0.reattp.data() : nullptr,
                     f0.hasDualV14 ? f0.agep.data() : nullptr,
-                    f1.hasDualV14 ? f1.reattp.data() : nullptr);
+                    f1.hasDualV14 ? f1.reattp.data() : nullptr,
+                    effExpRms);
             }
         }
         publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
@@ -722,10 +748,11 @@ private:
     CausalFrontend frontend;
     bool autoLevelEnabled{true};
     std::array<float, CausalFrontend::HOP> leveledHop{};
-    // Zero-alloc Causal YIN Monophonic Vocal/Melodic Hybrid Assist (@ 22,050 Hz)
-    static constexpr int kYinRingSize = 1024;
+    // Zero-alloc Causal YIN Monophonic Vocal/Melodic Hybrid Assist + Dedicated Vocal Engine v2 (@ 22,050 Hz)
+    static constexpr int kYinRingSize = 2048;
     static constexpr int kYinRingMask = kYinRingSize - 1;
     std::array<float, kYinRingSize> yinRing{};
+    std::array<float, kYinRingSize> yinHpfRing{};  // 80 Hz Butterworth HPF stream (kills mic plosives p/b/t & hum!)
     int yinWritePos{0};
     int yinSamplesSeen{0};
     bool yinHasPrev{false};
@@ -734,9 +761,40 @@ private:
     int yinConfirmedSemi{-1};
     int yinHoldStreak{0};
 
+    // Dedicated Vocal Mode v2 state (80Hz HPF + 140ms vibrato-center + syllable re-articulation)
+    float vocalHpfZ1{0.0f};
+    float vocalHpfZ2{0.0f};
+    static constexpr int kVocalHistLen = 24;  // 24 hops = 139.3 ms vibrato cycle window
+    std::array<float, kVocalHistLen> vocalPitchHist{};
+    int vocalPitchHistCount{0};
+    int vocalPitchHistPos{0};
+    int vocalLockedSemi{-1};
+    int vocalCandidateSemi{-1};
+    int vocalCandidateStreak{0};
+    float vocalCandidateStartMidi{60.0f};
+    int vocalNoteAgeHops{0};
+    float vocalRmsFast{0.0f};
+    float vocalRmsPeak{0.0f};
+    float vocalRmsValley{0.0f};
+    bool vocalSyllableArmed{false};
+    int vocalUnvoicedStreak{0};
+    float vocalLastVoicedMidi{60.0f};
+
     void pushYinHop128(const float* hop128) {
+        // 80 Hz 2nd-order Butterworth HPF @ 22,050 Hz (Q = 0.7071): kills mic plosives & 50/60Hz mains hum
+        // while keeping E2 (82.4 Hz) intact!
+        static constexpr float b0 =  0.983984f;
+        static constexpr float b1 = -1.967968f;
+        static constexpr float b2 =  0.983984f;
+        static constexpr float a1 = -1.967711f;
+        static constexpr float a2 =  0.968225f;
         for (int i = 0; i < CausalFrontend::HOP; ++i) {
-            yinRing[static_cast<size_t>(yinWritePos)] = hop128[i];
+            const float x = hop128[i];
+            const float y = b0 * x + vocalHpfZ1;
+            vocalHpfZ1 = b1 * x - a1 * y + vocalHpfZ2;
+            vocalHpfZ2 = b2 * x - a2 * y;
+            yinRing[static_cast<size_t>(yinWritePos)] = x;
+            yinHpfRing[static_cast<size_t>(yinWritePos)] = y;
             yinWritePos = (yinWritePos + 1) & kYinRingMask;
         }
         if (yinSamplesSeen < kYinRingSize) yinSamplesSeen += CausalFrontend::HOP;
@@ -790,14 +848,49 @@ private:
     }
 
     void processSingleTunerHop(const float* hop128) {
+        const auto& curCfg = midiSM.getConfig();
+        const float gateThresh = std::max(0.0005f, curCfg.noiseGateRms * 0.70f);
+        float rawHopRms = 0.0f;
+        float leveledRms = 0.0f;
+        pushYinHop128(hop128);
+        if (curCfg.vocalMode) {
+            double s2 = 0.0;
+            for (int i = 0; i < CausalFrontend::HOP; ++i) s2 += static_cast<double>(hop128[i]) * hop128[i];
+            rawHopRms = static_cast<float>(std::sqrt(s2 / static_cast<double>(CausalFrontend::HOP)));
+            lastRms = rawHopRms;
+            if (rawHopRms >= gateThresh && yinSamplesSeen >= 1084) {
+                applyDedicatedVocalTracker(rawHopRms, curCfg, false);
+                if (vocalLockedSemi >= 0 || yinHasPrev) {
+                    const float exactMidi = vocalLastVoicedMidi;
+                    if (tunerHasLock && std::abs(exactMidi - tunerSmoothedMidi) < 0.75f) {
+                        tunerSmoothedMidi += 0.25f * (exactMidi - tunerSmoothedMidi);
+                    } else {
+                        tunerSmoothedMidi = exactMidi;
+                    }
+                    tunerHasLock = true;
+                    tunerHoldFrames = 14;
+                    tunerLastConf = 0.92f;
+                } else if (tunerHoldFrames > 0) {
+                    tunerHoldFrames--;
+                } else {
+                    tunerHasLock = false;
+                    tunerLastConf = 0.0f;
+                }
+            } else if (tunerHoldFrames > 0) {
+                tunerHoldFrames--;
+            } else {
+                tunerHasLock = false;
+                tunerLastConf = 0.0f;
+            }
+            publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
+                                  lastRms, lastBrightness, autoLeveler.getCurrentGain(), currentTunerReading());
+            return;
+        }
         const int inCh = net.getInputChannels();
         const bool hasOffset = net.hasOffsetHead();
         const bool hasHexVel = net.hasHexAndVelHeads();
         const bool hasArtic = net.hasArticHead();
         const bool hasDualV14 = net.hasDualHeadV14();
-        const float gateThresh = std::max(0.0005f, midiSM.getConfig().noiseGateRms * 0.70f);
-        float rawHopRms = 0.0f;
-        float leveledRms = 0.0f;
         if (autoLevelEnabled) {
             autoLeveler.processHop128(hop128, leveledHop.data(), rawHopRms);
             frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
@@ -848,6 +941,360 @@ private:
         }
         publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
                               lastRms, lastBrightness, autoLeveler.getCurrentGain(), currentTunerReading());
+    }
+
+    /**
+     * Studio-Grade Dedicated Vocal Pitch Engine v2 (strictly causal, zero-alloc, <50 us/hop @ 22.05 kHz):
+     *   - Runs ONLY when `cfg.vocalMode == true`; completely bypasses guitar CNN to eliminate consonant/sibilant FPs.
+     *   - Uses 80 Hz Butterworth HPF stream (`yinHpfRing`) to kill mic plosives (p/b/t/d) & 60 Hz hum.
+     *   - Voiced/Unvoiced ZCR + spectral-slope gate rejects unvoiced sibilants (`s/sh/f/t/k/ch`) & breath bursts.
+     *   - Extended YIN (`kW=720` = 32.6 ms, `kTauMin=15` = 1470 Hz / F#6, `kTauMax=356` = 61.9 Hz / B1) with
+     *     octave-continuity Viterbi candidate scoring (eliminates glottal-fry sub-octave & bass octave-up glitches).
+     *   - Vibrato-Proof 140 ms median-center pitch lock: wide 4-8 Hz +/-100ct vibrato modulates smooth MPE PitchBend
+     *     around ONE steady MIDI note (zero chromatic trilling!).
+     *   - Scoop-Proof settlement + RMS-dip repeated-syllable ("la-la-la") re-articulation!
+     */
+    void applyDedicatedVocalTracker(float hopRms, const MidiStateMachine::Config& cfg, bool hasOffset) {
+        frameProb.fill(0.0f);
+        onsetProb.fill(0.0f);
+        fineProb.fill(0.0f);
+        reattackProb.fill(0.0f);
+        if (hasOffset) offsetProb.fill(0.0f);
+
+        constexpr int kW = 720;      // 32.65 ms @ 22,050 Hz (2.68 full cycles of E2 = 82 Hz, 2.13 of C2 = 65 Hz!)
+        constexpr int kTauMin = 15;  // 1470 Hz (F#6 — clean soprano/falsetto headroom well above C6 = 1046 Hz!)
+        constexpr int kTauMax = 356; // 61.94 Hz (covers low bass C2=65.4 Hz, strictly above 60 Hz hum!)
+        constexpr int kN = kW + kTauMax + 8;  // 1084 <= 2048
+
+        auto releaseVocalVoice = [&](bool immediate) {
+            if (vocalLockedSemi >= 0) {
+                if (hasOffset) offsetProb[static_cast<size_t>(vocalLockedSemi)] = immediate ? 0.95f : 0.72f;
+            }
+            vocalLockedSemi = -1;
+            vocalCandidateSemi = -1;
+            vocalCandidateStreak = 0;
+            vocalNoteAgeHops = 0;
+            vocalPitchHistCount = 0;
+            vocalPitchHistPos = 0;
+            vocalRmsPeak = 0.0f;
+            vocalRmsValley = 0.0f;
+            vocalSyllableArmed = false;
+            yinHasPrev = false;
+            yinPrevSemi = -1;
+            yinConfirmedSemi = -1;
+            yinHoldStreak = 0;
+        };
+
+        if (yinSamplesSeen < kN || hopRms < cfg.noiseGateRms * 0.65f) {
+            vocalRmsFast *= 0.80f;
+            if (++vocalUnvoicedStreak >= 2 || hopRms < cfg.releaseGateRms) {
+                releaseVocalVoice(true);
+            } else if (vocalLockedSemi >= 0) {
+                frameProb[static_cast<size_t>(vocalLockedSemi)] = 0.65f;
+            }
+            return;
+        }
+
+        // Copy latest kN HPF samples linearly for branchless stride-1 SIMD YIN + V/UV sibilant check
+        float x[kN];
+        const int startPos = (yinWritePos - kN + kYinRingSize) & kYinRingMask;
+        float mean = 0.0f;
+        for (int i = 0; i < kN; ++i) {
+            const float v = yinHpfRing[static_cast<size_t>((startPos + i) & kYinRingMask)];
+            x[i] = v;
+            mean += v;
+        }
+        mean *= (1.0f / static_cast<float>(kN));
+        for (int i = 0; i < kN; ++i) x[i] -= mean;
+
+        // Fast Voiced/Unvoiced sibilant & breath rejector on latest 256 samples (11.6 ms)
+        constexpr int kVuN = 256;
+        const int vuOff = kN - kVuN;
+        int zc = 0;
+        float eTotal = 1e-12f;
+        float eDiff = 1e-12f;  // first-difference energy emphasizes > 3.5 kHz sibilants (`s/sh/f/t/k`)
+        float prevS = x[vuOff];
+        for (int i = 1; i < kVuN; ++i) {
+            const float cur = x[vuOff + i];
+            if ((cur >= 0.0f) != (prevS >= 0.0f)) ++zc;
+            eTotal += cur * cur;
+            const float d = cur - prevS;
+            eDiff += d * d;
+            prevS = cur;
+        }
+        const float zcr = static_cast<float>(zc) / static_cast<float>(kVuN);
+        const float hfRatio = eDiff / eTotal;  // voiced vowels: 0.02..0.95; sibilants `s/sh/f`: 1.5..3.6!
+        const float hpfRms = std::sqrt(eTotal / static_cast<float>(kVuN));
+
+        // Reject pure low-frequency rumble/plosive or unvoiced sibilant burst immediately!
+        if (hpfRms < cfg.noiseGateRms * 0.65f || zcr > 0.34f || hfRatio > 1.85f) {
+            if (++vocalUnvoicedStreak >= 2) {
+                releaseVocalVoice(true);
+            } else if (vocalLockedSemi >= 0) {
+                // 1-hop micro-bridge across brief consonant transitions
+                frameProb[static_cast<size_t>(vocalLockedSemi)] = 0.58f;
+            }
+            return;
+        }
+
+        // Compute YIN CMND over [1..kTauMax]
+        float cmnd[kTauMax + 2]{};
+        float runSum = 0.0f;
+        const int baseA = kN - kW;
+        for (int tau = 1; tau <= kTauMax; ++tau) {
+            float d = 0.0f;
+            const int baseB = baseA - tau;
+            for (int j = 0; j < kW; ++j) {
+                const float diff = x[baseA + j] - x[baseB + j];
+                d += diff * diff;
+            }
+            runSum += d;
+            cmnd[tau] = (runSum > 1e-12f) ? (d * static_cast<float>(tau) / runSum) : 1.0f;
+        }
+
+        // Octave-Continuity Viterbi Candidate Dip Selection:
+        // Collect all local minima < 0.36 and score each by `cmnd + octaveContinuityPenalty` so glottal fry
+        // (2*T0 sub-octave) and weak-fundamental bass (T0/2 octave-up) NEVER flip octaves spuriously!
+        int bestTau = -1;
+        float bestScore = 10.0f;
+        float bestCmnd = 1.0f;
+        const bool hasRefPitch = (vocalLockedSemi >= 0 || yinHasPrev);
+        const float refMidi = (vocalLockedSemi >= 0) ? vocalLastVoicedMidi : yinPrevMidi;
+
+        for (int tau = kTauMin + 1; tau <= kTauMax - 2; ++tau) {
+            const float v = cmnd[tau];
+            if (v <= cmnd[tau - 1] && v < cmnd[tau + 1] && v < 0.36f) {
+                const float hz = static_cast<float>(CausalFrontend::SR) / static_cast<float>(tau);
+                const float m = 69.0f + 12.0f * std::log2(std::max(20.0f, hz) / 440.0f);
+                // Mild preference for first/higher-frequency true fundamental over sub-harmonic multiples (2*T0..5*T0)
+                float pen = 0.00035f * static_cast<float>(tau);
+                if (hasRefPitch) {
+                    const float dm = std::abs(m - refMidi);
+                    // Penalize sudden octave & sub-harmonic jumps (2*T0=-12, 3*T0=-19, 4*T0=-24, 5*T0=-28 st)
+                    // unless the new pitch's CMND is dramatically cleaner!
+                    const bool isSubHarm =
+                        (std::abs(dm - 12.0f) < 1.5f) || (std::abs(dm - 19.0f) < 1.5f) ||
+                        (std::abs(dm - 24.0f) < 1.5f) || (std::abs(dm - 28.0f) < 1.5f);
+                    if (isSubHarm) {
+                        pen += 0.22f;
+                    } else if (dm > 7.0f) {
+                        pen += 0.08f;
+                    } else if (dm <= 2.5f) {
+                        pen -= 0.03f;  // smooth melodic continuity bonus!
+                    }
+                }
+                const float sc = v + pen;
+                if (sc < bestScore) {
+                    bestScore = sc;
+                    bestTau = tau;
+                    bestCmnd = v;
+                }
+            }
+        }
+        // Fallback: global minimum if no sharp local valley
+        if (bestTau < 0) {
+            for (int tau = kTauMin; tau <= kTauMax - 1; ++tau) {
+                if (cmnd[tau] < bestCmnd) {
+                    bestCmnd = cmnd[tau];
+                    bestTau = tau;
+                }
+            }
+        }
+
+        const float yinConf = 1.0f - bestCmnd;
+        // Breathy-friendly confidence bar: 0.64 to sustain an active vocal voice, 0.70 for fresh entry
+        const float minConf = (vocalLockedSemi >= 0) ? 0.64f : 0.70f;
+        if (bestTau < kTauMin || yinConf < minConf) {
+            if (++vocalUnvoicedStreak >= 3) {
+                releaseVocalVoice(true);
+            } else if (vocalLockedSemi >= 0) {
+                frameProb[static_cast<size_t>(vocalLockedSemi)] = 0.60f;
+            }
+            return;
+        }
+        vocalUnvoicedStreak = 0;
+
+        // Exact 3-point parabolic sub-sample interpolation (sub-cent precision even at C6 / tau=21!)
+        float tauRefined = static_cast<float>(bestTau);
+        if (bestTau > kTauMin && bestTau < kTauMax - 1) {
+            const float s0 = cmnd[bestTau - 1];
+            const float s1 = cmnd[bestTau];
+            const float s2 = cmnd[bestTau + 1];
+            const float denom = 2.0f * (2.0f * s1 - s2 - s0);
+            if (std::abs(denom) > 1e-9f) {
+                tauRefined += std::clamp((s2 - s0) / denom, -0.5f, 0.5f);
+            }
+        }
+
+        const float freqHz = static_cast<float>(CausalFrontend::SR) / std::max(1.0f, tauRefined);
+        const float midiF = 69.0f + 12.0f * std::log2(std::max(20.0f, freqHz) / 440.0f);
+        // Full vocal range C2 (36) .. E6 (88)
+        if (midiF < static_cast<float>(CausalFrontend::MIDI_MIN) - 0.5f ||
+            midiF > static_cast<float>(CausalFrontend::MIDI_MIN + CausalFrontend::N_SEMITONES - 1) + 0.5f) {
+            return;
+        }
+
+        const float prevInstMidi = yinHasPrev ? yinPrevMidi : midiF;
+        const float slewSt = std::abs(midiF - prevInstMidi);
+        yinPrevMidi = midiF;
+        yinHasPrev = true;
+        vocalLastVoicedMidi = midiF;
+
+        // Push into 140 ms circular vibrato history and compute moving median center!
+        vocalPitchHist[static_cast<size_t>(vocalPitchHistPos)] = midiF;
+        vocalPitchHistPos = (vocalPitchHistPos + 1) % kVocalHistLen;
+        if (vocalPitchHistCount < kVocalHistLen) ++vocalPitchHistCount;
+
+        float sortedHist[kVocalHistLen];
+        for (int i = 0; i < vocalPitchHistCount; ++i) sortedHist[i] = vocalPitchHist[static_cast<size_t>(i)];
+        std::sort(sortedHist, sortedHist + vocalPitchHistCount);
+        const float medianMidi = sortedHist[vocalPitchHistCount / 2];
+        const float minHistMidi = sortedHist[0];
+        const float maxHistMidi = sortedHist[vocalPitchHistCount - 1];
+        const float vibratoSpan = maxHistMidi - minHistMidi;
+
+        const int sInst = std::clamp(static_cast<int>(std::lround(midiF)) - CausalFrontend::MIDI_MIN,
+                                     0, CausalFrontend::N_SEMITONES - 1);
+        const float distFromCenter = std::abs(midiF - static_cast<float>(CausalFrontend::MIDI_MIN + sInst));
+
+        // Track vocal RMS envelope for same-pitch repeated-syllable ("la-la-la") re-articulation.
+        // Strictly gated on holding the SAME semitone for >= 81 ms with steady pitch so melisma turns never double-fire!
+        vocalRmsFast = (vocalRmsFast <= 1e-6f) ? hopRms : (0.55f * vocalRmsFast + 0.45f * hopRms);
+        bool syllableReattack = false;
+        if (vocalLockedSemi >= 0) {
+            ++vocalNoteAgeHops;
+            if (vocalRmsFast > vocalRmsPeak) {
+                vocalRmsPeak = vocalRmsFast;
+                vocalRmsValley = vocalRmsFast;
+            } else {
+                vocalRmsPeak = 0.985f * vocalRmsPeak + 0.015f * vocalRmsFast;
+                vocalRmsValley = std::min(vocalRmsValley, vocalRmsFast);
+                if (vocalNoteAgeHops >= 10 &&
+                    vocalRmsValley <= vocalRmsPeak * 0.45f &&
+                    vocalRmsPeak > cfg.noiseGateRms * 2.0f) {
+                    vocalSyllableArmed = true;
+                }
+            }
+            if (vocalSyllableArmed &&
+                vocalNoteAgeHops >= 14 &&
+                sInst == vocalLockedSemi &&
+                slewSt < 0.18f &&
+                vocalRmsFast >= vocalRmsValley * 1.55f &&
+                hopRms >= cfg.noiseGateRms * 1.6f) {
+                syllableReattack = true;
+                vocalSyllableArmed = false;
+                vocalNoteAgeHops = 0;
+                vocalRmsPeak = vocalRmsFast;
+                vocalRmsValley = vocalRmsFast;
+            }
+        } else {
+            vocalNoteAgeHops = 0;
+            vocalRmsPeak = vocalRmsFast;
+            vocalRmsValley = vocalRmsFast;
+            vocalSyllableArmed = false;
+        }
+
+        bool triggerNewNote = false;
+        int targetSemi = vocalLockedSemi;
+
+        if (vocalLockedSemi < 0) {
+            // Fresh phrase entry: settled pitch (< 0.12 st/hop) triggers in 2 hops (11.6 ms);
+            // active scoop/glissando (>= 0.12 st/hop or drifting > 0.30 st) waits until it lands cleanly!
+            const bool steadyPitch = (slewSt < 0.12f && distFromCenter <= 0.42f);
+            const bool slowMove = (slewSt < 0.22f && distFromCenter <= 0.42f);
+            if (sInst == vocalCandidateSemi && slowMove &&
+                std::abs(midiF - vocalCandidateStartMidi) < 0.30f) {
+                ++vocalCandidateStreak;
+            } else if (slowMove) {
+                vocalCandidateSemi = sInst;
+                vocalCandidateStartMidi = midiF;
+                vocalCandidateStreak = 1;
+            } else {
+                vocalCandidateSemi = -1;
+                vocalCandidateStreak = 0;
+            }
+            const int reqEntryStreak = steadyPitch ? 2 : 4;
+            if (vocalCandidateStreak >= reqEntryStreak && hopRms >= cfg.noiseGateRms) {
+                vocalLockedSemi = sInst;
+                targetSemi = sInst;
+                triggerNewNote = true;
+                vocalCandidateStreak = 0;
+                vocalNoteAgeHops = 0;
+                // Seed median history cleanly to the entered pitch
+                vocalPitchHist.fill(midiF);
+                vocalPitchHistCount = 4;
+                vocalPitchHistPos = 4 % kVocalHistLen;
+            } else {
+                return;
+            }
+        } else {
+            // Already holding `vocalLockedSemi`: distinguish VIBRATO from a GENUINE NEW NOTE!
+            const float lockedMidiF = static_cast<float>(CausalFrontend::MIDI_MIN + vocalLockedSemi);
+            const float devInst = std::abs(midiF - lockedMidiF);
+            const float devMedian = std::abs(medianMidi - lockedMidiF);
+            const bool isVibratoOscillating =
+                (vibratoSpan >= 0.45f && devMedian < 0.58f && devInst <= 1.38f);
+
+            if (sInst == vocalLockedSemi || isVibratoOscillating) {
+                // Stay rock-solid on vocalLockedSemi! Smooth continuous MPE PitchBend carries full vibrato!
+                vocalCandidateSemi = -1;
+                vocalCandidateStreak = 0;
+                targetSemi = vocalLockedSemi;
+            } else {
+                // Candidate new note: require pitch to cross >= 0.62 st AND settle (low slew) for 2 hops
+                // (or 4 hops if wide vibrato was active) so scoops NEVER staircase chromatically!
+                const int reqStreak = (vibratoSpan >= 0.60f && std::abs(sInst - vocalLockedSemi) == 1) ? 4 : 2;
+                const bool settledEnough = (slewSt < 0.32f && distFromCenter <= 0.40f) || (devInst >= 1.55f && slewSt < 0.48f);
+                if (sInst == vocalCandidateSemi && devInst >= 0.62f && settledEnough) {
+                    ++vocalCandidateStreak;
+                } else {
+                    vocalCandidateSemi = sInst;
+                    vocalCandidateStreak = (devInst >= 0.62f && settledEnough) ? 1 : 0;
+                }
+                // Do not jump to a wild remote pitch (> 7 st away) during a deep fade-out tail (< 22% of note peak RMS)
+                // where tiny room/speaker intermodulation bleed momentarily outlasts the decaying vocal tail!
+                const bool deepTailJump = (std::abs(sInst - vocalLockedSemi) >= 7 &&
+                                           vocalRmsPeak > cfg.noiseGateRms * 3.0f &&
+                                           vocalRmsFast < vocalRmsPeak * 0.22f);
+                if (vocalCandidateStreak >= reqStreak && !deepTailJump) {
+                    if (hasOffset) offsetProb[static_cast<size_t>(vocalLockedSemi)] = 0.95f;
+                    vocalLockedSemi = sInst;
+                    targetSemi = sInst;
+                    triggerNewNote = true;
+                    vocalCandidateStreak = 0;
+                    vocalNoteAgeHops = 0;
+                    vocalRmsPeak = vocalRmsFast;
+                    vocalRmsValley = vocalRmsFast;
+                    vocalSyllableArmed = false;
+                    // Re-center history to the new note so fast melisma turns (E4-F#4-E4) track crisply!
+                    vocalPitchHist.fill(midiF);
+                    vocalPitchHistCount = 4;
+                    vocalPitchHistPos = 4 % kVocalHistLen;
+                } else {
+                    targetSemi = vocalLockedSemi;
+                }
+            }
+        }
+
+        // Emit crisp, artifact-free probabilities strictly on `targetSemi` + sub-cent exact `fineProb` at `midiF`!
+        const float fpVal = std::clamp(0.84f + 0.14f * yinConf, 0.84f, 0.98f);
+        frameProb[static_cast<size_t>(targetSemi)] = fpVal;
+        if (triggerNewNote) {
+            onsetProb[static_cast<size_t>(targetSemi)] = 0.94f;  // crisp fast entry + bypasses reopen cooldown on turns!
+        } else if (syllableReattack) {
+            onsetProb[static_cast<size_t>(targetSemi)] = 0.88f;
+            reattackProb[static_cast<size_t>(targetSemi)] = 0.92f;
+        }
+        // Inject exact instantaneous sub-cent pitch (carries full vibrato & scoops smoothly via MPE PitchBend!)
+        const float exactBin = (midiF - static_cast<float>(CausalFrontend::MIDI_MIN)) *
+                               static_cast<float>(CausalFrontend::BINS_PER_SEMITONE) + 1.0f;
+        const int bLo = std::max(0, static_cast<int>(std::floor(exactBin)) - 2);
+        const int bHi = std::min(CausalFrontend::N_BINS - 1, static_cast<int>(std::ceil(exactBin)) + 2);
+        for (int b = bLo; b <= bHi; ++b) {
+            const float d = static_cast<float>(b) - exactBin;
+            fineProb[static_cast<size_t>(b)] = fpVal * std::exp(-0.5f * (d / 0.55f) * (d / 0.55f));
+        }
+        yinConfirmedSemi = targetSemi;
     }
 
     /**
@@ -1072,13 +1519,18 @@ private:
     bool auxReqHexVel{false};
     bool auxReqArtic{false};
     bool auxReqDualV14{false};
+    uint32_t auxReqActiveMask{3u};
+    int liveAuxBudget{2};
+    float liveHopMsEma{2.0f};
+    int liveBudgetRecoverCtr{0};
 
     void runSingleAuxBrain(size_t ku, bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
         if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) return;
         auto& bn = auxNets[ku];
         auto& bo = auxOut[ku];
         const bool bnDual = hasDualV14 && bn.hasDualHeadV14();
-        bn.step(featBuf.data(), bo.fp.data(), bo.op.data(), bo.cp.data(), true,
+        // Output raw logits (applySigmoid=false) on binary heads for zero-cost 3-Brain Logit Averaging!
+        bn.step(featBuf.data(), bo.fp.data(), bo.op.data(), bo.cp.data(), false,
                 (hasOffset && bn.hasOffsetHead()) ? bo.offp.data() : nullptr,
                 (hasHexVel && bn.hasHexAndVelHeads()) ? bo.strp.data() : nullptr,
                 (hasHexVel && bn.hasHexAndVelHeads()) ? bo.velp.data() : nullptr,
@@ -1121,7 +1573,9 @@ private:
                     }
                     if (auxStopFlag.load(std::memory_order_acquire)) break;
                     seen = cur;
-                    runSingleAuxBrain(ku, auxReqOffset, auxReqHexVel, auxReqArtic, auxReqDualV14);
+                    if ((auxReqActiveMask & (1u << ku)) != 0u) {
+                        runSingleAuxBrain(ku, auxReqOffset, auxReqHexVel, auxReqArtic, auxReqDualV14);
+                    }
                     auxDoneGen[ku].store(cur, std::memory_order_release);
                     auxDoneGen[ku].notify_one();
                 }
@@ -1142,20 +1596,23 @@ private:
         }
     }
 #else
+    int liveAuxBudget{2};
+    void runSingleAuxBrain(size_t ku, bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
+        if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) return;
+        auto& bn = auxNets[ku];
+        auto& bo = auxOut[ku];
+        const bool bnDual = hasDualV14 && bn.hasDualHeadV14();
+        bn.step(featBuf.data(), bo.fp.data(), bo.op.data(), bo.cp.data(), false,
+                (hasOffset && bn.hasOffsetHead()) ? bo.offp.data() : nullptr,
+                (hasHexVel && bn.hasHexAndVelHeads()) ? bo.strp.data() : nullptr,
+                (hasHexVel && bn.hasHexAndVelHeads()) ? bo.velp.data() : nullptr,
+                (hasArtic && bn.hasArticHead()) ? bo.artp.data() : nullptr,
+                bnDual ? bo.reattp.data() : nullptr,
+                bnDual ? bo.agep.data() : nullptr);
+    }
     void runAuxBrainsInline(bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
         for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
-            const size_t ku = static_cast<size_t>(k);
-            if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) continue;
-            auto& bn = auxNets[ku];
-            auto& bo = auxOut[ku];
-            const bool bnDual = hasDualV14 && bn.hasDualHeadV14();
-            bn.step(featBuf.data(), bo.fp.data(), bo.op.data(), bo.cp.data(), true,
-                    (hasOffset && bn.hasOffsetHead()) ? bo.offp.data() : nullptr,
-                    (hasHexVel && bn.hasHexAndVelHeads()) ? bo.strp.data() : nullptr,
-                    (hasHexVel && bn.hasHexAndVelHeads()) ? bo.velp.data() : nullptr,
-                    (hasArtic && bn.hasArticHead()) ? bo.artp.data() : nullptr,
-                    bnDual ? bo.reattp.data() : nullptr,
-                    bnDual ? bo.agep.data() : nullptr);
+            runSingleAuxBrain(static_cast<size_t>(k), hasOffset, hasHexVel, hasArtic, hasDualV14);
         }
     }
     void startAuxWorkerIfNeeded() {}
@@ -1183,7 +1640,14 @@ private:
     }
 
     void runNeuralHop(bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
-        if (!hasAuxBrains) {
+        // Adaptive RT Headroom Guard: in async live mode, if DAW CPU load causes hop backlog or
+        // hop latency > 4.2 ms, gracefully shed heavy aux1 (or both aux) so ring NEVER overflows!
+        // In synchronous offline mode (`!isLiveWorkerActive()`), liveAuxBudget is strictly 2 (100% deterministic).
+        const int auxBudget = isLiveWorkerActive() ? liveAuxBudget : 2;
+        const bool useAux0 = (auxBudget >= 1) && auxLoaded[0] && (auxWeights[0] > 0.0f);
+        const bool useAux1 = (auxBudget >= 2) && auxLoaded[1] && (auxWeights[1] > 0.0f);
+
+        if (!hasAuxBrains || (!useAux0 && !useAux1)) {
             net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
                      true, hasOffset ? offsetProb.data() : nullptr,
                      hasHexVel ? stringProb.data() : nullptr,
@@ -1202,14 +1666,15 @@ private:
             auxReqHexVel = hasHexVel;
             auxReqArtic = hasArtic;
             auxReqDualV14 = hasDualV14;
+            auxReqActiveMask = (useAux0 ? 1u : 0u) | (useAux1 ? 2u : 0u);
             gen = auxJobGen.fetch_add(1, std::memory_order_release) + 1;
             auxJobGen.notify_all();
         }
 #endif
 
-        // Run Primary Brain (Titan 4.4M) concurrently on worker thread!
+        // Run Primary Brain (Titan 4.4M) concurrently — output raw logits (applySigmoid=false) for Ensemble Calibration!
         net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
-                 true, hasOffset ? offsetProb.data() : nullptr,
+                 false, hasOffset ? offsetProb.data() : nullptr,
                  hasHexVel ? stringProb.data() : nullptr,
                  hasHexVel ? velProb.data() : nullptr,
                  hasArtic ? articProb.data() : nullptr,
@@ -1218,10 +1683,10 @@ private:
 
 #if !defined(__EMSCRIPTEN__)
         if (parallel) {
-            // Wait for every active parallel aux brain; run any unthreaded active slot inline as safety fallback
             for (int k = 0; k < MAX_AUX_BRAINS; ++k) {
                 const size_t ku = static_cast<size_t>(k);
-                if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) continue;
+                const bool wantK = (k == 0) ? useAux0 : useAux1;
+                if (!wantK) continue;
                 if (!auxWorkers[ku].joinable()) {
                     runSingleAuxBrain(ku, hasOffset, hasHexVel, hasArtic, hasDualV14);
                     continue;
@@ -1234,83 +1699,135 @@ private:
                 }
             }
         } else {
-            runAuxBrainsInline(hasOffset, hasHexVel, hasArtic, hasDualV14);
+            if (useAux0) runSingleAuxBrain(0, hasOffset, hasHexVel, hasArtic, hasDualV14);
+            if (useAux1) runSingleAuxBrain(1, hasOffset, hasHexVel, hasArtic, hasDualV14);
         }
 #else
-        runAuxBrainsInline(hasOffset, hasHexVel, hasArtic, hasDualV14);
+        if (useAux0) runSingleAuxBrain(0, hasOffset, hasHexVel, hasArtic, hasDualV14);
+        if (useAux1) runSingleAuxBrain(1, hasOffset, hasHexVel, hasArtic, hasDualV14);
 #endif
 
-        // Fast exact weighted blend across all active brains
-        const float w0 = primaryWeight;
-        const float w1 = (auxLoaded[0] && auxWeights[0] > 0.0f) ? auxWeights[0] : 0.0f;
-        const float w2 = (auxLoaded[1] && auxWeights[1] > 0.0f) ? auxWeights[1] : 0.0f;
+        // v18 Calibrated 3-Brain Ensemble (T = 1.12 + HYB_HEAD):
+        //   - Prob averaging on `onsetProb` (with T=1.12) so 1 brain NEVER vetoes Drop C or soft plucks!
+        //   - Clamped logit averaging [-6, +6] with T=1.12 on `frame, fine, offset, reattack, age`
+        //   - Exact masked softmax on 6-string Virtual Hex & 4-class Articulation!
+        auto fastSig = [](float x) -> float {
+            const float c = std::clamp(x, -20.0f, 20.0f);
+            return 1.0f / (1.0f + std::exp(-c));
+        };
+        auto clampL = [](float x) -> float {
+            return std::clamp(x, -6.0f, 6.0f);
+        };
+        constexpr float kInvEnsTemp = 1.0f / 1.12f;
+        const float rawW0 = primaryWeight;
+        const float rawW1 = useAux0 ? auxWeights[0] : 0.0f;
+        const float rawW2 = useAux1 ? auxWeights[1] : 0.0f;
+        const float invMainW = 1.0f / std::max(1e-6f, rawW0 + rawW1 + rawW2);
+        const float w0 = rawW0 * invMainW;
+        const float w1 = rawW1 * invMainW;
+        const float w2 = rawW2 * invMainW;
 
         for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
             const size_t su = static_cast<size_t>(s);
-            frameProb[su] = w0 * frameProb[su]
-                          + (w1 > 0.0f ? w1 * auxOut[0].fp[su] : 0.0f)
-                          + (w2 > 0.0f ? w2 * auxOut[1].fp[su] : 0.0f);
-            onsetProb[su] = w0 * onsetProb[su]
-                          + (w1 > 0.0f ? w1 * auxOut[0].op[su] : 0.0f)
-                          + (w2 > 0.0f ? w2 * auxOut[1].op[su] : 0.0f);
+            const float fLog = w0 * clampL(frameProb[su])
+                             + (w1 > 0.0f ? w1 * clampL(auxOut[0].fp[su]) : 0.0f)
+                             + (w2 > 0.0f ? w2 * clampL(auxOut[1].fp[su]) : 0.0f);
+            frameProb[su] = fastSig(fLog * kInvEnsTemp);
+            // HYB_HEAD: weighted probability average on onset prevents single-brain Drop-C / quiet-note veto!
+            onsetProb[su] = w0 * fastSig(onsetProb[su] * kInvEnsTemp)
+                          + (w1 > 0.0f ? w1 * fastSig(auxOut[0].op[su] * kInvEnsTemp) : 0.0f)
+                          + (w2 > 0.0f ? w2 * fastSig(auxOut[1].op[su] * kInvEnsTemp) : 0.0f);
         }
         for (int b = 0; b < CausalFrontend::N_BINS; ++b) {
             const size_t bu = static_cast<size_t>(b);
-            fineProb[bu] = w0 * fineProb[bu]
-                         + (w1 > 0.0f ? w1 * auxOut[0].cp[bu] : 0.0f)
-                         + (w2 > 0.0f ? w2 * auxOut[1].cp[bu] : 0.0f);
+            const float cLog = w0 * clampL(fineProb[bu])
+                             + (w1 > 0.0f ? w1 * clampL(auxOut[0].cp[bu]) : 0.0f)
+                             + (w2 > 0.0f ? w2 * clampL(auxOut[1].cp[bu]) : 0.0f);
+            fineProb[bu] = fastSig(cLog * kInvEnsTemp);
         }
         if (hasOffset) {
             const float o1 = (w1 > 0.0f && auxNets[0].hasOffsetHead()) ? w1 : 0.0f;
             const float o2 = (w2 > 0.0f && auxNets[1].hasOffsetHead()) ? w2 : 0.0f;
-            const float inv = 1.0f / (w0 + o1 + o2);
+            const float inv = kInvEnsTemp / (w0 + o1 + o2);
             for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
                 const size_t su = static_cast<size_t>(s);
-                offsetProb[su] = (w0 * offsetProb[su]
-                               + (o1 > 0.0f ? o1 * auxOut[0].offp[su] : 0.0f)
-                               + (o2 > 0.0f ? o2 * auxOut[1].offp[su] : 0.0f)) * inv;
+                offsetProb[su] = fastSig((w0 * clampL(offsetProb[su])
+                               + (o1 > 0.0f ? o1 * clampL(auxOut[0].offp[su]) : 0.0f)
+                               + (o2 > 0.0f ? o2 * clampL(auxOut[1].offp[su]) : 0.0f)) * inv);
             }
         }
         if (hasHexVel) {
             const float h1 = (w1 > 0.0f && auxNets[0].hasHexAndVelHeads()) ? w1 : 0.0f;
             const float h2 = (w2 > 0.0f && auxNets[1].hasHexAndVelHeads()) ? w2 : 0.0f;
             const float inv = 1.0f / (w0 + h1 + h2);
-            for (int i = 0; i < CausalFrontend::N_SEMITONES * 6; ++i) {
-                const size_t iu = static_cast<size_t>(i);
-                stringProb[iu] = (w0 * stringProb[iu]
-                               + (h1 > 0.0f ? h1 * auxOut[0].strp[iu] : 0.0f)
-                               + (h2 > 0.0f ? h2 * auxOut[1].strp[iu] : 0.0f)) * inv;
+            for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+                const size_t base = static_cast<size_t>(s * 6);
+                float logits[6];
+                float mx = -1e30f;
+                for (int k = 0; k < 6; ++k) {
+                    const size_t iu = base + static_cast<size_t>(k);
+                    if (stringProb[iu] < -500.0f) {
+                        logits[k] = -1e4f;
+                    } else {
+                        logits[k] = (w0 * stringProb[iu]
+                                   + (h1 > 0.0f ? h1 * auxOut[0].strp[iu] : 0.0f)
+                                   + (h2 > 0.0f ? h2 * auxOut[1].strp[iu] : 0.0f)) * inv;
+                        if (logits[k] > mx) mx = logits[k];
+                    }
+                }
+                float sum = 0.0f;
+                for (int k = 0; k < 6; ++k) {
+                    const float e = (logits[k] > -500.0f) ? std::exp(std::clamp(logits[k] - mx, -30.0f, 0.0f)) : 0.0f;
+                    stringProb[base + static_cast<size_t>(k)] = e;
+                    sum += e;
+                }
+                const float invSum = (sum > 1e-12f) ? (1.0f / sum) : 0.0f;
+                for (int k = 0; k < 6; ++k) stringProb[base + static_cast<size_t>(k)] *= invSum;
             }
             for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
                 const size_t su = static_cast<size_t>(s);
-                velProb[su] = (w0 * velProb[su]
+                velProb[su] = fastSig((w0 * velProb[su]
                             + (h1 > 0.0f ? h1 * auxOut[0].velp[su] : 0.0f)
-                            + (h2 > 0.0f ? h2 * auxOut[1].velp[su] : 0.0f)) * inv;
+                            + (h2 > 0.0f ? h2 * auxOut[1].velp[su] : 0.0f)) * inv);
             }
         }
         if (hasArtic) {
             const float a1 = (w1 > 0.0f && auxNets[0].hasArticHead()) ? w1 : 0.0f;
             const float a2 = (w2 > 0.0f && auxNets[1].hasArticHead()) ? w2 : 0.0f;
             const float inv = 1.0f / (w0 + a1 + a2);
-            for (int i = 0; i < CausalFrontend::N_SEMITONES * 4; ++i) {
-                const size_t iu = static_cast<size_t>(i);
-                articProb[iu] = (w0 * articProb[iu]
+            for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+                const size_t base = static_cast<size_t>(s * 4);
+                float logits[4];
+                float mx = -1e30f;
+                for (int k = 0; k < 4; ++k) {
+                    const size_t iu = base + static_cast<size_t>(k);
+                    logits[k] = (w0 * articProb[iu]
                               + (a1 > 0.0f ? a1 * auxOut[0].artp[iu] : 0.0f)
                               + (a2 > 0.0f ? a2 * auxOut[1].artp[iu] : 0.0f)) * inv;
+                    if (logits[k] > mx) mx = logits[k];
+                }
+                float sum = 0.0f;
+                for (int k = 0; k < 4; ++k) {
+                    const float e = std::exp(std::clamp(logits[k] - mx, -30.0f, 0.0f));
+                    articProb[base + static_cast<size_t>(k)] = e;
+                    sum += e;
+                }
+                const float invSum = (sum > 1e-12f) ? (1.0f / sum) : 0.0f;
+                for (int k = 0; k < 4; ++k) articProb[base + static_cast<size_t>(k)] *= invSum;
             }
         }
         if (hasDualV14) {
             const float d1 = (w1 > 0.0f && auxNets[0].hasDualHeadV14()) ? w1 : 0.0f;
             const float d2 = (w2 > 0.0f && auxNets[1].hasDualHeadV14()) ? w2 : 0.0f;
-            const float inv = 1.0f / (w0 + d1 + d2);
+            const float inv = kInvEnsTemp / (w0 + d1 + d2);
             for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
                 const size_t su = static_cast<size_t>(s);
-                reattackProb[su] = (w0 * reattackProb[su]
-                                 + (d1 > 0.0f ? d1 * auxOut[0].reattp[su] : 0.0f)
-                                 + (d2 > 0.0f ? d2 * auxOut[1].reattp[su] : 0.0f)) * inv;
-                ageProb[su] = (w0 * ageProb[su]
-                            + (d1 > 0.0f ? d1 * auxOut[0].agep[su] : 0.0f)
-                            + (d2 > 0.0f ? d2 * auxOut[1].agep[su] : 0.0f)) * inv;
+                reattackProb[su] = fastSig((w0 * clampL(reattackProb[su])
+                                 + (d1 > 0.0f ? d1 * clampL(auxOut[0].reattp[su]) : 0.0f)
+                                 + (d2 > 0.0f ? d2 * clampL(auxOut[1].reattp[su]) : 0.0f)) * inv);
+                ageProb[su] = fastSig((w0 * clampL(ageProb[su])
+                            + (d1 > 0.0f ? d1 * clampL(auxOut[0].agep[su]) : 0.0f)
+                            + (d2 > 0.0f ? d2 * clampL(auxOut[1].agep[su]) : 0.0f)) * inv);
             }
         }
     }
@@ -1327,6 +1844,7 @@ private:
         std::array<float, CausalFrontend::N_SEMITONES> agep{};
         std::array<float, CausalFrontend::N_SEMITONES * 4> timbre53x4{};
         float rms{0.0f};
+        float leveledRms{0.0f};
         float brightness{0.5f};
         bool hasOffset{false};
         bool hasHexVel{false};
@@ -1584,9 +2102,32 @@ private:
                     } else if (hopSlot.mode == 2u && hopSlot.learnWiz != nullptr) {
                         processSingleLearnHop(hopSlot.samples.data(), *hopSlot.learnWiz);
                     } else {
+                        // Adaptive RT Headroom Guard: monitor ring backlog & rolling hop latency so
+                        // async live mode NEVER overflows the 371 ms hop ring under heavy DAW CPU load!
+                        const uint32_t backlog = w - r;
+                        if (backlog >= 4u || liveHopMsEma > 5.0f) {
+                            liveAuxBudget = 0;
+                            liveBudgetRecoverCtr = 0;
+                        } else if (backlog >= 2u || liveHopMsEma > 4.2f) {
+                            liveAuxBudget = std::min(liveAuxBudget, 1);
+                            liveBudgetRecoverCtr = 0;
+                        } else if (backlog <= 1u && liveHopMsEma < 3.4f && liveAuxBudget < 2) {
+                            if (++liveBudgetRecoverCtr >= 16) {
+                                ++liveAuxBudget;
+                                liveBudgetRecoverCtr = 0;
+                            }
+                        } else if (liveAuxBudget < 2) {
+                            liveBudgetRecoverCtr = 0;
+                        }
+
+                        const auto hopT0 = std::chrono::steady_clock::now();
                         std::array<MidiStateMachine::MidiEvent, MidiStateMachine::MAX_EVENTS_PER_HOP> hopEvs{};
                         const int nEv = processSingleHop(hopSlot.samples.data(), hopEvs.data(),
                                                          static_cast<int>(hopEvs.size()));
+                        const float hopMs = std::chrono::duration<float, std::milli>(
+                                                std::chrono::steady_clock::now() - hopT0)
+                                                .count();
+                        liveHopMsEma = 0.85f * liveHopMsEma + 0.15f * hopMs;
                         if (nEv > 0 && asyncEpoch.load(std::memory_order_acquire) == curEp) {
                             uint32_t wEv = asyncEvWriteIdx.load(std::memory_order_relaxed);
                             const uint32_t rEv = asyncEvReadIdx.load(std::memory_order_acquire);

@@ -20,9 +20,66 @@ C++ cost per 5.8ms hop on Apple M4: ~15 microseconds.
 """
 
 from __future__ import annotations
+import ctypes
 import math
-from typing import Tuple
+import os
+import platform
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Optional, Tuple
 import numpy as np
+
+_FAST_C_LIB: Optional[ctypes.CDLL] = None
+_FAST_C_TRIED = False
+
+
+def _fast_rfft_f32(frames: np.ndarray, win: np.ndarray, scale: float) -> np.ndarray:
+    """Fast float32 rfft using PyTorch PocketFFT/MKL when available (4-6x faster than numpy f64 rfft)."""
+    if os.environ.get("FELT_NO_C_ACCEL", "0") != "1":
+        try:
+            import torch
+            w = np.ascontiguousarray(frames * win, dtype=np.float32)
+            z = torch.fft.rfft(torch.from_numpy(w), dim=1)
+            if scale != 1.0:
+                z.mul_(float(scale))
+            return z.numpy()
+        except Exception:
+            pass
+    return (np.fft.rfft(frames * win, axis=1) * scale).astype(np.complex64)
+
+
+def _get_fast_c_lib() -> Optional[ctypes.CDLL]:
+    global _FAST_C_LIB, _FAST_C_TRIED
+    if _FAST_C_TRIED:
+        return _FAST_C_LIB
+    _FAST_C_TRIED = True
+    if os.environ.get("FELT_NO_C_ACCEL", "0") == "1":
+        return None
+    src = Path(__file__).resolve().parent / "frontend_fast.c"
+    if not src.exists():
+        return None
+    try:
+        arch = f"{platform.system()}_{platform.machine()}".lower()
+        so_path = Path(tempfile.gettempdir()) / f"felt_frontend_fast_{arch}_v1.so"
+        if (not so_path.exists()) or (so_path.stat().st_mtime < src.stat().st_mtime):
+            tmp_so = so_path.with_suffix(f".{os.getpid()}.tmp.so")
+            cc = os.environ.get("CC", "cc")
+            cmd = [cc, "-O3", "-ffp-contract=off", "-shared", "-fPIC", str(src), "-lm", "-o", str(tmp_so)]
+            subprocess.check_call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            tmp_so.replace(so_path)
+        lib = ctypes.CDLL(str(so_path))
+        f32p = ctypes.POINTER(ctypes.c_float)
+        lib.subband_env_c.argtypes = [f32p, f32p, f32p, f32p, f32p, f32p, ctypes.c_int, ctypes.c_float, ctypes.c_float]
+        lib.pcen_smooth_c.argtypes = [f32p, f32p, ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_float]
+        lib.complex_rls_pos_innov_c.argtypes = [
+            f32p, f32p, f32p, ctypes.c_int, ctypes.c_int,
+            ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float,
+        ]
+        _FAST_C_LIB = lib
+    except Exception:
+        _FAST_C_LIB = None
+    return _FAST_C_LIB
 
 SR = 22050
 HOP = 128             # 5.805 ms
@@ -587,15 +644,27 @@ class CausalFrontendV4(CausalFrontendV3):
         env_lo = np.empty(n_frames, dtype=np.float32)
         env_mid = np.empty(n_frames, dtype=np.float32)
         env_hi = np.empty(n_frames, dtype=np.float32)
-        s_lo = np.float32(0.0)
-        s_mid = np.float32(0.0)
-        s_hi = np.float32(0.0)
-        for t in range(n_frames):
-            rl, rm, rh = b_lo[t], b_mid[t], b_hi[t]
-            s_lo = np.float32(s_lo + (alpha_a if rl > s_lo else alpha_r) * (rl - s_lo))
-            s_mid = np.float32(s_mid + (alpha_a if rm > s_mid else alpha_r) * (rm - s_mid))
-            s_hi = np.float32(s_hi + (alpha_a if rh > s_hi else alpha_r) * (rh - s_hi))
-            env_lo[t], env_mid[t], env_hi[t] = s_lo, s_mid, s_hi
+        clib = _get_fast_c_lib()
+        if clib is not None:
+            b_lo_c = np.ascontiguousarray(b_lo, dtype=np.float32)
+            b_mid_c = np.ascontiguousarray(b_mid, dtype=np.float32)
+            b_hi_c = np.ascontiguousarray(b_hi, dtype=np.float32)
+            f32p = ctypes.POINTER(ctypes.c_float)
+            clib.subband_env_c(
+                b_lo_c.ctypes.data_as(f32p), b_mid_c.ctypes.data_as(f32p), b_hi_c.ctypes.data_as(f32p),
+                env_lo.ctypes.data_as(f32p), env_mid.ctypes.data_as(f32p), env_hi.ctypes.data_as(f32p),
+                int(n_frames), float(alpha_a), float(alpha_r),
+            )
+        else:
+            s_lo = np.float32(0.0)
+            s_mid = np.float32(0.0)
+            s_hi = np.float32(0.0)
+            for t in range(n_frames):
+                rl, rm, rh = b_lo[t], b_mid[t], b_hi[t]
+                s_lo = np.float32(s_lo + (alpha_a if rl > s_lo else alpha_r) * (rl - s_lo))
+                s_mid = np.float32(s_mid + (alpha_a if rm > s_mid else alpha_r) * (rm - s_mid))
+                s_hi = np.float32(s_hi + (alpha_a if rh > s_hi else alpha_r) * (rh - s_hi))
+                env_lo[t], env_mid[t], env_hi[t] = s_lo, s_mid, s_hi
 
         sc = np.float32(V3_AGC_SCALE)
         g_lo = (sc * env_lo / (env_lo * env_lo + np.float32(V4_AGC_R0_LO * V4_AGC_R0_LO))).astype(np.float32)
@@ -655,25 +724,39 @@ class CausalFrontendV4(CausalFrontendV3):
         if_lock_long = (gauss_lock * agc_log_long[:, 1:4, :] * self.l3_valid[None, :, :]).astype(np.float32)
 
         # Ch 33..35: IEEE-754 Causal Cochlear PCEN on mag_long (h=1,2,3, smooth=0.07)
-        m_h123 = mag_long[:, 1:4, :].astype(np.float32)
+        m_h123 = np.ascontiguousarray(mag_long[:, 1:4, :], dtype=np.float32)
         M_l = np.empty_like(m_h123)
-        prev_ml = np.zeros((3, N_BINS), dtype=np.float32)
         cl_keep, cl_new = np.float32(1.0 - V3_PCEN_SMOOTH), np.float32(V3_PCEN_SMOOTH)
-        for t in range(n_frames):
-            prev_ml = cl_keep * prev_ml + cl_new * m_h123[t]
-            M_l[t] = prev_ml
+        if clib is not None:
+            f32p = ctypes.POINTER(ctypes.c_float)
+            clib.pcen_smooth_c(
+                m_h123.ctypes.data_as(f32p), M_l.ctypes.data_as(f32p),
+                int(n_frames), int(3 * N_BINS), float(cl_keep), float(cl_new),
+            )
+        else:
+            prev_ml = np.zeros((3, N_BINS), dtype=np.float32)
+            for t in range(n_frames):
+                prev_ml = cl_keep * prev_ml + cl_new * m_h123[t]
+                M_l[t] = prev_ml
         sl_sqrt = np.sqrt(np.float32(V3_PCEN_EPS) + M_l)
         denom_l = sl_sqrt * np.sqrt(sl_sqrt)
         pcen_long = (np.sqrt(m_h123 / denom_l + np.float32(V3_PCEN_DELTA)) - np.float32(V3_PCEN_SQRT_DELTA)).astype(np.float32)
 
         # Ch 38..40: Fast-Window IEEE-754 Cochlear PCEN on mag_fast (h=1,2,3, smooth=0.14)
-        mf_h123 = mag_fast[:, :3, :].astype(np.float32)
+        mf_h123 = np.ascontiguousarray(mag_fast[:, :3, :], dtype=np.float32)
         M_f = np.empty_like(mf_h123)
-        prev_mf = np.zeros((3, N_BINS), dtype=np.float32)
         cf_keep, cf_new = np.float32(1.0 - V4_PCEN_FAST_SMOOTH), np.float32(V4_PCEN_FAST_SMOOTH)
-        for t in range(n_frames):
-            prev_mf = cf_keep * prev_mf + cf_new * mf_h123[t]
-            M_f[t] = prev_mf
+        if clib is not None:
+            f32p = ctypes.POINTER(ctypes.c_float)
+            clib.pcen_smooth_c(
+                mf_h123.ctypes.data_as(f32p), M_f.ctypes.data_as(f32p),
+                int(n_frames), int(3 * N_BINS), float(cf_keep), float(cf_new),
+            )
+        else:
+            prev_mf = np.zeros((3, N_BINS), dtype=np.float32)
+            for t in range(n_frames):
+                prev_mf = cf_keep * prev_mf + cf_new * mf_h123[t]
+                M_f[t] = prev_mf
         sf_sqrt = np.sqrt(np.float32(V3_PCEN_EPS) + M_f)
         denom_f = sf_sqrt * np.sqrt(sf_sqrt)
         pcen_fast = (np.sqrt(mf_h123 / denom_f + np.float32(V3_PCEN_DELTA)) - np.float32(V3_PCEN_SQRT_DELTA)).astype(np.float32)
@@ -762,15 +845,27 @@ class CausalFrontendV5(CausalFrontendV4):
         env_lo = np.empty(n_frames, dtype=np.float32)
         env_mid = np.empty(n_frames, dtype=np.float32)
         env_hi = np.empty(n_frames, dtype=np.float32)
-        s_lo = np.float32(0.0)
-        s_mid = np.float32(0.0)
-        s_hi = np.float32(0.0)
-        for t in range(n_frames):
-            rl, rm, rh = b_lo[t], b_mid[t], b_hi[t]
-            s_lo = np.float32(s_lo + (alpha_a if rl > s_lo else alpha_r) * (rl - s_lo))
-            s_mid = np.float32(s_mid + (alpha_a if rm > s_mid else alpha_r) * (rm - s_mid))
-            s_hi = np.float32(s_hi + (alpha_a if rh > s_hi else alpha_r) * (rh - s_hi))
-            env_lo[t], env_mid[t], env_hi[t] = s_lo, s_mid, s_hi
+        clib = _get_fast_c_lib()
+        if clib is not None:
+            b_lo_c = np.ascontiguousarray(b_lo, dtype=np.float32)
+            b_mid_c = np.ascontiguousarray(b_mid, dtype=np.float32)
+            b_hi_c = np.ascontiguousarray(b_hi, dtype=np.float32)
+            f32p = ctypes.POINTER(ctypes.c_float)
+            clib.subband_env_c(
+                b_lo_c.ctypes.data_as(f32p), b_mid_c.ctypes.data_as(f32p), b_hi_c.ctypes.data_as(f32p),
+                env_lo.ctypes.data_as(f32p), env_mid.ctypes.data_as(f32p), env_hi.ctypes.data_as(f32p),
+                int(n_frames), float(alpha_a), float(alpha_r),
+            )
+        else:
+            s_lo = np.float32(0.0)
+            s_mid = np.float32(0.0)
+            s_hi = np.float32(0.0)
+            for t in range(n_frames):
+                rl, rm, rh = b_lo[t], b_mid[t], b_hi[t]
+                s_lo = np.float32(s_lo + (alpha_a if rl > s_lo else alpha_r) * (rl - s_lo))
+                s_mid = np.float32(s_mid + (alpha_a if rm > s_mid else alpha_r) * (rm - s_mid))
+                s_hi = np.float32(s_hi + (alpha_a if rh > s_hi else alpha_r) * (rh - s_hi))
+                env_lo[t], env_mid[t], env_hi[t] = s_lo, s_mid, s_hi
 
         sc = np.float32(V3_AGC_SCALE)
         g_lo = (sc * env_lo / (env_lo * env_lo + np.float32(V5_AGC_R0_LO * V5_AGC_R0_LO))).astype(np.float32)
@@ -849,25 +944,39 @@ class CausalFrontendV5(CausalFrontendV4):
         if_lock_long = (gauss_lock * agc_log_long[:, 1:4, :] * self.l3_valid[None, :, :]).astype(np.float32)
 
         # Ch 33..35: IEEE-754 Causal Cochlear PCEN on mag_long (h=1,2,3, smooth=0.07)
-        m_h123 = mag_long[:, 1:4, :].astype(np.float32)
+        m_h123 = np.ascontiguousarray(mag_long[:, 1:4, :], dtype=np.float32)
         M_l = np.empty_like(m_h123)
-        prev_ml = np.zeros((3, N_BINS), dtype=np.float32)
         cl_keep, cl_new = np.float32(1.0 - V3_PCEN_SMOOTH), np.float32(V3_PCEN_SMOOTH)
-        for t in range(n_frames):
-            prev_ml = cl_keep * prev_ml + cl_new * m_h123[t]
-            M_l[t] = prev_ml
+        if clib is not None:
+            f32p = ctypes.POINTER(ctypes.c_float)
+            clib.pcen_smooth_c(
+                m_h123.ctypes.data_as(f32p), M_l.ctypes.data_as(f32p),
+                int(n_frames), int(3 * N_BINS), float(cl_keep), float(cl_new),
+            )
+        else:
+            prev_ml = np.zeros((3, N_BINS), dtype=np.float32)
+            for t in range(n_frames):
+                prev_ml = cl_keep * prev_ml + cl_new * m_h123[t]
+                M_l[t] = prev_ml
         sl_sqrt = np.sqrt(np.float32(V3_PCEN_EPS) + M_l)
         denom_l = sl_sqrt * np.sqrt(sl_sqrt)
         pcen_long = (np.sqrt(m_h123 / denom_l + np.float32(V3_PCEN_DELTA)) - np.float32(V3_PCEN_SQRT_DELTA)).astype(np.float32)
 
         # Ch 38..40: Fast-Window IEEE-754 Cochlear PCEN on mag_fast (h=1,2,3, smooth=0.14)
-        mf_h123 = mag_fast[:, :3, :].astype(np.float32)
+        mf_h123 = np.ascontiguousarray(mag_fast[:, :3, :], dtype=np.float32)
         M_f = np.empty_like(mf_h123)
-        prev_mf = np.zeros((3, N_BINS), dtype=np.float32)
         cf_keep, cf_new = np.float32(1.0 - V4_PCEN_FAST_SMOOTH), np.float32(V4_PCEN_FAST_SMOOTH)
-        for t in range(n_frames):
-            prev_mf = cf_keep * prev_mf + cf_new * mf_h123[t]
-            M_f[t] = prev_mf
+        if clib is not None:
+            f32p = ctypes.POINTER(ctypes.c_float)
+            clib.pcen_smooth_c(
+                mf_h123.ctypes.data_as(f32p), M_f.ctypes.data_as(f32p),
+                int(n_frames), int(3 * N_BINS), float(cf_keep), float(cf_new),
+            )
+        else:
+            prev_mf = np.zeros((3, N_BINS), dtype=np.float32)
+            for t in range(n_frames):
+                prev_mf = cf_keep * prev_mf + cf_new * mf_h123[t]
+                M_f[t] = prev_mf
         sf_sqrt = np.sqrt(np.float32(V3_PCEN_EPS) + M_f)
         denom_f = sf_sqrt * np.sqrt(sf_sqrt)
         pcen_fast = (np.sqrt(mf_h123 / denom_f + np.float32(V3_PCEN_DELTA)) - np.float32(V3_PCEN_SQRT_DELTA)).astype(np.float32)
@@ -927,8 +1036,7 @@ class CausalFrontendV6(CausalFrontendV5):
 
         pad_bass = N_BASS - HOP
         x_pad = np.concatenate([np.zeros(pad_bass, dtype=np.float32), x[: n_frames * HOP]])
-        idx_bass = np.arange(n_frames)[:, None] * HOP + np.arange(N_BASS)[None, :]
-        frames_bass = x_pad[idx_bass]
+        frames_bass = np.lib.stride_tricks.sliding_window_view(x_pad, N_BASS)[::HOP]
         frames_long = frames_bass[:, N_BASS - N_LONG :]
         frames_fast = frames_bass[:, N_BASS - N_FAST :]
         frames_micro = frames_bass[:, N_BASS - N_MICRO :]
@@ -937,13 +1045,13 @@ class CausalFrontendV6(CausalFrontendV5):
         rms = np.sqrt(np.mean(hop_slices * hop_slices, axis=1) + 1e-12).astype(np.float32)
 
         # 4 Strictly-Causal FFTs (all scaled by 2/N); keep complex intermediates for V7 RLS
-        Z_long = (np.fft.rfft(frames_long * self.win_long, axis=1) * (2.0 / N_LONG)).astype(np.complex64)
+        Z_long = _fast_rfft_f32(frames_long, self.win_long, 2.0 / N_LONG)
         spec_long = np.abs(Z_long).astype(np.float32)
-        Z_fast64 = np.fft.rfft(frames_fast * self.win_fast, axis=1) * (2.0 / N_FAST)
-        spec_fast = np.abs(Z_fast64).astype(np.float32)
-        Z_micro64 = np.fft.rfft(frames_micro * self.win_micro, axis=1) * (2.0 / N_MICRO)
-        spec_micro = np.abs(Z_micro64).astype(np.float32)
-        Z_bass = (np.fft.rfft(frames_bass * self.win_bass, axis=1) * (2.0 / N_BASS)).astype(np.complex64)
+        Z_fast = _fast_rfft_f32(frames_fast, self.win_fast, 2.0 / N_FAST)
+        spec_fast = np.abs(Z_fast).astype(np.float32)
+        Z_micro = _fast_rfft_f32(frames_micro, self.win_micro, 2.0 / N_MICRO)
+        spec_micro = np.abs(Z_micro).astype(np.float32)
+        Z_bass = _fast_rfft_f32(frames_bass, self.win_bass, 2.0 / N_BASS)
         spec_bass = np.abs(Z_bass).astype(np.float32)
 
         # Base 14 raw-scale channels (Ch 0..13) + signed long flux (Ch 14..19)
@@ -974,15 +1082,27 @@ class CausalFrontendV6(CausalFrontendV5):
         env_lo = np.empty(n_frames, dtype=np.float32)
         env_mid = np.empty(n_frames, dtype=np.float32)
         env_hi = np.empty(n_frames, dtype=np.float32)
-        s_lo = np.float32(0.0)
-        s_mid = np.float32(0.0)
-        s_hi = np.float32(0.0)
-        for t in range(n_frames):
-            rl, rm, rh = b_lo[t], b_mid[t], b_hi[t]
-            s_lo = np.float32(s_lo + (alpha_a if rl > s_lo else alpha_r) * (rl - s_lo))
-            s_mid = np.float32(s_mid + (alpha_a if rm > s_mid else alpha_r) * (rm - s_mid))
-            s_hi = np.float32(s_hi + (alpha_a if rh > s_hi else alpha_r) * (rh - s_hi))
-            env_lo[t], env_mid[t], env_hi[t] = s_lo, s_mid, s_hi
+        clib = _get_fast_c_lib()
+        if clib is not None:
+            b_lo_c = np.ascontiguousarray(b_lo, dtype=np.float32)
+            b_mid_c = np.ascontiguousarray(b_mid, dtype=np.float32)
+            b_hi_c = np.ascontiguousarray(b_hi, dtype=np.float32)
+            f32p = ctypes.POINTER(ctypes.c_float)
+            clib.subband_env_c(
+                b_lo_c.ctypes.data_as(f32p), b_mid_c.ctypes.data_as(f32p), b_hi_c.ctypes.data_as(f32p),
+                env_lo.ctypes.data_as(f32p), env_mid.ctypes.data_as(f32p), env_hi.ctypes.data_as(f32p),
+                int(n_frames), float(alpha_a), float(alpha_r),
+            )
+        else:
+            s_lo = np.float32(0.0)
+            s_mid = np.float32(0.0)
+            s_hi = np.float32(0.0)
+            for t in range(n_frames):
+                rl, rm, rh = b_lo[t], b_mid[t], b_hi[t]
+                s_lo = np.float32(s_lo + (alpha_a if rl > s_lo else alpha_r) * (rl - s_lo))
+                s_mid = np.float32(s_mid + (alpha_a if rm > s_mid else alpha_r) * (rm - s_mid))
+                s_hi = np.float32(s_hi + (alpha_a if rh > s_hi else alpha_r) * (rh - s_hi))
+                env_lo[t], env_mid[t], env_hi[t] = s_lo, s_mid, s_hi
 
         sc = np.float32(V3_AGC_SCALE)
         g_lo = (sc * env_lo / (env_lo * env_lo + np.float32(V5_AGC_R0_LO * V5_AGC_R0_LO))).astype(np.float32)
@@ -1103,25 +1223,39 @@ class CausalFrontendV6(CausalFrontendV5):
         timbre_hi_mid = (np.float32(0.5) * (L5 + L6) - np.float32(0.5) * (L2 + L3))[:, None, :].astype(np.float32)
 
         # Ch 33..35: IEEE-754 Causal Cochlear PCEN on mag_long (h=1,2,3, smooth=0.07)
-        m_h123 = mag_long[:, 1:4, :].astype(np.float32)
+        m_h123 = np.ascontiguousarray(mag_long[:, 1:4, :], dtype=np.float32)
         M_l = np.empty_like(m_h123)
-        prev_ml = np.zeros((3, N_BINS), dtype=np.float32)
         cl_keep, cl_new = np.float32(1.0 - V3_PCEN_SMOOTH), np.float32(V3_PCEN_SMOOTH)
-        for t in range(n_frames):
-            prev_ml = cl_keep * prev_ml + cl_new * m_h123[t]
-            M_l[t] = prev_ml
+        if clib is not None:
+            f32p = ctypes.POINTER(ctypes.c_float)
+            clib.pcen_smooth_c(
+                m_h123.ctypes.data_as(f32p), M_l.ctypes.data_as(f32p),
+                int(n_frames), int(3 * N_BINS), float(cl_keep), float(cl_new),
+            )
+        else:
+            prev_ml = np.zeros((3, N_BINS), dtype=np.float32)
+            for t in range(n_frames):
+                prev_ml = cl_keep * prev_ml + cl_new * m_h123[t]
+                M_l[t] = prev_ml
         sl_sqrt = np.sqrt(np.float32(V3_PCEN_EPS) + M_l)
         denom_l = sl_sqrt * np.sqrt(sl_sqrt)
         pcen_long = (np.sqrt(m_h123 / denom_l + np.float32(V3_PCEN_DELTA)) - np.float32(V3_PCEN_SQRT_DELTA)).astype(np.float32)
 
         # Ch 38..40: Fast-Window IEEE-754 Cochlear PCEN on mag_fast (h=1,2,3, smooth=0.14)
-        mf_h123 = mag_fast[:, :3, :].astype(np.float32)
+        mf_h123 = np.ascontiguousarray(mag_fast[:, :3, :], dtype=np.float32)
         M_f = np.empty_like(mf_h123)
-        prev_mf = np.zeros((3, N_BINS), dtype=np.float32)
         cf_keep, cf_new = np.float32(1.0 - V4_PCEN_FAST_SMOOTH), np.float32(V4_PCEN_FAST_SMOOTH)
-        for t in range(n_frames):
-            prev_mf = cf_keep * prev_mf + cf_new * mf_h123[t]
-            M_f[t] = prev_mf
+        if clib is not None:
+            f32p = ctypes.POINTER(ctypes.c_float)
+            clib.pcen_smooth_c(
+                mf_h123.ctypes.data_as(f32p), M_f.ctypes.data_as(f32p),
+                int(n_frames), int(3 * N_BINS), float(cf_keep), float(cf_new),
+            )
+        else:
+            prev_mf = np.zeros((3, N_BINS), dtype=np.float32)
+            for t in range(n_frames):
+                prev_mf = cf_keep * prev_mf + cf_new * mf_h123[t]
+                M_f[t] = prev_mf
         sf_sqrt = np.sqrt(np.float32(V3_PCEN_EPS) + M_f)
         denom_f = sf_sqrt * np.sqrt(sf_sqrt)
         pcen_fast = (np.sqrt(mf_h123 / denom_f + np.float32(V3_PCEN_DELTA)) - np.float32(V3_PCEN_SQRT_DELTA)).astype(np.float32)
@@ -1143,8 +1277,8 @@ class CausalFrontendV6(CausalFrontendV5):
                 feats,
                 rms,
                 Z_long,
-                Z_fast64.astype(np.complex64),
-                Z_micro64.astype(np.complex64),
+                Z_fast,
+                Z_micro,
                 Z_bass[:, :V6_BASS_IF_BINS],
                 frames_micro_mid,
             )
@@ -1177,6 +1311,15 @@ def _complex_rls_pos_innov(Z: np.ndarray, lam: float = V7_RLS_LAM) -> np.ndarray
 
     z_re = np.ascontiguousarray(Z.real, dtype=np.float32)
     z_im = np.ascontiguousarray(Z.imag, dtype=np.float32)
+
+    clib = _get_fast_c_lib()
+    if clib is not None:
+        f32p = ctypes.POINTER(ctypes.c_float)
+        clib.complex_rls_pos_innov_c(
+            z_re.ctypes.data_as(f32p), z_im.ctypes.data_as(f32p), out.ctypes.data_as(f32p),
+            int(T), int(K), float(lam), float(V7_RLS_EPS_R0), float(V7_RLS_FLOOR), float(V7_RLS_RMAX),
+        )
+        return out
 
     r1r = np.zeros(K, dtype=np.float32)
     r1i = np.zeros(K, dtype=np.float32)
@@ -1243,7 +1386,7 @@ class CausalFrontendV7(CausalFrontendV6):
             return np.zeros((0, N_CHANNELS_V7, N_BINS), dtype=np.float32), np.zeros((0,), dtype=np.float32)
 
         feats_v6, rms, Z_long, Z_fast, Z_micro, Z_bass_lo, frames_micro_mid = self._extract_v6_core(x, return_v7_aux=True)
-        Z_micro_mid = (np.fft.rfft(frames_micro_mid * self.win_micro, axis=1) * (2.0 / N_MICRO)).astype(np.complex64)
+        Z_micro_mid = _fast_rfft_f32(frames_micro_mid, self.win_micro, 2.0 / N_MICRO)
 
         E_long = _complex_rls_pos_innov(Z_long, lam=V7_RLS_LAM)
         E_fast = _complex_rls_pos_innov(Z_fast, lam=V7_RLS_LAM)
@@ -1275,15 +1418,16 @@ def causal_auto_level(
     target_rms: float = 0.090,
     gate_rms: float = 0.0075,
     relax_rms: float = 0.0055,
-    min_gain: float = 0.55,
+    min_gain: float = 0.35,
     max_gain: float = 4.00,
     hop: int = HOP,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Bit-exact Python mirror of C++ `fretmidi::CausalAutoLeveler::processHop128` (0 future samples!).
-    Peak-Hold Rig-Level Tracker (fast 130ms attack, slow 2.3s release -> zero tail pumping!).
+    Peak-Hold Rig-Level Tracker (fast 96ms attack, 220ms attenuation recovery, 830ms boost hold,
+    smooth silence relaxation to 1.0x when attenuated, C2 soft-knee ceiling >0.85).
     Returns `(leveled_audio, raw_hop_rms)` so the neural frontend receives level-consistent audio
-    across passive single-coil (-37 dBFS) & hot humbucker (-14 dBFS) guitars while the Noise Gate
+    across passive single-coil (-37 dBFS) & hot humbucker (-10 dBFS) guitars while the Noise Gate
     stays physically anchored to raw unboosted RMS (0 false triggers on -46 dBFS hum!).
     """
     x = np.asarray(audio, dtype=np.float32)
@@ -1292,19 +1436,41 @@ def causal_auto_level(
     raw_rms_arr = np.zeros(n_frames, dtype=np.float32)
     env = float(target_rms)
     gain = 1.0
+    knee = 0.85
+    width = 0.13
+    inv_width = 1.0 / width
     for f in range(n_frames):
         i0 = f * hop
         blk = x[i0 : i0 + hop]
         raw_rms = float(math.sqrt(float(np.mean(blk.astype(np.float64) ** 2)) + 1e-12))
         raw_rms_arr[f] = raw_rms
         if raw_rms > gate_rms:
-            alpha = 0.060 if raw_rms > env else 0.0070
+            if raw_rms > env:
+                alpha = 0.060
+            elif gain < 0.95:
+                alpha = 0.026
+            else:
+                alpha = 0.0070
             env = (1.0 - alpha) * env + alpha * raw_rms
             tgt_g = min(max(target_rms / max(env, 1e-4), min_gain), max_gain)
             gain = 0.94 * gain + 0.06 * tgt_g
-        elif raw_rms < relax_rms and gain > 1.8:
-            gain = 0.996 * gain + 0.004 * 1.8
-        out[i0 : i0 + hop] = np.clip(blk * np.float32(gain), -0.98, 0.98)
+        elif raw_rms < relax_rms:
+            if gain > 1.8:
+                gain = 0.996 * gain + 0.004 * 1.8
+                target_env = target_rms / max(gain, 1e-3)
+                env = 0.996 * env + 0.004 * target_env
+            elif gain < 0.98:
+                gain = 0.992 * gain + 0.008 * 1.0
+                target_env = target_rms / max(gain, 1e-3)
+                env = 0.992 * env + 0.008 * target_env
+        scaled = blk * np.float32(gain)
+        ax = np.abs(scaled)
+        over = ax > knee
+        if np.any(over):
+            y = knee + width * np.tanh((ax[over] - knee) * inv_width)
+            scaled = scaled.copy()
+            scaled[over] = np.where(scaled[over] >= 0.0, y, -y).astype(np.float32)
+        out[i0 : i0 + hop] = scaled
     return out, raw_rms_arr
 
 

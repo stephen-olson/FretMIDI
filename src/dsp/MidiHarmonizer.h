@@ -41,6 +41,8 @@ public:
         SigurOpen     = 6,  // -12 sub-octave + open +7 fifth + +12 shimmer
         MkgeeDream    = 7,  // diatonic +5th + lush +9th (+2nd an octave above)
         Custom        = 8,  // direct toggleable interval-button bitmask!
+        ChoirBelow    = 9,  // vocal choir below lead: -3rd, -5th, -12
+        CloseChoir    = 10, // intimate close vocal stack: -3rd, -6th, +3rd
     };
 
     enum class Scale : int {
@@ -63,7 +65,9 @@ public:
     static constexpr uint16_t IntervalFifth   = 1u << 5;  // +7  (Diatonic +5th / +7 semis)
     static constexpr uint16_t IntervalOctUp   = 1u << 6;  // +12 (Oct Up)
     static constexpr uint16_t IntervalNinth   = 1u << 7;  // +14 (Lush 9th / Oct+2nd)
-    static constexpr uint16_t IntervalAllMask = 0x00FFu;
+    static constexpr uint16_t IntervalSub3rd  = 1u << 8;  // -3  (Diatonic -3rd below lead — essential for vocal choir!)
+    static constexpr uint16_t IntervalSub6th  = 1u << 9;  // -6  (Diatonic -6th below lead — close gospel/indie choir!)
+    static constexpr uint16_t IntervalAllMask = 0x03FFu;
 
     /** Map any preset Mode to its equivalent UI interval-button bitmask (for visual button sync). */
     static constexpr uint16_t presetToIntervals(Mode m) {
@@ -75,6 +79,8 @@ public:
             case Mode::ShimmerTriad:  return IntervalThird | IntervalFifth;
             case Mode::SigurOpen:     return IntervalSubOct | IntervalFifth | IntervalOctUp;
             case Mode::MkgeeDream:    return IntervalFifth | IntervalNinth;
+            case Mode::ChoirBelow:    return IntervalSubOct | IntervalSub4th | IntervalSub3rd;
+            case Mode::CloseChoir:    return IntervalSub6th | IntervalSub3rd | IntervalThird;
             case Mode::Off:
             case Mode::Custom:
             default:                  return IntervalNone;
@@ -303,6 +309,14 @@ public:
         return count;
     }
 
+    void setVocalRangeClamp(bool enabled) {
+        if (enabled != vocalRangeClamp) {
+            vocalRangeClamp = enabled;
+            if (mode != Mode::Off) reconcilePending = true;
+        }
+    }
+    bool isVocalRangeClamp() const { return vocalRangeClamp; }
+
     /** Compute exact harmony pitches for a single source MIDI note under current mode/key/scale/custom config. */
     int computeHarmonyPitches(int srcMidiNote, int* outPitches, int maxPitches) const {
         if (!outPitches || maxPitches <= 0 || mode == Mode::Off) return 0;
@@ -310,6 +324,10 @@ public:
         int n = 0;
         auto tryAdd = [&](int candidate) {
             if (n >= maxPitches || n >= MAX_HARMONY_PER_NOTE) return;
+            if (vocalRangeClamp) {
+                while (candidate > 81) candidate -= 12;  // keep choir warm below A5
+                while (candidate < 40) candidate += 12;  // keep choir clear above E2
+            }
             if (candidate < 24 || candidate > 115) return;
             if (candidate == srcMidiNote) return;
             for (int k = 0; k < n; ++k) {
@@ -347,15 +365,31 @@ public:
                 tryAdd(diatonicInterval(srcMidiNote, 4, 7.0f));
                 tryAdd(diatonicInterval(srcMidiNote, 8, 14.0f));
                 break;
+            case Mode::ChoirBelow:
+                tryAdd(diatonicInterval(srcMidiNote, -2, -3.5f));
+                tryAdd(diatonicInterval(srcMidiNote, -3, -5.0f));
+                tryAdd(srcMidiNote - 12);
+                break;
+            case Mode::CloseChoir:
+                tryAdd(diatonicInterval(srcMidiNote, -2, -3.5f));
+                tryAdd(diatonicInterval(srcMidiNote, -5, -8.5f));
+                tryAdd(diatonicInterval(srcMidiNote, 2, 3.5f));
+                break;
             case Mode::Custom: {
                 if (customIntervals & IntervalSubOct) {
                     tryAdd(srcMidiNote - 12);
+                }
+                if (customIntervals & IntervalSub6th) {
+                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, -5, -8.5f) : (srcMidiNote - 9));
                 }
                 if (customIntervals & IntervalSub5th) {
                     tryAdd(snapToScale ? diatonicInterval(srcMidiNote, -4, -7.0f) : (srcMidiNote - 7));
                 }
                 if (customIntervals & IntervalSub4th) {
                     tryAdd(snapToScale ? diatonicInterval(srcMidiNote, -3, -5.0f) : (srcMidiNote - 5));
+                }
+                if (customIntervals & IntervalSub3rd) {
+                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, -2, -3.5f) : (srcMidiNote - 3));
                 }
                 if (customIntervals & IntervalThird) {
                     tryAdd(snapToScale ? diatonicInterval(srcMidiNote, 2, 3.5f) : (srcMidiNote + 3));
@@ -708,6 +742,7 @@ private:
     bool snapToScale{true};
     float harmonyVelScale{0.76f};
     bool sendToMidiOut{true};
+    bool vocalRangeClamp{false};
     bool reconcilePending{false};
 
     uint64_t birthCounter{0};

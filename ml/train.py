@@ -399,7 +399,19 @@ def build_frame_targets_v7(
         if not n.get("truncated_start", False):
             # Best of BOTH worlds: crisp df=0 for <=5.0ms latency + FULL df=1,2,3 (and df=4 for low E2..C3!)
             w0 = 0.82 * (1.0 - frac) if frac < 0.55 else 0.28 * (1.0 - frac)
-            if m <= 48:
+            if m <= 41:
+                # Low bass (Drop C 36..F2 41): N_BASS=4096 settles over ~35-46ms (df=5..7)
+                onset_weights = (
+                    (0, w0),
+                    (1, 1.0),
+                    (2, 0.95),
+                    (3, 0.80 + 0.12 * frac),
+                    (4, 0.58 + 0.14 * frac),
+                    (5, 0.42 + 0.08 * frac),
+                    (6, 0.30 + 0.06 * frac),
+                    (7, 0.18 + 0.04 * frac),
+                )
+            elif m <= 48:
                 onset_weights = (
                     (0, w0),
                     (1, 1.0),
@@ -865,8 +877,9 @@ def focal_bce_with_logits(
 ) -> torch.Tensor:
     probs = torch.sigmoid(logits)
     bce = F.binary_cross_entropy_with_logits(logits, targets, reduction="none")
-    pt = targets * probs + (1.0 - targets) * (1.0 - probs)
-    focal = (1.0 - pt).clamp(min=1e-4) ** gamma
+    # Quality Focal Loss (|y - p|^gamma): identical to (1 - pt)^gamma on hard {0,1} targets,
+    # and eliminates the soft-target downward bias on onset/fine soft targets in (0, 1)!
+    focal = torch.abs(targets - probs).clamp(min=1e-4) ** gamma
     weights = 1.0 + (pos_weight - 1.0) * targets
     if extra_pos_weight is not None:
         weights = weights * (1.0 + extra_pos_weight * (targets > 0.15).float())

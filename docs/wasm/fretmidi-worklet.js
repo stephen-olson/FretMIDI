@@ -1,9 +1,9 @@
-// Felt v16 Live WebAssembly AudioWorkletProcessor
-// Runs the exact C++ SynthBleedCanceller + GuitarMidiEngine + MidiHarmonizer + PreviewSynth
+// Felt v18 Live WebAssembly AudioWorkletProcessor
+// Runs the exact C++ SynthBleedCanceller v2 + Guitar/Vocal Engine v2 + MidiHarmonizer + PreviewSynth v2
 // in real time at 128-sample Web Audio quanta (zero audio-thread heap allocations!).
-import createFretMIDIWasm from './fretmidi_wasm.js?v=16.0';
+import createFretMIDIWasm from './fretmidi_wasm.js?v=18.0';
 
-const TELEMETRY_FLOATS = 56;
+const TELEMETRY_FLOATS = 60;
 const MAX_CHUNK = 512;
 
 class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
@@ -141,6 +141,36 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
         break;
       case 'speakerSafe':
         this.mod._fm_set_speaker_safe(msg.value ? 1 : 0);
+        break;
+      case 'vocalMode':
+        if (this.mod._fm_set_vocal_mode) {
+          this.mod._fm_set_vocal_mode(msg.value ? 1 : 0);
+        }
+        break;
+      case 'monoMode':
+        if (this.mod._fm_set_mono_mode) {
+          this.mod._fm_set_mono_mode(msg.value ? 1 : 0);
+        }
+        break;
+      case 'hold':
+        if (this.mod._fm_set_hold) {
+          this.mod._fm_set_hold(msg.value ? 1 : 0);
+        }
+        break;
+      case 'sensitivity':
+        if (this.mod._fm_set_sensitivity) {
+          this.mod._fm_set_sensitivity(Number(msg.value ?? 0.5));
+        }
+        break;
+      case 'tunerMode':
+        if (this.mod._fm_set_tuner_mode) {
+          this.mod._fm_set_tuner_mode(msg.value ? 1 : 0);
+        }
+        break;
+      case 'velPressMode':
+        if (this.mod._fm_set_vel_press_mode) {
+          this.mod._fm_set_vel_press_mode((msg.velCurve ?? 1) | 0, (msg.pressMode ?? 1) | 0);
+        }
         break;
       case 'acousticProfile':
         this.mod._fm_set_acoustic_profile(msg.value ? 1 : 0);

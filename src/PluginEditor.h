@@ -160,6 +160,8 @@ public:
 
     void setPresetIndex(int idx);
     int getPresetIndex() const { return currentIdx; }
+    void setDirty(bool dirty);
+    void setOverrideLabel(const juce::String& lbl);
 
     void paint(juce::Graphics& g) override;
     void mouseMove(const juce::MouseEvent& e) override;
@@ -171,9 +173,11 @@ private:
     std::function<void(int)> onSelect;
     int currentIdx{0};
     int hoverZone{0};  // 0=none, 1=prev, 2=center, 3=next
+    bool isDirty{false};
+    juce::String overrideLabel;
 };
 
-// Crisp vector icon button (Rec dot, Save .mid arrow, Half-Moon theme toggle)
+// Crisp vector icon button (Rec dot, Save/Drag .mid arrow, Half-Moon theme toggle)
 class VectorIconButton : public juce::Button {
 public:
     enum class Kind { RecDot, SaveMidi, ThemeHalfMoon };
@@ -182,12 +186,15 @@ public:
 
     void setActiveState(bool active, int badgeNumber = 0);
     void paintButton(juce::Graphics& g, bool isHighlighted, bool isDown) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    std::function<void()> onDragOut;
 
 private:
     const EditorialTheme& theme;
     Kind iconKind;
     bool activeFlag{false};
     int badgeCount{0};
+    bool dragStarted{false};
 };
 
 class FretMIDIEditor : public juce::AudioProcessorEditor, private juce::Timer {
@@ -269,7 +276,9 @@ private:
     bool showSettings{false};
     int activePresetIdx{0};
 
-    // Header (ONLY 3 serene elements: Wordmark, Preset Bar + Rec/Save icon, Theme + Settings)
+    // Header (Wordmark, Guitar/Vocal Mode Switch, Preset Bar + Rec/Save icon, Theme + Setup)
+    juce::TextButton inputGuitarButton{"guitar"};
+    juce::TextButton inputVocalButton{"vocal"};
     PresetBarComponent presetBar;
     VectorIconButton recButton;
     VectorIconButton saveMidiButton;
@@ -302,7 +311,7 @@ private:
     juce::ComboBox harmKeyBox;
     juce::ComboBox harmScaleBox;
     juce::TextButton harmSnapButton{"in-key"};
-    std::array<juce::TextButton, 8> harmIntervalCells;
+    std::array<juce::TextButton, 10> harmIntervalCells;
 
     // Lower Right: 2x3 Square 2D XY Generative Graphic-Art FX Pads
     GraphicArtPad warpPad;
@@ -406,6 +415,10 @@ private:
     bool cachedLearnActive{false};
     bool cachedGuitarCalibrated{false};
     bool cachedStudioMode{false};
+    bool cachedVocalMode{false};
+    bool presetDirty{false};
+    uint32_t presetBaselineMask{0u};
+    int presetBaselineHarm{0};
     bool cachedSpeakerSafe{false};
     bool cachedDryThru{false};
     float cachedBleedErleDb{0.0f};

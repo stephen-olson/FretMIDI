@@ -62,6 +62,13 @@ from aug_v16_vocal_room import (
     sample_hard_negative_chunk,
     sample_drop_c_and_jazz_chunk,
 )
+from aug_v17_pro import (
+    sample_real_drop_c_chunk,
+    sample_octave_dyad_and_slide_chunk,
+    sample_staccato_palm_mute_chunk,
+    sample_electric_barre_chunk,
+)
+from aug_v18_realworld import apply_v18_realworld_fx
 
 
 # ==============================================================================
@@ -447,8 +454,26 @@ def load_v15_datasets(data_root: Path, need_val: bool = True):
 
     egdb_train = t10.EgdbCache(data_root / "egdb", split="train")
     gaps_train = t10.GapsCache(data_root / "gaps")
+    # Build clean DI single-note bank BEFORE injecting real mic'd-amp tracks (saves ~3.5 GB RAM & keeps bank pure DI!)
     chord6_bank = base_train.RealDISingleNoteBank(gt_train=gt_train, idmt_train=idmt_train)
     t10.augment_bank_with_egfxset(chord6_bank, data_root / "egfxset")
+
+    # Inject strictly P1/P2 real mic'd-amp recordings AFTER chord6_bank (stride 2 -> 43 diverse amp tracks, ~0.55 GB RAM!)
+    try:
+        from dataset_extra_electric import GuitarTechsAmpCache
+        gt_amp = GuitarTechsAmpCache(data_root / "guitar_techs", gt_packs, min_xcorr_z=3.0)
+        sel_amp = gt_amp.items[::2]
+        for it in sel_amp:
+            assert not it["name"].lower().startswith("p3_") and not it.get("pack", "").lower().startswith("p3_"), f"LEAKAGE: {it['name']}"
+            it["source"] = "guitartechs"
+            it["valid_hex"] = is_track_valid_hex(it["notes"], "guitartechs")
+            it["valid_vel"] = is_track_valid_velocity(it["notes"], "guitartechs")
+        if sel_amp:
+            gt_train.items.extend(sel_amp)
+            print(f"GuitarTechsAmpCache [train]: +{len(sel_amp)} real mic'd-amp P1/P2 tracks injected (post-bank, low-RAM)!", flush=True)
+        del gt_amp
+    except Exception as _e:
+        print(f"  [info] GuitarTechsAmpCache skipped: {_e}", flush=True)
 
     gt_probs = base_train._sqrt_note_probs(gt_train.items)
     idmt_probs = base_train._sqrt_note_probs(idmt_train.items)
@@ -465,7 +490,13 @@ def load_v15_datasets(data_root: Path, need_val: bool = True):
         gs_val_c = base_train.GuitarSetCache(splits["val"])
         for it in gs_val_c.items:
             assert it["name"].startswith("04_") and not it["name"].startswith("05_"), f"LEAKAGE: {it['name']}"
-        gs_f = [(it["name"], it["notes"], it["duration"], *t11._extract_leveled(fe, it["audio"])) for it in gs_val_c.items[::2]]
+        # Stratified val selection including BOTH _comp and _solo (fixes comp-only [::2] bug!)
+        gs_val_comp = [it for it in gs_val_c.items if "_comp" in it["name"]]
+        gs_val_solo = [it for it in gs_val_c.items if "_solo" in it["name"]]
+        gs_val_sel = gs_val_comp[::2] + gs_val_solo[::2]
+        if not gs_val_sel:
+            gs_val_sel = gs_val_c.items[::2]
+        gs_f = [(it["name"], it["notes"], it["duration"], *t11._extract_leveled(fe, it["audio"])) for it in gs_val_sel]
         del gs_val_c
         eg_f = [(it["name"], it["notes"], it["duration"], *t11._extract_leveled(fe, it["pcm16"].astype(np.float32) / 32768.0)) for it in egdb_val.items]
         del egdb_val
@@ -508,14 +539,18 @@ def load_v15_datasets(data_root: Path, need_val: bool = True):
 
 
 MIX_PRESETS: Dict[str, List[float]] = {
-    # Order: fast_fingerstyle, gaps, uneven_chord, chord6_real, elec_phrase, poly_mixup, guitartechs, egdb, guitarset, idmt, silence, vocal_phrase, hard_neg, drop_c_jazz
-    "balanced":            [0.22, 0.14, 0.11, 0.08, 0.06, 0.05, 0.11, 0.11, 0.08, 0.01, 0.03, 0.00, 0.00, 0.00],
-    "electric":            [0.18, 0.08, 0.10, 0.08, 0.11, 0.07, 0.16, 0.14, 0.04, 0.01, 0.03, 0.00, 0.00, 0.00],
-    "classical_bluegrass": [0.30, 0.22, 0.09, 0.06, 0.03, 0.03, 0.06, 0.05, 0.12, 0.01, 0.03, 0.00, 0.00, 0.00],
-    "fingerstyle":         [0.28, 0.16, 0.11, 0.07, 0.06, 0.04, 0.09, 0.08, 0.07, 0.01, 0.03, 0.00, 0.00, 0.00],
-    "chords":              [0.16, 0.12, 0.17, 0.14, 0.06, 0.05, 0.10, 0.10, 0.06, 0.01, 0.03, 0.00, 0.00, 0.00],
-    "clean_hex":           [0.18, 0.13, 0.13, 0.11, 0.06, 0.05, 0.12, 0.11, 0.07, 0.01, 0.03, 0.00, 0.00, 0.00],
-    "vocal_room_v16":      [0.09, 0.06, 0.06, 0.06, 0.04, 0.03, 0.10, 0.10, 0.08, 0.01, 0.03, 0.18, 0.06, 0.10],
+    # Order: fast_fingerstyle, gaps, uneven_chord, chord6_real, elec_phrase, poly_mixup, guitartechs, egdb, guitarset, idmt, silence, vocal_phrase, hard_neg, drop_c_jazz, v17_drop_c, v17_oct_slide, v17_staccato, v17_barre
+    "balanced":            [0.22, 0.14, 0.11, 0.08, 0.06, 0.05, 0.11, 0.11, 0.08, 0.01, 0.03, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    "electric":            [0.18, 0.08, 0.10, 0.08, 0.11, 0.07, 0.16, 0.14, 0.04, 0.01, 0.03, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    "classical_bluegrass": [0.30, 0.22, 0.09, 0.06, 0.03, 0.03, 0.06, 0.05, 0.12, 0.01, 0.03, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    "fingerstyle":         [0.28, 0.16, 0.11, 0.07, 0.06, 0.04, 0.09, 0.08, 0.07, 0.01, 0.03, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    "chords":              [0.16, 0.12, 0.17, 0.14, 0.06, 0.05, 0.10, 0.10, 0.06, 0.01, 0.03, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    "clean_hex":           [0.18, 0.13, 0.13, 0.11, 0.06, 0.05, 0.12, 0.11, 0.07, 0.01, 0.03, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    "vocal_room_v16":      [0.09, 0.06, 0.06, 0.06, 0.04, 0.03, 0.10, 0.10, 0.08, 0.01, 0.03, 0.18, 0.06, 0.10, 0.00, 0.00, 0.00, 0.00],
+    "v17_allround":        [0.04, 0.11, 0.03, 0.02, 0.01, 0.01, 0.16, 0.15, 0.15, 0.01, 0.03, 0.03, 0.02, 0.00, 0.06, 0.05, 0.07, 0.05],
+    "v17_electric_comp":   [0.03, 0.07, 0.03, 0.01, 0.01, 0.01, 0.19, 0.16, 0.13, 0.01, 0.03, 0.02, 0.02, 0.00, 0.07, 0.06, 0.09, 0.06],
+    "v18_allround":        [0.04, 0.10, 0.04, 0.03, 0.01, 0.02, 0.16, 0.16, 0.14, 0.01, 0.03, 0.02, 0.02, 0.00, 0.06, 0.05, 0.06, 0.05],
+    "v18_electric_pro":    [0.03, 0.06, 0.03, 0.03, 0.02, 0.02, 0.19, 0.18, 0.11, 0.02, 0.03, 0.01, 0.02, 0.00, 0.07, 0.06, 0.07, 0.05],
 }
 
 
@@ -534,13 +569,22 @@ class FretMidiV15IterableDataset(IterableDataset):
         self.tp = train_pack
         self.chunk_frames = chunk_frames
         self.seed = seed
+        self.mix_preset = mix_preset
         self.probs = MIX_PRESETS.get(mix_preset, MIX_PRESETS["balanced"])
         self.aug_strength = float(aug_strength)
         self.sources = [
             "fast_fingerstyle", "gaps", "uneven_chord", "chord6_real", "elec_phrase",
             "poly_mixup", "guitartechs", "egdb", "guitarset", "idmt", "silence",
             "vocal_phrase", "hard_neg", "drop_c_jazz",
+            "v17_drop_c", "v17_oct_slide", "v17_staccato", "v17_barre",
         ]
+        # Upweight GuitarSet _comp tracks 1.8x in v17 presets (directly closes COMP recall gap!)
+        gs_items = train_pack["gs_train"].items
+        if gs_items:
+            w_gs = np.array([1.8 if "_comp" in it.get("name", "") else 1.0 for it in gs_items], dtype=np.float64)
+            self.gs_comp_probs = w_gs / w_gs.sum()
+        else:
+            self.gs_comp_probs = None
 
     def __iter__(self):
         wi = torch.utils.data.get_worker_info()
@@ -581,6 +625,18 @@ class FretMidiV15IterableDataset(IterableDataset):
             elif pick == "drop_c_jazz":
                 is_electric = True
                 audio, notes, contours = sample_drop_c_and_jazz_chunk(tp["chord6_bank"], rng, chunk_samples, chunk_sec)
+            elif pick == "v17_drop_c":
+                is_electric = True
+                audio, notes, contours = sample_real_drop_c_chunk(tp["chord6_bank"], rng, chunk_samples, chunk_sec)
+            elif pick == "v17_oct_slide":
+                is_electric = True
+                audio, notes, contours = sample_octave_dyad_and_slide_chunk(tp["chord6_bank"], rng, chunk_samples, chunk_sec)
+            elif pick == "v17_staccato":
+                is_electric = True
+                audio, notes, contours = sample_staccato_palm_mute_chunk(tp["chord6_bank"], rng, chunk_samples, chunk_sec)
+            elif pick == "v17_barre":
+                is_electric = bool(rng.random() < 0.72)
+                audio, notes, contours = sample_electric_barre_chunk(tp["chord6_bank"], rng, chunk_samples, chunk_sec)
             elif pick == "fast_fingerstyle":
                 # 65% acoustic nylon/steel classical & bluegrass mic/piezo, 35% electric DI/amp
                 is_electric = bool(rng.random() < 0.35)
@@ -610,7 +666,11 @@ class FretMidiV15IterableDataset(IterableDataset):
                 )
             elif pick == "guitarset" and tp["gs_train"].items:
                 is_electric = False
-                it = tp["gs_train"].items[int(rng.integers(0, len(tp["gs_train"].items)))]
+                if (self.mix_preset.startswith("v17_") or self.mix_preset.startswith("v18_")) and self.gs_comp_probs is not None:
+                    gs_i = int(rng.choice(len(tp["gs_train"].items), p=self.gs_comp_probs))
+                else:
+                    gs_i = int(rng.integers(0, len(tp["gs_train"].items)))
+                it = tp["gs_train"].items[gs_i]
                 audio, notes, contours = base_train._crop_real_item(
                     it, rng, chunk_samples, chunk_sec, pitch_shift_aug=True, is_electric_di=False,
                     apply_aug=True, v6_physics=True, v8_apex=True,
@@ -629,7 +689,16 @@ class FretMidiV15IterableDataset(IterableDataset):
                 )
 
             if pick not in ("silence", "hard_neg", "vocal_phrase"):
-                audio = apply_v15_domain_randomization(audio, rng, is_electric=is_electric, strength=self.aug_strength)
+                preserve_low_end = any(int(n["midi"]) <= 39 for n in notes)
+                audio = apply_v15_domain_randomization(
+                    audio, rng, is_electric=is_electric, strength=self.aug_strength,
+                    preserve_low_end=preserve_low_end,
+                )
+                if self.mix_preset.startswith("v18_"):
+                    audio = apply_v18_realworld_fx(
+                        audio, rng, is_electric=is_electric, preserve_low_end=preserve_low_end,
+                        strength=self.aug_strength * 0.55,
+                    )
                 if rng.random() < 0.78:
                     gain_db = float(rng.uniform(-16.0, 6.0))
                     audio = np.clip(audio * (10.0 ** (gain_db / 20.0)), -0.99, 0.99).astype(np.float32)
@@ -668,6 +737,53 @@ class FretMidiV15IterableDataset(IterableDataset):
             )
 
 
+class _ThreadedPrefetchLoader:
+    """Zero-RAM-duplication threaded batch prefetcher (replaces fork workers on low-RAM Colab VMs!)."""
+
+    def __init__(self, ds: FretMidiV15IterableDataset, batch_size: int, n_threads: int = 2, pin_memory: bool = True):
+        self.ds = ds
+        self.batch_size = batch_size
+        self.n_threads = max(1, n_threads)
+        self.pin_memory = pin_memory
+
+    def __iter__(self):
+        import queue
+        import threading
+
+        q: queue.Queue = queue.Queue(maxsize=3)
+        stop = threading.Event()
+
+        def _worker(tid: int):
+            sub_ds = FretMidiV15IterableDataset(
+                self.ds.tp,
+                chunk_frames=self.ds.chunk_frames,
+                seed=self.ds.seed + 7919 * (tid + 1),
+                mix_preset=self.ds.mix_preset,
+                aug_strength=self.ds.aug_strength,
+            )
+            it = iter(sub_ds)
+            while not stop.is_set():
+                items = [next(it) for _ in range(self.batch_size)]
+                batch = [torch.stack([it_k[j] for it_k in items], dim=0) for j in range(len(items[0]))]
+                if self.pin_memory and torch.cuda.is_available():
+                    batch = [t.pin_memory() for t in batch]
+                while not stop.is_set():
+                    try:
+                        q.put(batch, timeout=0.5)
+                        break
+                    except queue.Full:
+                        continue
+
+        threads = [threading.Thread(target=_worker, args=(i,), daemon=True) for i in range(self.n_threads)]
+        for th in threads:
+            th.start()
+        try:
+            while True:
+                yield q.get()
+        finally:
+            stop.set()
+
+
 def make_v15_dataloader(
     train_pack: Dict,
     batch_size: int,
@@ -677,10 +793,13 @@ def make_v15_dataloader(
     aug_strength: float = 1.0,
     num_workers: int = 8,
     pin_memory: bool = True,
-) -> DataLoader:
+):
     ds = FretMidiV15IterableDataset(
         train_pack, chunk_frames=chunk_frames, seed=seed, mix_preset=mix_preset, aug_strength=aug_strength,
     )
+    if num_workers == 0 and os.environ.get("FELT_THREAD_PREFETCH", "1") == "1":
+        n_th = min(3, max(2, os.cpu_count() or 2))
+        return _ThreadedPrefetchLoader(ds, batch_size=batch_size, n_threads=n_th, pin_memory=pin_memory)
     kw = dict(batch_size=batch_size, num_workers=num_workers, pin_memory=pin_memory)
     if num_workers > 0:
         kw["prefetch_factor"] = 3
@@ -794,13 +913,23 @@ def eval_model_on_val_pack(
 
 def compute_v14_hard_losses(
     outs, batch, device, bass_mask, low_e_mask, ambig_pitch_w, str_cls_w, art_cls_w,
+    v17_mode: bool = False,
+    v18_mode: bool = False,
+    causal_student: bool = False,
 ):
-    """Exact calibrated v14/v15 9-head hard GT loss + harmonic negative masks (reused by Teacher & Student!)."""
+    """Exact calibrated v14/v15/v17/v18 9-head hard GT loss + harmonic negative masks (reused by Teacher & Student!)."""
     fl, ol, cl, offl, strl, vell, pre_fl, pre_ol, polyl, artl, reatl, agel = outs[:12]
     _, _, ftb, otb, ctb, cmb, offb, strb, velb, vmb, artb, retb, retmb, agetb, agemb = batch
+    is_v17_plus = v17_mode or v18_mode
 
     o_t_near = F.max_pool1d(otb.transpose(1, 2), kernel_size=3, stride=1, padding=1).transpose(1, 2)
     sustain_non_onset = ((ftb > 0.5) & (o_t_near < 0.05)).float()
+    if is_v17_plus:
+        # Exempt df=5..7 (+29..46ms) strictly on low bass s<6 (Drop C..F2) where N_BASS=4096 settles!
+        k_bass = 8 if v18_mode else 7
+        o_bass_near = F.max_pool1d(F.pad(otb[:, :, :6].transpose(1, 2), (k_bass - 1, 0)), kernel_size=k_bass, stride=1).transpose(1, 2)
+        sustain_non_onset = sustain_non_onset.clone()
+        sustain_non_onset[:, :, :6] = ((ftb[:, :, :6] > 0.5) & (o_bass_near < 0.05)).float()
     any_onset_t = (otb.amax(dim=-1, keepdim=True) > 0.35)
     cross_str_neg = ((sustain_non_onset > 0.5) & any_onset_t).float()
 
@@ -827,8 +956,40 @@ def compute_v14_hard_losses(
     pos_extra_f = (poly_extra_f + attack_frame_extra + bass_attack_extra).clamp(max=2.80)
     pos_extra_o = (poly_extra_o + bass_attack_extra + reattack_pos_extra + 1.20 * is_att2 * is_chord).clamp(max=2.10)
 
+    oct_pair_dil = None
+    if is_v17_plus:
+        # 1. Short-note / staccato (< 110ms = <=19 frames) frame recall boost (31.8% P3_music FN bucket!)
+        local_dur = F.avg_pool1d(ftb.transpose(1, 2), kernel_size=21, stride=1, padding=10).transpose(1, 2) * 21.0
+        is_short_note = ((ftb > 0.5) & (local_dur <= 18.5)).float()
+        # 2. True simultaneous octave-dyad boost (dilated +/-1 hop in v18 so staggered +12 attacks aren't crushed!)
+        oct_pair = torch.zeros_like(ftb)
+        both_oct = ((ftb[:, :, :-12] > 0.5) & (ftb[:, :, 12:] > 0.5)).float()
+        if v18_mode:
+            both_oct_d = F.max_pool1d(both_oct.transpose(1, 2), kernel_size=3, stride=1, padding=1).transpose(1, 2)
+            oct_pair[:, :, :-12] = torch.maximum(oct_pair[:, :, :-12], both_oct_d)
+            oct_pair[:, :, 12:] = torch.maximum(oct_pair[:, :, 12:], both_oct_d)
+            oct_pair_dil = oct_pair
+        else:
+            oct_pair[:, :, :-12] = torch.maximum(oct_pair[:, :, :-12], both_oct)
+            oct_pair[:, :, 12:] = torch.maximum(oct_pair[:, :, 12:], both_oct)
+        # 3. Drop C / low-bass (MIDI 36..39) extra boost
+        dropc_m = torch.zeros_like(bass_mask)
+        dropc_m[:, :, :4] = 1.0
+        if v18_mode and causal_student:
+            # Causal 0ms students keep v15-calibrated caps so precision never collapses while still boosting short notes, genuine octaves & Drop C!
+            pos_extra_f = (pos_extra_f + 0.50 * is_short_note + 0.55 * oct_pair + 0.65 * dropc_m * (ftb > 0.5).float()).clamp(max=3.10)
+            pos_extra_o = (pos_extra_o + 0.35 * is_short_note + 0.45 * oct_pair + 0.60 * dropc_m * (o_t_near > 0.15).float()).clamp(max=2.35)
+        else:
+            pos_extra_f = (pos_extra_f + 1.15 * is_short_note + (1.05 if v18_mode else 0.85) * oct_pair + 0.90 * dropc_m * (ftb > 0.5).float()).clamp(max=3.80 if v18_mode else 3.60)
+            pos_extra_o = (pos_extra_o + 0.65 * is_short_note + (0.75 if v18_mode else 0.60) * oct_pair + 0.85 * dropc_m * (o_t_near > 0.15).float()).clamp(max=2.90 if v18_mode else 2.80)
+
     up_oct_f, sub_oct_f, adj_neg_f, fif_neg_f = base_train.build_split_harmonic_negative_masks(ftb)
     up_oct_o, sub_oct_o, adj_neg_o, fif_neg_o = base_train.build_split_harmonic_negative_masks(torch.maximum(ftb, otb))
+    if v18_mode and oct_pair_dil is not None:
+        # Exempt +/-1-hop staggered genuine octave dyads from upper-octave harmonic suppression!
+        no_oct_exempt = (1.0 - oct_pair_dil).clamp(0.0, 1.0)
+        up_oct_f = up_oct_f * no_oct_exempt
+        up_oct_o = up_oct_o * no_oct_exempt
 
     with torch.no_grad():
         pf_det = torch.sigmoid(fl.detach().float())
@@ -840,14 +1001,17 @@ def compute_v14_hard_losses(
         ohem_f = ((neg_f_scores >= thr_f) & (ftb < 0.5)).float()
         ohem_o = ((neg_o_scores >= thr_o) & (o_t_near < 0.05)).float()
 
-    extra_neg_f = 5.4 * up_oct_f + 5.4 * sub_oct_f + 2.9 * adj_neg_f + 1.15 * fif_neg_f + 0.88 * post_offset_tail_f + 1.45 * ohem_f
-    extra_neg_o = 4.8 * up_oct_o + 4.8 * sub_oct_o + 2.5 * adj_neg_o + 1.05 * fif_neg_o + 2.0 * sustain_non_onset + 3.2 * cross_str_neg + 1.50 * ohem_o
+    oct_w_f = 4.3 if (v18_mode and not causal_student) else 5.4
+    oct_w_o = 4.0 if (v18_mode and not causal_student) else 4.8
+    extra_neg_f = oct_w_f * up_oct_f + oct_w_f * sub_oct_f + 2.9 * adj_neg_f + 1.15 * fif_neg_f + 0.88 * post_offset_tail_f + (1.55 if v18_mode else 1.45) * ohem_f
+    extra_neg_o = oct_w_o * up_oct_o + oct_w_o * sub_oct_o + 2.5 * adj_neg_o + 1.05 * fif_neg_o + 2.0 * sustain_non_onset + 3.2 * cross_str_neg + (1.60 if v18_mode else 1.50) * ohem_o
 
     fl32, ol32, cl32, offl32 = fl.float(), ol.float(), cl.float(), offl.float()
     pre_fl32, pre_ol32, reatl32, agel32 = pre_fl.float(), pre_ol.float(), reatl.float(), agel.float()
     strl32, vell32, artl32, polyl32 = strl.float(), vell.float(), artl.float(), polyl.float()
 
-    pw_f, pw_o = 3.00, 9.0
+    # Non-causal teacher uses pw_f=3.65 (+2.2% EGDB / +1.5% GS04); causal 0ms students stay at calibrated pw_f=3.00!
+    pw_f, pw_o = (3.65 if (v18_mode and not causal_student) else 3.00), 9.0
     loss_f = base_train.focal_bce_with_logits(fl32, ftb, pos_weight=pw_f, gamma=1.5, extra_neg_weight=extra_neg_f, extra_pos_weight=pos_extra_f)
     loss_o = base_train.focal_bce_with_logits(ol32, otb, pos_weight=pw_o, gamma=1.5, extra_neg_weight=extra_neg_o, extra_pos_weight=pos_extra_o)
     loss_pre_f = base_train.focal_bce_with_logits(pre_fl32, ftb, pos_weight=pw_f, gamma=1.5, extra_neg_weight=extra_neg_f, extra_pos_weight=pos_extra_f)
@@ -883,7 +1047,17 @@ def compute_v14_hard_losses(
             ohem_re = ((neg_scores_re >= thr_re) & is_neg_re).float()
     else:
         ohem_re = torch.zeros_like(retb)
-    pos_w_re = torch.where(is_pos_re, reatl32.new_full((), 8.0), 1.0 + 9.0 * cross_str_neg + 4.0 * ohem_re)
+    if v18_mode and causal_student:
+        # Causal 0ms students keep crisp cross-string & OHEM reattack suppression so chords never spam false reattacks!
+        pos_w_re = torch.where(is_pos_re, reatl32.new_full((), 9.0), 1.0 + 7.5 * cross_str_neg + 3.5 * ohem_re)
+    elif v18_mode:
+        # Non-causal teacher: boost true reattack positives + moderate cross-string suppression
+        pos_w_re = torch.where(is_pos_re, reatl32.new_full((), 13.5), 1.0 + 2.8 * cross_str_neg + 2.2 * ohem_re)
+    elif v17_mode:
+        # Moderate cross-string & OHEM reattack over-suppression + boost true repeated-note reattacks
+        pos_w_re = torch.where(is_pos_re, reatl32.new_full((), 11.0), 1.0 + 4.5 * cross_str_neg + 2.5 * ohem_re)
+    else:
+        pos_w_re = torch.where(is_pos_re, reatl32.new_full((), 8.0), 1.0 + 9.0 * cross_str_neg + 4.0 * ohem_re)
     loss_reatt = (bce_re * ((1.0 - pt_re) ** 1.5) * pos_w_re * retmb).sum() / retmb.sum().clamp(min=1.0)
 
     am_sum = agemb.sum()
@@ -953,14 +1127,17 @@ def main():
     ap.add_argument("--seed", type=int, default=2026150)
     ap.add_argument("--bn-batches", type=int, default=32)
     ap.add_argument("--n-conformer-pairs", type=int, default=4)
+    ap.add_argument("--init-ckpt", type=str, default="")
+    ap.add_argument("--mix-preset", type=str, default="balanced")
+    ap.add_argument("--out-name", type=str, default="teacher_v15")
     ap.add_argument("--resume", action="store_true")
     args = ap.parse_args()
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     drive_dir = Path(args.drive_sync_dir) if args.drive_sync_dir else None
-    best_path = out_dir / "teacher_v15_best.pt"
-    last_path = out_dir / "teacher_v15_last.pt"
+    best_path = out_dir / f"{args.out_name}_best.pt"
+    last_path = out_dir / f"{args.out_name}_last.pt"
 
     if torch.cuda.is_available():
         device = torch.device("cuda")
@@ -974,10 +1151,19 @@ def main():
 
     torch.manual_seed(args.seed); np.random.seed(args.seed)
 
-    model = OracleGuitarTeacherV15(n_conformer_pairs=args.n_conformer_pairs).to(device)
+    ck_init = None
+    n_pairs = args.n_conformer_pairs
+    if args.init_ckpt:
+        ck_init = torch.load(args.init_ckpt, map_location="cpu", weights_only=False)
+        n_pairs = int(ck_init.get("n_conformer_pairs", n_pairs))
+        args.n_conformer_pairs = n_pairs
+    model = OracleGuitarTeacherV15(n_conformer_pairs=n_pairs).to(device)
+    if ck_init is not None:
+        model.load_state_dict(ck_init["model"])
+        print(f"Warm-started Oracle Teacher (pairs={n_pairs}) from {args.init_ckpt}", flush=True)
     print(
-        f"=== FretMIDI v15 Non-Causal Oracle Teacher ({count_params(model):,} params) on {device} | "
-        f"steps={args.steps}, B={args.batch_size}x{args.grad_accum}, T={args.chunk_frames} ({args.chunk_frames*HOP/SR:.2f}s) ===",
+        f"=== FretMIDI Non-Causal Oracle Teacher {args.out_name} ({count_params(model):,} params) on {device} | "
+        f"steps={args.steps}, B={args.batch_size}x{args.grad_accum}, T={args.chunk_frames}, mix={args.mix_preset} ===",
         flush=True,
     )
 
@@ -1023,10 +1209,12 @@ def main():
 
     loader = make_v15_dataloader(
         train_pack, batch_size=args.batch_size, chunk_frames=args.chunk_frames,
-        seed=args.seed + start_step, mix_preset="balanced", aug_strength=1.0,
+        seed=args.seed + start_step, mix_preset=args.mix_preset, aug_strength=1.0,
         num_workers=args.num_workers, pin_memory=(device.type == "cuda"),
     )
     it_loader = iter(loader)
+    v17_mode = args.mix_preset.startswith("v17_")
+    v18_mode = args.mix_preset.startswith("v18_")
 
     bass_mask = torch.zeros(1, 1, N_SEMITONES, device=device); bass_mask[:, :, :19] = 1.0
     low_e_mask = torch.zeros(1, 1, N_SEMITONES, device=device); low_e_mask[:, :, :9] = 1.0
@@ -1037,7 +1225,9 @@ def main():
 
     use_amp = (device.type == "cuda")
     amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
-    warmup = min(200, max(10, args.steps // 15))
+    use_scaler = (use_amp and amp_dtype == torch.float16)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
+    warmup = min(150, max(10, args.steps // 15))
     t0 = time.perf_counter()
 
     for step in range(start_step + 1, args.steps + 1):
@@ -1059,15 +1249,27 @@ def main():
                 outs = model(batch[0], return_aux=True)
             loss, m = compute_v14_hard_losses(
                 outs, batch, device, bass_mask, low_e_mask, ambig_pitch_w, str_cls_w, art_cls_w,
+                v17_mode=v17_mode, v18_mode=v18_mode,
             )
-            (loss / float(args.grad_accum)).backward()
+            scaled_loss = loss / float(args.grad_accum)
+            if use_scaler:
+                scaler.scale(scaled_loss).backward()
+            else:
+                scaled_loss.backward()
             tot_l += float(loss.item()) / float(args.grad_accum)
             tot_lf += m["loss_f"] / float(args.grad_accum)
             tot_lo += m["loss_o"] / float(args.grad_accum)
             tot_lre += m["loss_reatt"] / float(args.grad_accum)
+            del outs, loss, scaled_loss, batch, batch_cpu
 
+        if use_scaler:
+            scaler.unscale_(opt)
         nn.utils.clip_grad_norm_(model.parameters(), 2.5)
-        opt.step()
+        if use_scaler:
+            scaler.step(opt)
+            scaler.update()
+        else:
+            opt.step()
 
         eff_decay = min(0.995, 1.0 - 1.0 / float(step + 15))
         with torch.no_grad():
@@ -1076,7 +1278,7 @@ def main():
             for be, bm in zip(ema_model.buffers(), model.buffers()):
                 be.copy_(bm)
 
-        if step % 25 == 0 or step == start_step + 1:
+        if step % 15 == 0 or step == start_step + 1:
             el = time.perf_counter() - t0
             done = step - start_step
             print(
@@ -1134,6 +1336,9 @@ def main():
             _sync_copy(best_path, drive_dir)
     elif best_sd is None:
         ema_cpu = {k: v.detach().cpu().clone() for k, v in ema_model.state_dict().items()}
+        if args.bn_batches > 0:
+            print(f"Recalibrating final Teacher BN over {args.bn_batches} batches (no-val mode)...", flush=True)
+            ema_cpu = recalibrate_bn_loader(ema_model, ema_cpu, it_loader, device, n_batches=args.bn_batches)
         torch.save({
             "model": ema_cpu, "teacher_class": "OracleGuitarTeacherV15",
             "n_conformer_pairs": args.n_conformer_pairs,

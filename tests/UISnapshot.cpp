@@ -187,5 +187,26 @@ int main(int argc, char** argv) {
     saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v15_learn_guitar.png"));
     proc.cancelLearnGuitar();
 
+    // 8. Dedicated Vocal Mode Live Snapshot ("07 vocal choir" + sung E4 + Choir Below harmonies + C2..C6 axis!)
+    proc.prepareToPlay(static_cast<double>(wavSr), 128);
+    proc.applyPreset(6);  // "07 vocal choir" (automatically engages inputMode=Vocal + Choir Below!)
+    std::vector<float> vocalE4(static_cast<size_t>(wavSr * 0.72), 0.0f);
+    double ph = 0.0;
+    for (size_t i = 0; i < vocalE4.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(wavSr);
+        const float env = std::min(1.0f, t / 0.03f);
+        // Realistic singing vibrato (+/- 35 cents @ 5.5 Hz) around E4 (329.63 Hz)
+        const float fInst = 329.63f * std::pow(2.0f, (0.35f * std::sin(2.0f * 3.14159265f * 5.5f * t)) / 12.0f);
+        ph += 2.0 * 3.14159265358979323846 * static_cast<double>(fInst) / static_cast<double>(wavSr);
+        float s = 0.45f * std::sin(ph) + 0.30f * std::sin(2.0 * ph) + 0.18f * std::sin(3.0 * ph)
+                + 0.08f * std::sin(4.0 * ph);
+        vocalE4[i] = static_cast<float>(s) * 0.35f * env;
+    }
+    feedAudio(proc, vocalE4, vocalE4.size());
+    editor->setSnapshotView(false, false, false, false);
+    editor->syncForSnapshot(false);
+    editor->syncForSnapshot(false);
+    saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v17_vocal_choir.png"));
+
     return 0;
 }

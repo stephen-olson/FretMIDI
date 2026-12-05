@@ -31,7 +31,7 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    int getNumPrograms() override { return 5; }
+    int getNumPrograms() override { return 8; }
     int getCurrentProgram() override { return currentPresetIndex; }
     void setCurrentProgram(int index) override { applyPreset(index); }
     const juce::String getProgramName(int index) override;
@@ -42,6 +42,12 @@ public:
 
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
     void applyPreset(int presetIndex);
+    bool isVocalMode() const {
+        return params.inputMode != nullptr && params.inputMode->load(std::memory_order_relaxed) > 0.5f;
+    }
+    bool isStandaloneApp() const {
+        return wrapperType == wrapperType_Standalone || wrapperType == wrapperType_Undefined;
+    }
 
     struct VoiceUI {
         bool active{false};
@@ -139,6 +145,7 @@ private:
 
     juce::AudioProcessorValueTreeState apvts;
     struct CachedParams {
+        std::atomic<float>* inputMode{nullptr};
         std::atomic<float>* trackingMode{nullptr};
         std::atomic<float>* noiseGateDb{nullptr};
         std::atomic<float>* sensitivity{nullptr};
@@ -188,6 +195,8 @@ private:
         std::array<std::atomic<float>*, 6> strMode{};
     } params;
     fretmidi::GuitarMidiEngine engine;
+    fretmidi::MidiStateMachine::Config lastPushedCfg{};
+    bool hasPushedCfg{false};
     fretmidi::AutoCalibrator calibrator;
     fretmidi::GuitarFingerprintWizard learnWizard;
     fretmidi::GuitarProfile activeGuitarProfile{};
@@ -210,6 +219,9 @@ private:
     float smoothedInputGain{1.0f};
     float inCh0Env{0.0f};
     float inCh1Env{0.0f};
+    float inChWeightL{0.5f};
+    float inChWeightR{0.5f};
+    float lastPublishedSpkFloor{-1.0f};
     bool midiSustainPedalDown{false};
     bool wasPlaying{false};
     bool wasTunerMode{false};

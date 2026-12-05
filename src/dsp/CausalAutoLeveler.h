@@ -22,7 +22,7 @@ public:
     static constexpr float kTargetRms = 0.090f;   // -20.9 dBFS neural sweet spot (dead-center of real guitars!)
     static constexpr float kGateRms   = 0.0075f;  // -42.5 dBFS (strictly above -46 dBFS single-coil hum!)
     static constexpr float kRelaxRms  = 0.0055f;  // -45.2 dBFS (long hum pause relaxation threshold)
-    static constexpr float kMinGain   = 0.55f;    // -5.2 dB gentle pad for super-hot active pickups
+    static constexpr float kMinGain   = 0.35f;    // -9.1 dB pad for super-hot active pickups / loud strums
     static constexpr float kMaxGain   = 4.00f;    // +12.0 dB clean lift for quiet passive single-coils
 
     void reset() {
@@ -34,7 +34,8 @@ public:
 
     /**
      * Process one 128-sample 22.05 kHz hop strictly causally (0 future samples, 0 allocations).
-     * Peak-Hold Rig-Level Tracker (fast 130ms attack, ultra-slow 2.3s release -> ZERO tail pumping!).
+     * Peak-Hold Rig-Level Tracker (fast 96ms attack, 220ms attenuation recovery, 830ms boost hold,
+     * smooth silence relaxation back to 1.0x when attenuated -> zero post-chord silence lockup!).
      * Writes leveled audio to `out128` and raw unboosted hop RMS to `rawRmsOut`.
      */
     void processHop128(const float* in128, float* out128, float& rawRmsOut) {
@@ -47,17 +48,26 @@ public:
         rawRmsOut = rawRms;
 
         if (rawRms > kGateRms) {
-            // Fast upward attack (96ms) tracks hot plucks; slow 830ms downward track prevents tail pumping!
-            const float alpha = (rawRms > env) ? 0.060f : 0.0070f;
+            // Fast upward attack (96ms) tracks hot plucks; faster 220ms downward recovery while attenuating
+            // (gain < 0.95) prevents quiet fingerpicking after a loud chord from getting crushed; slow 830ms
+            // downward track while boosting prevents tail pumping!
+            const float alpha = (rawRms > env) ? 0.060f : ((gain < 0.95f) ? 0.026f : 0.0070f);
             env = (1.0f - alpha) * env + alpha * rawRms;
             const float tgtGain = std::clamp(kTargetRms / std::max(env, 1e-4f), kMinGain, kMaxGain);
             gain = 0.94f * gain + 0.06f * tgtGain;
-        } else if (rawRms < kRelaxRms && gain > 1.8f) {
-            // Gently relax high passive-pickup gain AND env together during long silence/hum pauses
-            // so the next quiet note doesn't instantly snap gain back to 4.0x!
-            gain = 0.996f * gain + 0.004f * 1.8f;
-            const float targetEnv = kTargetRms / std::max(gain, 1e-3f);
-            env = 0.996f * env + 0.004f * targetEnv;
+        } else if (rawRms < kRelaxRms) {
+            if (gain > 1.8f) {
+                // Gently relax high passive-pickup gain AND env together during long silence/hum pauses
+                gain = 0.996f * gain + 0.004f * 1.8f;
+                const float targetEnv = kTargetRms / std::max(gain, 1e-3f);
+                env = 0.996f * env + 0.004f * targetEnv;
+            } else if (gain < 0.98f) {
+                // Smoothly recover attenuated gain back toward 1.0x during silence so loud chords NEVER
+                // permanently lock gain at 0.35x..0.55x before a quiet phrase!
+                gain = 0.992f * gain + 0.008f * 1.0f;
+                const float targetEnv = kTargetRms / std::max(gain, 1e-3f);
+                env = 0.992f * env + 0.008f * targetEnv;
+            }
         }
 
         // Smooth C2 soft-knee ceiling above 0.85 -> prevents hard square-wave clipping on sudden loud strums!

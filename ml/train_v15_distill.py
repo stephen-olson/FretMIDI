@@ -67,6 +67,8 @@ def compute_oc_mad_distillation_loss(
     batch,
     hard_masks: Dict,
     temp: float = 1.4,
+    v17_mode: bool = False,
+    v18_mode: bool = False,
 ):
     """
     Octave-Clean Masked Asymmetric Distillation (OC-MAD) + Predictive-Coding Feature Hint.
@@ -76,6 +78,7 @@ def compute_oc_mad_distillation_loss(
     s_fl, s_ol, s_cl, s_offl, s_strl, s_vell, _, _, _, s_artl, s_reatl, s_agel = [t.float() for t in s_outs[:12]]
     t_fl, t_ol, t_cl, t_offl, t_strl, t_vell, t_artl, t_reatl, t_agel = [t.detach().float() for t in t_outs[:9]]
     _, _, ftb, otb, _, cmb, _, _, _, vmb, artb, retb, retmb, _, agemb = batch
+    is_v17_plus = v17_mode or v18_mode
 
     harm_neg_f = hard_masks["harm_neg_f"]  # bool (B, T, 53)
     harm_neg_o = hard_masks["harm_neg_o"]  # bool (B, T, 53)
@@ -86,25 +89,28 @@ def compute_oc_mad_distillation_loss(
     inv_T = 1.0 / T_kd
     t2 = T_kd * T_kd
 
-    # 1. Octave-Clean Frame KL
+    # 1. Octave-Clean Frame KL (calibrated to preserve teacher_v18's exact Bayes prior!)
     pt_f = torch.sigmoid(t_fl * inv_T)
     clean_block_f = harm_neg_f | is_sil_chunk
     pt_f_safe = torch.where(clean_block_f, pt_f.clamp(max=0.015), pt_f)
+    if is_v17_plus:
+        # Gentle Positive-GT Teacher Floor: protects Drop C & octaves without inflating clean false positives
+        pt_f_safe = torch.where(ftb > 0.5, torch.maximum(pt_f_safe, ftb * (0.78 if v18_mode else 0.86)), pt_f_safe)
     rescue_f = (~clean_block_f) & ((ftb > 0.5) | (pt_f > 0.35))
     w_f = torch.where(rescue_f, torch.full_like(pt_f, 3.0), torch.where(clean_block_f, torch.full_like(pt_f, 1.5), torch.full_like(pt_f, 0.5)))
     loss_kd_f = (_binary_kl_with_logits(s_fl * inv_T, pt_f_safe) * w_f).sum() / w_f.sum().clamp(min=1.0) * t2
 
-    # 2. Octave-Clean Onset KL (high weight on onset windows + teacher-rescued soft attacks!)
+    # 2. Octave-Clean Onset KL (clean 10:1 weighted mean — avoids 60x positive bias explosion!)
     pt_o = torch.sigmoid(t_ol * inv_T)
     clean_block_o = harm_neg_o | is_sil_chunk
     pt_o_safe = torch.where(clean_block_o, pt_o.clamp(max=0.012), pt_o)
+    if is_v17_plus:
+        pt_o_safe = torch.where(otb > 0.5, torch.maximum(pt_o_safe, otb * (0.65 if v18_mode else 0.72)), pt_o_safe)
     rescue_o = (~clean_block_o) & ((o_t_near > 0.05) | (pt_o > 0.30))
-    w_o = torch.where(rescue_o, torch.full_like(pt_o, 4.0), torch.where(clean_block_o, torch.full_like(pt_o, 1.5), torch.full_like(pt_o, 0.4)))
+    w_o = torch.where(rescue_o, torch.full_like(pt_o, 4.5 if v18_mode else 4.0), torch.where(clean_block_o, torch.full_like(pt_o, 1.8 if v18_mode else 1.5), torch.full_like(pt_o, 0.45 if v18_mode else 0.4)))
     loss_kd_o = (_binary_kl_with_logits(s_ol * inv_T, pt_o_safe) * w_o).sum() / w_o.sum().clamp(min=1.0) * t2
 
-    # 3. Dedicated Kalman Re-Attack KL (strictly inside valid sustain/reattack cells retmb > 0.5)
-    #    Forensics kill-shot: clamp cross-string bleed negatives <= 0.012 with 5.0x clean weight
-    #    so sustaining bass/melody strings NEVER double-trigger on fast classical/bluegrass plucks!
+    # 3. Dedicated Kalman Re-Attack KL (keeps crisp precision & prevents false reattack spam on chords!)
     cross_str_neg_re = hard_masks.get("cross_str_neg", torch.zeros_like(harm_neg_o)) & (retb <= 0.5)
     pt_re = torch.sigmoid(t_reatl * inv_T)
     pt_re_safe = torch.where(
@@ -112,10 +118,14 @@ def compute_oc_mad_distillation_loss(
         pt_re.clamp(max=0.012),
         torch.where((retb <= 0.5) & (pt_re < 0.15), pt_re.clamp(max=0.02), pt_re),
     )
+    if is_v17_plus:
+        pt_re_safe = torch.where((retb > 0.5) & (retmb > 0.5), torch.maximum(pt_re_safe, retb * (0.72 if v18_mode else 0.78)), pt_re_safe)
+    w_re_cross = 4.5 if v18_mode else (3.0 if v17_mode else 5.0)
+    w_re_pos = 3.5 if v18_mode else (4.0 if v17_mode else 3.5)
     w_re = torch.where(
         cross_str_neg_re,
-        torch.full_like(pt_re, 5.0),
-        torch.where((retb > 0.5) | ((~cross_str_neg_re) & (pt_re > 0.35)), torch.full_like(pt_re, 3.5), torch.full_like(pt_re, 1.0)),
+        torch.full_like(pt_re, w_re_cross),
+        torch.where((retb > 0.5) | ((~cross_str_neg_re) & (pt_re > 0.35)), torch.full_like(pt_re, w_re_pos), torch.full_like(pt_re, 1.0)),
     ) * retmb
     loss_kd_re = (_binary_kl_with_logits(s_reatl * inv_T, pt_re_safe) * w_re).sum() / w_re.sum().clamp(min=1.0) * t2
 
@@ -189,19 +199,20 @@ def compute_oc_mad_distillation_loss(
 
 
 def main():
-    ap = argparse.ArgumentParser(description="FretMIDI v15 OC-MAD Causal Student Distillation on A100.")
+    ap = argparse.ArgumentParser(description="FretMIDI v15/v18 OC-MAD Causal Student Distillation on A100.")
     ap.add_argument("--variant", choices=["titan", "web"], required=True)
-    ap.add_argument("--teacher-ckpt", type=str, required=True)
+    ap.add_argument("--teacher-ckpt", type=str, default="")
     ap.add_argument("--init-ckpt", type=str, default="")
     ap.add_argument("--data-root", type=str, default=str(ROOT / "data"))
     ap.add_argument("--out-dir", type=str, default=str(ROOT / "checkpoints/v15"))
     ap.add_argument("--drive-sync-dir", type=str, default="")
     ap.add_argument("--run-name", type=str, default="s1")
-    ap.add_argument("--mix-preset", choices=["balanced", "electric", "classical_bluegrass", "fingerstyle", "chords", "clean_hex", "vocal_room_v16"], default="balanced")
+    ap.add_argument("--mix-preset", choices=["balanced", "electric", "classical_bluegrass", "fingerstyle", "chords", "clean_hex", "vocal_room_v16", "v17_allround", "v17_electric_comp", "v18_allround", "v18_electric_pro"], default="balanced")
     ap.add_argument("--aug-strength", type=float, default=1.0)
     ap.add_argument("--kd-weight", type=float, default=0.55)
     ap.add_argument("--kd-temp", type=float, default=1.4)
     ap.add_argument("--anchor-weight", type=float, default=1.5e-5)
+    ap.add_argument("--target-delay-hops", type=int, default=0)
     ap.add_argument("--steps", type=int, default=2500)
     ap.add_argument("--batch-size", type=int, default=24)
     ap.add_argument("--grad-accum", type=int, default=1)
@@ -239,16 +250,23 @@ def main():
 
     torch.manual_seed(args.seed); np.random.seed(args.seed)
 
-    # 1. Load frozen Non-Causal Oracle Teacher
-    t_ck = torch.load(args.teacher_ckpt, map_location="cpu", weights_only=False)
-    teacher = OracleGuitarTeacherV15(n_conformer_pairs=int(t_ck.get("n_conformer_pairs", 4))).to(device).eval()
-    teacher.load_state_dict(t_ck["model"])
-    for p in teacher.parameters():
-        p.requires_grad_(False)
-    n_teacher_p = sum(p.numel() for p in teacher.parameters())
-    print(f"Loaded frozen Oracle Teacher ({n_teacher_p:,} params) from {args.teacher_ckpt}", flush=True)
+    # 1. Load frozen Non-Causal Oracle Teacher (optional when --kd-weight 0.0 for hard-GT diversity training!)
+    use_teacher = (args.kd_weight > 0.0 and bool(args.teacher_ckpt))
+    teacher = None
+    teacher_c_semi = 256
+    if use_teacher:
+        t_ck = torch.load(args.teacher_ckpt, map_location="cpu", weights_only=False)
+        teacher = OracleGuitarTeacherV15(n_conformer_pairs=int(t_ck.get("n_conformer_pairs", 4))).to(device).eval()
+        teacher.load_state_dict(t_ck["model"])
+        for p in teacher.parameters():
+            p.requires_grad_(False)
+        teacher_c_semi = teacher.c_semi
+        n_teacher_p = sum(p.numel() for p in teacher.parameters())
+        print(f"Loaded frozen Oracle Teacher ({n_teacher_p:,} params) from {args.teacher_ckpt}", flush=True)
+    else:
+        print(f"Pure Hard-GT Training Mode (kd_weight={args.kd_weight} — zero teacher distillation for true diversity!)", flush=True)
 
-    # 2. Load causal v14 student warm-start (arch_version=10, exact drop-in C++/WASM!)
+    # 2. Load causal student warm-start (arch_version=10, exact drop-in C++/WASM!)
     student = build_model(arch_version=10, c_fine=cf, c_semi=cs)
     st_init = torch.load(init_ckpt, map_location="cpu", weights_only=False)
     student.load_state_dict(st_init["model"])
@@ -260,12 +278,12 @@ def main():
     }
     student = student.to(device)
     anchors = {k: v.to(device) for k, v in anchors_cpu.items()}
-    hint_proj = nn.Conv2d(cs, teacher.c_semi, kernel_size=1).to(device)
+    hint_proj = nn.Conv2d(cs, teacher_c_semi, kernel_size=1).to(device)
 
     print(
-        f"=== Distilling FretMIDI v15 {tag.upper()} ({count_params(student):,} params, arch_v=10) on {device} | "
+        f"=== Distilling FretMIDI {tag.upper()} ({count_params(student):,} params, arch_v=10) on {device} | "
         f"steps={args.steps}, B={args.batch_size}x{args.grad_accum}, T={args.chunk_frames}, "
-        f"mix={args.mix_preset}, kd_w={args.kd_weight}, T_kd={args.kd_temp} ===",
+        f"mix={args.mix_preset}, kd_w={args.kd_weight}, T_kd={args.kd_temp}, delay_hops={args.target_delay_hops} ===",
         flush=True,
     )
 
@@ -350,25 +368,47 @@ def main():
 
         opt.zero_grad(set_to_none=True)
         tot_l = tot_hard = tot_kd = tot_hint = 0.0
+        v17_mode = args.mix_preset.startswith("v17_")
+        v18_mode = args.mix_preset.startswith("v18_")
+        d_hops = int(args.target_delay_hops)
         for _ in range(args.grad_accum):
             batch_cpu = next(it_loader)
             batch = [t.to(device, non_blocking=True) for t in batch_cpu]
+            T_cur = int(batch[0].shape[1])
             student.train()
-            with torch.no_grad():
-                with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
-                    t_full = teacher(batch[0], return_aux=False, return_feat=True)
-                t_outs, t_feat = t_full[:9], t_full[9]
+            t_full = t_outs = t_feat = None
+            if use_teacher:
+                with torch.no_grad():
+                    with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
+                        t_full = teacher(batch[0], return_aux=False, return_feat=True)
+                    t_outs, t_feat = t_full[:9], t_full[9]
 
             with torch.amp.autocast(device_type=device.type, dtype=amp_dtype, enabled=use_amp):
                 s_full = student(batch[0], return_aux=True, return_feat=True)
             s_outs, s_feat = s_full[:12], s_full[12]
 
+            if d_hops > 0:
+                # Inside-network +d_hops lookahead: student[t] predicts ground-truth & teacher at frame (t - d_hops)!
+                s_outs_al = [t[:, d_hops:] for t in s_outs]
+                s_feat_al = s_feat[:, :, :, d_hops:]
+                batch_al = [t[:, :-d_hops] if (t.ndim >= 2 and t.shape[1] == T_cur) else t for t in batch]
+                t_outs_al = [t[:, :-d_hops] for t in t_outs] if t_outs is not None else None
+                t_feat_al = t_feat[:, :, :, :-d_hops] if t_feat is not None else None
+            else:
+                s_outs_al, s_feat_al, batch_al, t_outs_al, t_feat_al = s_outs, s_feat, batch, t_outs, t_feat
+
             loss_hard, hm = compute_v14_hard_losses(
-                s_outs, batch, device, bass_mask, low_e_mask, ambig_pitch_w, str_cls_w, art_cls_w,
+                s_outs_al, batch_al, device, bass_mask, low_e_mask, ambig_pitch_w, str_cls_w, art_cls_w,
+                v17_mode=v17_mode, v18_mode=v18_mode, causal_student=True,
             )
-            loss_kd, km = compute_oc_mad_distillation_loss(
-                s_outs, t_outs, s_feat, t_feat, hint_proj, batch, hm, temp=args.kd_temp,
-            )
+            if use_teacher:
+                loss_kd, km = compute_oc_mad_distillation_loss(
+                    s_outs_al, t_outs_al, s_feat_al, t_feat_al, hint_proj, batch_al, hm, temp=args.kd_temp,
+                    v17_mode=v17_mode, v18_mode=v18_mode,
+                )
+            else:
+                loss_kd = torch.zeros((), device=device)
+                km = {"hint": 0.0}
 
             loss_anchor = torch.zeros((), device=device)
             if args.anchor_weight > 0.0:
@@ -390,7 +430,8 @@ def main():
             tot_hard += float(loss_hard.item()) / float(args.grad_accum)
             tot_kd += float(loss_kd.item()) / float(args.grad_accum)
             tot_hint += km["hint"] / float(args.grad_accum)
-            del t_full, s_full, t_outs, s_outs, t_feat, s_feat, loss, loss_hard, loss_kd, loss_anchor, batch, batch_cpu
+            del t_full, s_full, t_outs, s_outs, t_feat, s_feat, s_outs_al, s_feat_al, batch_al, t_outs_al, t_feat_al
+            del loss, loss_hard, loss_kd, loss_anchor, batch, batch_cpu
 
         if use_scaler:
             scaler.unscale_(opt)
@@ -462,13 +503,23 @@ def main():
             torch.save({
                 "model": sd_bn, "arch_version": 10, "c_fine": cf, "c_semi": cs, "c_in": 72,
                 "step": args.steps, "val": ev_bn, "variant": args.variant, "run_name": args.run_name,
+                "target_delay_hops": args.target_delay_hops,
             }, best_path)
             _sync_copy(best_path, drive_dir)
     elif best_sd is None:
         ema_cpu = {k: v.detach().cpu().clone() for k, v in ema_model.state_dict().items()}
+        if args.bn_batches > 0:
+            print(f"Running {args.bn_batches}-batch clean cumulative BN recalibration (aug=0.30) on {tag}...", flush=True)
+            bn_loader = make_v15_dataloader(
+                train_pack, batch_size=args.batch_size, chunk_frames=args.chunk_frames,
+                seed=args.seed + 77777, mix_preset=args.mix_preset, aug_strength=0.30,
+                num_workers=0, pin_memory=(device.type == "cuda"),
+            )
+            ema_cpu = recalibrate_bn_loader(ema_model, ema_cpu, iter(bn_loader), device, n_batches=args.bn_batches)
         torch.save({
             "model": ema_cpu, "arch_version": 10, "c_fine": cf, "c_semi": cs, "c_in": 72,
             "step": args.steps, "val": None, "variant": args.variant, "run_name": args.run_name,
+            "target_delay_hops": args.target_delay_hops,
         }, best_path)
         _sync_copy(best_path, drive_dir)
 

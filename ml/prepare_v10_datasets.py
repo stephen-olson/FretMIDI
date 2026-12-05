@@ -475,22 +475,24 @@ def prepare_gaps(n_tracks: int = 64):
         base = "https://huggingface.co/datasets/xavriley/GAPS/resolve/main/"
         tw = tmp_dir / f"{stem}.wav"
         tm = tmp_dir / f"{stem}.mid"
-        subprocess.check_call(["curl", "-L", "-s", "-o", str(tm), base + m_rel])
-        subprocess.check_call(["curl", "-L", "-s", "-o", str(tw), base + w_rel])
+        subprocess.check_call(["curl", "-fL", "-s", "--retry", "4", "--retry-delay", "2", "--retry-all-errors", "-o", str(tm), base + m_rel])
+        subprocess.check_call(["curl", "-fL", "-s", "--retry", "4", "--retry-delay", "2", "--retry-all-errors", "-o", str(tw), base + w_rel])
         # Fast ffmpeg downsample directly to 22,050 Hz mono int16 (cap at 90s to keep RAM/disk compact!)
+        tmp_dst = dst_w.with_suffix(".tmp.wav")
         subprocess.check_call([
             "ffmpeg", "-y", "-loglevel", "error", "-i", str(tw),
-            "-t", "90", "-ac", "1", "-ar", str(SR), "-sample_fmt", "s16", str(dst_w)
+            "-t", "90", "-ac", "1", "-ar", str(SR), "-sample_fmt", "s16", str(tmp_dst)
         ])
         tw.unlink(missing_ok=True)
         notes = [n for n in parse_midi_notes(tm, is_egdb=False) if n["onset"] < 89.5]
         tm.unlink(missing_ok=True)
-        with wave.open(str(dst_w), "rb") as wf:
+        with wave.open(str(tmp_dst), "rb") as wf:
             dur = wf.getnframes() / float(wf.getframerate())
+        tmp_dst.replace(dst_w)
         dst_j.write_text(json.dumps({"id": stem, "duration": round(dur, 4), "notes": notes}))
         return 1
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         list(ex.map(dl_one, chosen))
     shutil.rmtree(tmp_dir, ignore_errors=True)
     tot_n = sum(len(json.loads(p.read_text())["notes"]) for p in (out_dir / "labels").glob("*.json"))

@@ -71,7 +71,7 @@ def _resonant_lpf_ir(fc: float, q: float, length: int = 192) -> np.ndarray:
     return _causal_biquad_ir(b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0, length=length)
 
 
-def apply_pickup_eq_aug(audio: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+def apply_pickup_eq_aug(audio: np.ndarray, rng: np.random.Generator, preserve_low_end: bool = False) -> np.ndarray:
     """Randomize magnetic pickup RLC resonance, neck/bridge tilt, and out-of-phase comb notches."""
     x = audio.astype(np.float32, copy=True)
     r_in = float(np.sqrt(np.mean(x * x) + 1e-10))
@@ -92,7 +92,8 @@ def apply_pickup_eq_aug(audio: np.ndarray, rng: np.random.Generator) -> np.ndarr
         # Bridge Tele / hot ceramic pickup (weak fundamental, strong upper harmonics)
         fc = float(rng.uniform(3800.0, 5800.0))
         q = float(rng.uniform(1.20, 2.40))
-        x = _causal_1pole_hp(x, float(rng.uniform(120.0, 240.0)))
+        if not preserve_low_end:
+            x = _causal_1pole_hp(x, float(rng.uniform(120.0, 240.0)))
     else:
         # Rolled-back tone pot
         fc = float(rng.uniform(1100.0, 2400.0))
@@ -124,15 +125,16 @@ def apply_pickup_eq_aug(audio: np.ndarray, rng: np.random.Generator) -> np.ndarr
     return np.clip(x, -0.99, 0.99).astype(np.float32)
 
 
-def apply_amp_cab_overdrive_aug(audio: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+def apply_amp_cab_overdrive_aug(audio: np.ndarray, rng: np.random.Generator, preserve_low_end: bool = False) -> np.ndarray:
     """Strictly causal soft tube saturation + guitar speaker cabinet resonance."""
     x = audio.astype(np.float32, copy=True)
     r_in = float(np.sqrt(np.mean(x * x) + 1e-10))
     if r_in < 1e-6:
         return x
 
-    # Pre-EQ HPF before tube stage (prevents muddy bass intermodulation)
-    x_pre = _causal_1pole_hp(x, float(rng.uniform(65.0, 150.0)))
+    # Pre-EQ HPF before tube stage (cap <= 50 Hz for Drop C so C2=65.4 Hz isn't killed!)
+    hp_pre = float(rng.uniform(36.0, 50.0)) if preserve_low_end else float(rng.uniform(65.0, 150.0))
+    x_pre = _causal_1pole_hp(x, hp_pre)
 
     # Asymmetrical soft tube saturation (clean warmth -> crunchy blues/rock overdrive)
     drive = float(rng.uniform(1.3, 5.2))
@@ -148,7 +150,8 @@ def apply_amp_cab_overdrive_aug(audio: np.ndarray, rng: np.random.Generator) -> 
     sat = _fft_causal_convolve(sat, cab_thump)
     sat = _fft_causal_convolve(sat, cab_pres)
     sat = _fft_causal_convolve(sat, cab_lpf)
-    sat = _causal_1pole_hp(sat, float(rng.uniform(75.0, 130.0)))
+    if not preserve_low_end:
+        sat = _causal_1pole_hp(sat, float(rng.uniform(75.0, 130.0)))
 
     r_sat = float(np.sqrt(np.mean(sat * sat) + 1e-10))
     sat = sat * (r_in / r_sat)
@@ -232,6 +235,7 @@ def apply_v15_domain_randomization(
     rng: np.random.Generator,
     is_electric: bool = True,
     strength: float = 1.0,
+    preserve_low_end: bool = False,
 ) -> np.ndarray:
     """
     Full strictly-causal v15 guitar domain randomization chain.
@@ -244,9 +248,9 @@ def apply_v15_domain_randomization(
 
     if is_electric:
         if rng.random() < 0.55 * strength:
-            x = apply_pickup_eq_aug(x, rng)
+            x = apply_pickup_eq_aug(x, rng, preserve_low_end=preserve_low_end)
         if rng.random() < 0.38 * strength:
-            x = apply_amp_cab_overdrive_aug(x, rng)
+            x = apply_amp_cab_overdrive_aug(x, rng, preserve_low_end=preserve_low_end)
         if rng.random() < 0.35 * strength:
             x = apply_causal_compressor_aug(x, rng)
         if rng.random() < 0.25 * strength:

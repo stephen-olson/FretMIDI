@@ -232,8 +232,8 @@ int main(int argc, char** argv) {
         cfg.ageScale = 0.95f;
         cfg.studioConfirmVetoFp = studioMode ? 0.40f : 0.34f;
     } else if (studioMode) {
-        cfg.onsetThresh = 0.32f;
-        cfg.ageScale = 0.80f;
+        cfg.onsetThresh = 0.22f;
+        cfg.ageScale = 0.88f;
         cfg.studioConfirmVetoFp = 0.36f;
     }
     if (monoMode) { cfg.frameOnThresh = 0.60f; cfg.onsetThresh = 0.30f; }  // Matches mono default

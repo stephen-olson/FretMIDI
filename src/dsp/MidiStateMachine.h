@@ -61,26 +61,27 @@ public:
         int maxVoices{6};
         float noiseGateRms{0.0012f};    // ~ -58.4 dBFS (v8..v14 Val-tuned: 0 SilFP + 0 -46dBFS Hum!)
         float releaseGateRms{0.0006f};  // ~ -64.4 dBFS
-        float onsetThresh{0.24f};       // v15 Native Live Val-tuned
-        float frameOnThresh{0.71f};     // v15 Native Live Val-tuned
+        float onsetThresh{0.20f};       // v18 Zero-Leakage Val-tuned (V16-L1)
+        float frameOnThresh{0.71f};     // v18 Zero-Leakage Val-tuned
+        float lowBassFrameDrop{0.08f};  // v18 N_BASS=4096 settle compensation for MIDI 36..42 (ramps to 0 at MIDI 46)
         int confirmFrames{1};           // 1-frame crisp confirm once peak-hold onset + fp agree!
         float fastOnsetThresh{0.52f};   // crisp strong pick onset (~3-5ms real-guitar median latency!)
         int lowOnsetHoldFrames{7};      // 41ms causal peak-hold for low/body strings (MIDI <= 55)
         int highOnsetHoldFrames{5};     // 29ms causal peak-hold above MIDI 55
         int lowPitchCutoffMidi{55};     // G3 and below (4 wound/chord-body strings)
-        float legatoFrameThresh{0.90f}; // v8..v15 Val-tuned
+        float legatoFrameThresh{0.90f}; // v8..v18 Val-tuned
         int legatoConfirmFrames{3};
-        // Decoder v5/v6: Same-string Hammer-On / Pull-Off fast-path (1:1 with ml/decoder.py)
-        float legatoHopoFrameThresh{1.10f};  // >1.0 disables; set <=1.0 (e.g. 0.68) when val-validated
+        // Decoder v5/v6/v18: Same-string Hammer-On / Pull-Off fast-path (Val-validated ON!)
+        float legatoHopoFrameThresh{0.64f};
         float legatoHopoOnsetThresh{0.10f};
         int legatoHopoConfirmFrames{2};
-        int legatoHopoWindowFrames{5};       // ~29 ms causal transition window
+        int legatoHopoWindowFrames{6};       // ~35 ms causal transition window
         int legatoHopoMaxInterval{5};        // max 5 semitones H/O & P/O span
-        float frameOffThresh{0.44f};    // v15 flutter-reopen guard Val-tuned
+        float frameOffThresh{0.48f};    // v18 flutter-reopen & OOF1 Val-tuned
         float offsetThresh{0.54f};      // Dedicated Offset Head crisp damping release
         float offsetFrameCap{0.55f};
         int offsetHoldFrames{2};
-        int offHoldFrames{1};           // v14 Native Live Val-tuned crisp release
+        int offHoldFrames{2};           // v18 crisp release with zero decay chatter
         int silenceOffFrames{2};
         float reattackThresh{0.48f};    // Legacy fallback reattack threshold (when reattackProb == nullptr)
         float reattackValleyDelta{0.0f}; // Optional valley drop from recent peak that arms reattack
@@ -152,14 +153,15 @@ public:
         float articMuteReleaseBoost{0.06f};  // Crisp offset-head assist when ArticHead detects Palm-Mute
         // FretMIDI v13/v14: Val-tuned Co-Strum Chord Completeness & Kalman Dual-Head Params
         float chordStrumFrameDrop{0.04f};
-        float reattackProbThresh{0.38f};     // v15 dedicated Kalman reattack head threshold (Native Live/Studio)
-        float reattackProbCrossBoost{0.12f}; // v15 forensics-tuned cross-string bleed margin when 1..2 other strings fire
-        float ageScale{0.95f};               // v14 sub-hop onset age pullback scale (Native Live 0.95 / Studio 0.80)
+        float reattackProbThresh{0.38f};     // v15/v18 dedicated Kalman reattack head threshold
+        float reattackProbCrossBoost{0.12f}; // v15/v18 cross-string bleed margin when 1..2 other strings fire
+        float ageScale{1.10f};               // v18 sub-hop onset age pullback scale (Live 1.10 / Studio 0.88)
         float studioConfirmVetoFp{0.34f};    // v14 Studio 2-hop blip veto threshold (Native Studio 0.24 / Web Studio 0.40)
         // Live melodic/vocal/slide pitch-step transition & YIN hybrid assist (default false = bit-exact benchmark parity)
         bool stepSettledBend{false};
         int stepBendHoldFrames{2};
         bool vocalMelodicAssist{false};
+        bool vocalMode{false};          // Dedicated Studio Vocal Mode (1-voice, vibrato-safe, vocal RMS dynamics, guitar-hex bypassed)
         std::array<StringMode, 6> stringMode{
             StringMode::Normal, StringMode::Normal, StringMode::Normal,
             StringMode::Normal, StringMode::Normal, StringMode::Normal
@@ -216,6 +218,7 @@ public:
         rapidStreak.fill(0);
         for (auto& row : onsetHist) row.fill(0.0f);
         for (auto& row : fpHist3) row.fill(0.0f);
+        for (auto& row : fpHist6) row.fill(0.0f);
         prevOnset.fill(0.0f);
         prevReatt.fill(0.0f);
         prevFrame.fill(0.0f);
@@ -225,6 +228,7 @@ public:
         strumWindowPickedFrame.fill(-1000);
         lastPickedStrumFrame = -1000;
         prevRms = 0.0f;
+        rmsHist6.fill(0.0f);
         frameCounter = 0;
         handFret = 3.0f;
         handConf = cfg.adaptiveHand ? 0.0f : 1.0f;
@@ -271,9 +275,13 @@ public:
                      const float* rawTimbre53x4 = nullptr,
                      const float* reattackProb = nullptr,
                      const float* ageProb = nullptr,
-                     const float* reattackProbNext = nullptr) {
+                     const float* reattackProbNext = nullptr,
+                     float expressionRms = -1.0f) {
         int evCount = 0;
-        const int maxV = cfg.monoMode ? 1 : std::clamp(cfg.maxVoices, 1, MAX_VOICES);
+        const float expRms = (expressionRms >= 0.0f) ? expressionRms : curRms;
+        float prevMinRms6 = rmsHist6[0];
+        for (int k = 1; k < 6; ++k) prevMinRms6 = std::min(prevMinRms6, rmsHist6[static_cast<size_t>(k)]);
+        const int maxV = (cfg.monoMode || cfg.vocalMode) ? 1 : std::clamp(cfg.maxVoices, 1, MAX_VOICES);
         const bool bendEnabled = (cfg.bendMode != BendMode::Off);
         const bool mpeEnabled = (cfg.bendMode == BendMode::MPE);
 
@@ -297,12 +305,13 @@ public:
         }
 
         std::array<float, N_SEMITONES> prevFpMin3{};
+        std::array<float, N_SEMITONES> prevFpMin6{};
         for (int s = 0; s < N_SEMITONES; ++s) {
-            prevFpMin3[static_cast<size_t>(s)] = std::min({
-                fpHist3[0][static_cast<size_t>(s)],
-                fpHist3[1][static_cast<size_t>(s)],
-                fpHist3[2][static_cast<size_t>(s)]
-            });
+            const size_t su = static_cast<size_t>(s);
+            prevFpMin3[su] = std::min({fpHist3[0][su], fpHist3[1][su], fpHist3[2][su]});
+            float m6 = fpHist6[0][su];
+            for (int k = 1; k < 6; ++k) m6 = std::min(m6, fpHist6[static_cast<size_t>(k)][su]);
+            prevFpMin6[su] = m6;
         }
 
         // Release any previously latched voices immediately if Sustain / Hold turned off!
@@ -373,8 +382,8 @@ public:
             auto& v = voices[vi];
             if (!v.active) continue;
 
-            // If user muted this voice's physical string mid-note, close cleanly right away!
-            if (v.assignedString >= 0 && v.assignedString < 6 &&
+            // If user muted this voice's physical string mid-note, close cleanly right away (guitar mode only)!
+            if (!cfg.vocalMode && v.assignedString >= 0 && v.assignedString < 6 &&
                 cfg.stringMode[static_cast<size_t>(v.assignedString)] == StringMode::Mute) {
                 closeVoice(v, outEvents, evCount, maxEvents);
                 continue;
@@ -404,11 +413,15 @@ public:
 
                 // Smooth melodic/vocal/fret-slide pitch-step transition: when pitch moves >= 0.72 semitones away,
                 // settles near the new semitone center, old pitch fades (<0.35), and new pitch holds steadily, step cleanly!
+                // In Vocal Mode, the Vibrato-Aware Vocal Tracker holds frameProb[sOnset] high during vibrato so
+                // stepSettledBend requires decisive old-note release (<0.25) and strong new-note lock (>=0.72).
                 const float distToNewCenter = std::abs(v.curMidi - static_cast<float>(MIDI_MIN + sCur));
+                const float oldFadeCap = cfg.vocalMode ? 0.25f : 0.35f;
+                const float newLockMin = cfg.vocalMode ? 0.72f : 0.44f;
                 if (cfg.stepSettledBend && sCur != sOnset &&
                     std::abs(v.curMidi - static_cast<float>(v.midiOnset)) >= 0.72f &&
                     distToNewCenter <= 0.36f &&
-                    frameProb[sOnset] < 0.35f && frameProb[sCur] >= 0.44f) {
+                    frameProb[sOnset] < oldFadeCap && frameProb[sCur] >= newLockMin) {
                     if (++v.bendStepCount >= cfg.stepBendHoldFrames) {
                         const int newMidi = std::clamp(MIDI_MIN + sCur, cfg.minMidiNote, cfg.maxMidiNote);
                         const int newS = newMidi - MIDI_MIN;
@@ -463,31 +476,30 @@ public:
                 v.onsetArmed = true;
             }
 
-            // Same-note re-attack detection: Dedicated Kalman Re-Attack Head (v14) or Valley-Arm fallback
+            // Same-note re-attack detection: Dedicated Kalman Re-Attack Head (v18: clean bleed guard + strong-body re-pick rescue)
             bool isReattack = false;
             if (reattackProb != nullptr) {
-                if (nOtherAttacks >= 3) {
-                    const float effRp = std::max(0.24f, cfg.reattackProbThresh - cfg.chordChangeReattackDrop);
-                    isReattack =
-                        v.onsetArmed &&
-                        age >= cfg.reattackMinAgeFrames &&
-                        curRms >= cfg.noiseGateRms &&
-                        std::max(curRa, oMem[sOnset]) >= effRp &&
-                        frameProb[sOnset] >= cfg.frameOffThresh;
-                } else {
-                    const float effRp = cfg.reattackProbThresh + (nOtherAttacks >= 1 ? cfg.reattackProbCrossBoost : 0.0f);
-                    const bool peakOk = (reattackProbNext != nullptr)
-                                            ? (curRa >= reattackProbNext[sOnset])
-                                            : (curRa >= prevRa);
-                    isReattack =
-                        v.onsetArmed &&
-                        age >= cfg.reattackMinAgeFrames &&
-                        curRms >= cfg.noiseGateRms &&
-                        curRa >= effRp &&
-                        peakOk &&
-                        (curRa - v.minOnsetSincePeak) >= cfg.reattackValleyDelta * 0.80f &&
-                        frameProb[sOnset] >= cfg.frameOnThresh * 0.72f;
-                }
+                const float effRp = cfg.reattackProbThresh + (nOtherAttacks >= 1 ? cfg.reattackProbCrossBoost : 0.0f);
+                const bool peakOk = (reattackProbNext != nullptr)
+                                        ? (curRa >= reattackProbNext[sOnset])
+                                        : (curRa >= prevRa);
+                const bool stdReattack =
+                    (curRa >= effRp) &&
+                    peakOk &&
+                    (curRa - v.minOnsetSincePeak) >= cfg.reattackValleyDelta * 0.80f &&
+                    (frameProb[sOnset] >= cfg.frameOnThresh * 0.72f);
+                const float rmsRatio6 = (prevMinRms6 > 1e-4f) ? (curRms / prevMinRms6) : 1.0f;
+                const bool bodyRepickRescue =
+                    (frameProb[sOnset] >= 0.74f) &&
+                    (curOn >= 0.42f) &&
+                    (curRa >= 0.29f + (nOtherAttacks >= 1 ? cfg.reattackProbCrossBoost * 0.5f : 0.0f)) &&
+                    (curRa >= prevRa) &&
+                    (rmsRatio6 >= 1.35f);
+                isReattack =
+                    v.onsetArmed &&
+                    age >= cfg.reattackMinAgeFrames &&
+                    curRms >= cfg.noiseGateRms &&
+                    (stdReattack || bodyRepickRescue);
             } else if (nOtherAttacks >= 3) {
                 const float effReatt = std::max(0.24f, cfg.reattackThresh - cfg.chordChangeReattackDrop);
                 // Full chord change (0ms-gap common tones): allow peak-hold oMem & frameOff support!
@@ -609,10 +621,10 @@ public:
                         // 180 ms smooth orchestral bow swell (31 hops @ 5.8 ms) scaled by sustaining RMS
                         float ramp = std::clamp(static_cast<float>(age) / 31.0f, 0.0f, 1.0f);
                         ramp = ramp * ramp * (3.0f - 2.0f * ramp);
-                        float env = std::clamp(std::pow(curRms / 0.22f, 0.45f), 0.18f, 1.0f);
+                        float env = std::clamp(std::pow(expRms / 0.22f, 0.45f), 0.18f, 1.0f);
                         pres = std::clamp(static_cast<int>(std::lround(ramp * env * 127.0f)), 0, 127);
                     } else {
-                        pres = std::clamp(static_cast<int>(std::lround(std::pow(curRms / 0.25f, 0.55f) * 127.0f)), 0, 127);
+                        pres = std::clamp(static_cast<int>(std::lround(std::pow(expRms / 0.25f, 0.55f) * 127.0f)), 0, 127);
                     }
                     if (std::abs(pres - v.lastPressure) >= 3) {
                         pushEvent(outEvents, evCount, maxEvents,
@@ -709,7 +721,17 @@ public:
                 }
                 const float oVal = std::clamp(oMem[s] + profBoost + artBoost, 0.0f, 1.0f);
 
-                if (fVal >= cfg.frameOnThresh) frameStreak[s]++;
+                // v18 Low-bass N_BASS=4096 settle compensation (MIDI 36..42 -> -lowBassFrameDrop, ramps to 0 at MIDI 46)
+                const int candMidi = MIDI_MIN + s;
+                float lowDrop = 0.0f;
+                if (cfg.lowBassFrameDrop > 0.0f && candMidi < 46) {
+                    lowDrop = (candMidi <= 42)
+                                  ? cfg.lowBassFrameDrop
+                                  : (cfg.lowBassFrameDrop * static_cast<float>(46 - candMidi) * 0.25f);
+                }
+                const float effFrameOn = std::max(0.45f, cfg.frameOnThresh - lowDrop);
+
+                if (fVal >= effFrameOn) frameStreak[s]++;
                 else frameStreak[s] = 0;
 
                 if (fVal >= cfg.legatoFrameThresh) legatoStreak[s]++;
@@ -732,10 +754,12 @@ public:
 
                 const bool recentlyClosed = (frameCounter - lastClosedFrame[s]) < cfg.reopenCooldownFrames;
 
+                // Low-bass Drop C/D (s <= 6, MIDI 36..42): N_BASS=4096 settles over ~35ms, so use 6-frame min lookback!
+                const float softPrevMin = (s <= 6) ? prevFpMin6[static_cast<size_t>(s)] : prevFpMin3[static_cast<size_t>(s)];
                 const bool softRiseReady =
                     (cfg.softRiseFrameThresh <= 1.0f) &&
                     (fVal >= cfg.softRiseFrameThresh) &&
-                    (prevFpMin3[static_cast<size_t>(s)] <= cfg.softRisePrevCap) &&
+                    (softPrevMin <= cfg.softRisePrevCap) &&
                     (oVal >= cfg.softRiseOnsetMin) &&
                     (frameStreak[s] >= cfg.softRiseConfirmFrames) &&
                     !recentlyClosed;
@@ -754,7 +778,7 @@ public:
                 const bool strumAssistOk =
                     inStrumForS &&
                     (oVal >= cfg.onsetThresh + 0.04f) &&
-                    (fVal >= cfg.frameOnThresh - cfg.chordStrumFrameDrop) &&
+                    (fVal >= effFrameOn - cfg.chordStrumFrameDrop) &&
                     (fVal >= prevFrame[static_cast<size_t>(s)] - 0.02f);
 
                 const bool pickedReady =
@@ -762,7 +786,7 @@ public:
                      (frameStreak[s] >= cfg.confirmFrames ||
                       fastJointOk ||
                       strumAssistOk ||
-                      (frameStreak[s] >= 1 && oVal >= cfg.fastOnsetThresh && fVal >= cfg.frameOnThresh + 0.04f) ||
+                      (frameStreak[s] >= 1 && oVal >= cfg.fastOnsetThresh && fVal >= effFrameOn + 0.04f) ||
                       (oVal >= 0.88f && fVal >= 0.82f)) &&
                      (!recentlyClosed || onsetProb[s] >= cfg.reattackThresh)) ||
                     softRiseReady;
@@ -905,7 +929,7 @@ public:
                 }
 
                 // Decoder v6/v7: 6-String Chord-Safe Harmonic Ghost Filter + Causal Strum-Delay Exemption
-                if (cfg.harmonicGhostMargin > 0.0f) {
+                if (!cfg.vocalMode && cfg.harmonicGhostMargin > 0.0f) {
                     bool isWeakGhost = false;
                     static constexpr int kHarmIvs[2] = {12, 19};
                     for (int harmIv : kHarmIvs) {
@@ -1264,12 +1288,27 @@ public:
 
         for (int s = 0; s < N_SEMITONES; ++s) {
             fpHist3[static_cast<size_t>(frameCounter % 3)][static_cast<size_t>(s)] = frameProb[s];
+            fpHist6[static_cast<size_t>(frameCounter % 6)][static_cast<size_t>(s)] = frameProb[s];
             prevOnset[s] = onsetProb[s];
             if (reattackProb != nullptr) prevReatt[static_cast<size_t>(s)] = reattackProb[s];
             prevFrame[static_cast<size_t>(s)] = frameProb[s];
         }
         prevRms = curRms;
+        rmsHist6[static_cast<size_t>(frameCounter % 6)] = curRms;
         frameCounter++;
+
+        // Guarantee monotonic non-decreasing sub-hop timestamps across ALL events emitted in this hop:
+        // walking backwards ensures any NoteOff / PitchBend(8192) emitted BEFORE a pulled-back NoteOn
+        // inherits pullbackSec >= the NoteOn's pullbackSec (0 timestamp inversions, MaxPoly <= 6 strict!).
+        float suffixMaxPullback = 0.0f;
+        for (int e = evCount - 1; e >= 0; --e) {
+            auto& ev = outEvents[e];
+            if (ev.pullbackSec > suffixMaxPullback) {
+                suffixMaxPullback = ev.pullbackSec;
+            } else if (ev.pullbackSec < suffixMaxPullback) {
+                ev.pullbackSec = suffixMaxPullback;
+            }
+        }
         return evCount;
     }
 
@@ -1521,6 +1560,10 @@ private:
             const float* p = stringProbs + static_cast<size_t>(cands[ci].semi * 6);
             float sc = std::log(std::max(p[st], 0.0f) + 1e-4f);
             fretOut = (MIDI_MIN + cands[ci].semi) - openMidi[st];
+            // Drop C / Drop D exemption on Low E string (st == 0 down to MIDI 36 C2): never apply -100 unreachable penalty!
+            if (st == 0 && fretOut >= -4 && fretOut < 0) {
+                fretOut = 0;
+            }
             if (fretOut < 0 || fretOut > 24) {
                 sc -= 100.0f;
             } else {
@@ -1640,7 +1683,7 @@ private:
                                     float minNatural, const float* velPred) const {
         const float velScale = isLegato ? 0.75f : 1.0f;
         const float rmsVel = computeVelocity(attackRms, velScale, minNatural);
-        if (velPred != nullptr && cfg.velNeuralBlend > 0.0f && semiIdx >= 0 && semiIdx < N_SEMITONES) {
+        if (!cfg.vocalMode && velPred != nullptr && cfg.velNeuralBlend > 0.0f && semiIdx >= 0 && semiIdx < N_SEMITONES) {
             const float nv = std::clamp(velPred[semiIdx], 0.05f, 1.0f) * (isLegato ? 0.88f : 1.0f);
             const float b = std::clamp(cfg.velNeuralBlend, 0.0f, 1.0f);
             const float blended = std::clamp(b * nv + (1.0f - b) * rmsVel, 0.08f, 1.0f);
@@ -1679,8 +1722,9 @@ private:
     }
 
     float applyBendDeadzone(float rawSemis, bool& unlocked) const {
-        if (cfg.bendDeadzoneCents <= 0.5f) return rawSemis;
-        const float dzSemi = cfg.bendDeadzoneCents * 0.01f;
+        const float effDeadzone = cfg.vocalMode ? std::min(cfg.bendDeadzoneCents, 4.0f) : cfg.bendDeadzoneCents;
+        if (effDeadzone <= 0.5f) return rawSemis;
+        const float dzSemi = effDeadzone * 0.01f;
         const float absS = std::abs(rawSemis);
         if (!unlocked) {
             if (absS <= dzSemi) return 0.0f;
@@ -1707,17 +1751,17 @@ private:
         return std::max(lo, std::min(baseEnd, onT));
     }
 
-    void closeVoice(Voice& v, MidiEvent* out, int& count, int maxEvents) {
+    void closeVoice(Voice& v, MidiEvent* out, int& count, int maxEvents, float pullbackSec = 0.0f) {
         const int s = v.midiOnset - MIDI_MIN;
         const double baseEnd = static_cast<double>(frameCounter + 1) * HOP_SEC;
-        double offT = baseEnd;
+        double offT = baseEnd - static_cast<double>(std::max(0.0f, pullbackSec));
         if (v.onsetSec > 0.0 && offT <= v.onsetSec) offT = v.onsetSec + 1e-4;
         if (s >= 0 && s < N_SEMITONES) {
             lastClosedFrame[s] = frameCounter;
             lastDropFrame[static_cast<size_t>(s)] = frameCounter;
             lastClosedSec[static_cast<size_t>(s)] = offT;
         }
-        emitNoteOff(v, out, count, maxEvents);
+        emitNoteOff(v, out, count, maxEvents, pullbackSec);
         v.active = false;
         v.latched = false;
         v.assignedString = -1;
@@ -1962,6 +2006,7 @@ private:
     std::array<int, N_SEMITONES> rapidStreak{};
     std::array<std::array<float, N_SEMITONES>, MAX_ONSET_RING> onsetHist{};
     std::array<std::array<float, N_SEMITONES>, 3> fpHist3{};
+    std::array<std::array<float, N_SEMITONES>, 6> fpHist6{};
     std::array<float, N_SEMITONES> prevOnset{};
     std::array<float, N_SEMITONES> prevReatt{};
     std::array<float, N_SEMITONES> prevFrame{};
@@ -1971,6 +2016,7 @@ private:
     std::array<int, N_SEMITONES> strumWindowPickedFrame{};
     int lastPickedStrumFrame{-1000};
     float prevRms{0.0f};
+    std::array<float, 6> rmsHist6{};
     int frameCounter{0};
     float handFret{3.0f};
     float handConf{1.0f};

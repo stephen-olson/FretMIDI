@@ -32,7 +32,7 @@
 namespace {
 
 // Compact fixed-size telemetry layout shared via linear memory with JS AudioWorklet!
-// Float32 layout (56 floats = 224 bytes; [0..39] strictly backwards-compatible):
+// Float32 layout (60 floats = 240 bytes; [0..55] strictly backwards-compatible):
 //   [0]      rawRms
 //   [1]      autoLevelGain
 //   [2]      brightness
@@ -48,7 +48,11 @@ namespace {
 //   [42]     harmCount (0..12)
 //   [43..54] active harmonized MIDI notes (-1 if unused)
 //   [55]     synth.getActiveVoiceCount()
-constexpr int kTelemetryFloats = 56;
+//   [56]     tuner.detected (0 or 1)
+//   [57]     tuner.freqHz
+//   [58]     tuner.midiNote
+//   [59]     tuner.cents (-50..+50)
+constexpr int kTelemetryFloats = 60;
 
 // Compact packed MIDI event buffer for Web MIDI API output (4 ints per event):
 //   [4*k + 0] = type (0=NoteOn, 1=NoteOff, 2=PitchBend, 3=ChannelPressure, 4=TimbreCC74)
@@ -85,10 +89,17 @@ struct WasmState {
     float inputGain{1.0f};
     float smoothInputGain{1.0f};
     float gainSmoothCoeff{0.004f};
-    float baseGateRms{0.000630957f}; // -64 dBFS default
+    float baseGateRms{0.0012f}; // -58.4 dBFS default (matches Native Mac v18 zero-hum floor!)
     bool studioMode{false};
     bool acousticProfile{false};
     bool speakerSafe{false};
+    bool vocalMode{false};
+    bool monoMode{false};
+    bool sustainHold{false};
+    bool tunerMode{false};
+    float sensitivity{0.5f};
+    float lastPushedGateRms{-1.0f};
+    fretmidi::GuitarMidiEngine::TunerReading lastTuner{};
     bool initialized{false};
 };
 
@@ -97,45 +108,72 @@ WasmState& getState() {
     return s;
 }
 
-void applyWebV15ModeConfig(fretmidi::MidiStateMachine::Config& cfg, bool studio, bool acousticProfile) {
+void applyWebV17ModeConfig(fretmidi::MidiStateMachine::Config& cfg,
+                           bool studio,
+                           bool acousticProfile,
+                           bool vocalMode,
+                           bool monoMode,
+                           float sensitivity,
+                           bool sustainHold) {
+    cfg.vocalMode = vocalMode;
+    cfg.monoMode = monoMode || vocalMode;
+    cfg.sustainHold = sustainHold;
     cfg.studioMode = studio;
-    cfg.onsetThresh = studio ? 0.25f : 0.18f;
-    cfg.frameOnThresh = 0.58f;
-    cfg.fastOnsetThresh = 0.44f;
-    cfg.softRiseFrameThresh = 0.58f;
-    // Smooth live sustain & legato transitions + quiet-pluck responsiveness
-    cfg.frameOffThresh = acousticProfile ? 0.30f : 0.32f;
-    cfg.offsetThresh = 0.62f;
-    cfg.offHoldFrames = 3;
-    cfg.reopenCooldownFrames = 3;
+    const float sensOff = (0.5f - std::clamp(sensitivity, 0.0f, 1.0f)) * 0.24f;
+    cfg.onsetThresh = std::clamp((studio ? 0.22f : 0.20f) + sensOff * 0.55f, 0.10f, 0.48f);
+    cfg.frameOnThresh = std::clamp((cfg.monoMode ? 0.60f : 0.71f) + sensOff, 0.34f, 0.85f);
+    cfg.lowBassFrameDrop = 0.08f;
+    cfg.fastOnsetThresh = std::clamp(0.52f + sensOff * 0.65f, 0.26f, 0.76f);
+    cfg.softRiseFrameThresh = 0.70f;
+    cfg.frameOffThresh = std::clamp(0.48f + sensOff * 0.35f, 0.24f, 0.66f);
+    cfg.offsetThresh = 0.54f;
+    cfg.offHoldFrames = 2;
+    cfg.reopenCooldownFrames = 5;
     cfg.chordStrumFrameDrop = studio ? 0.04f : 0.06f;
     cfg.chordChangeReattackDrop = 0.0f;
-    cfg.reattackThresh = 0.44f;
+    cfg.reattackThresh = 0.48f;
     cfg.reattackMinAgeFrames = 7;
-    cfg.reattackProbThresh = 0.40f;
-    cfg.reattackProbCrossBoost = acousticProfile ? 0.20f : 0.12f;
+    cfg.reattackProbThresh = 0.38f;
+    cfg.reattackProbCrossBoost = acousticProfile ? 0.16f : 0.12f;
     cfg.hexForceStealMinAge = 8;
-    cfg.ageScale = 0.95f;
+    cfg.ageScale = studio ? 0.88f : 1.10f;
     cfg.studioConfirmVetoFp = studio ? 0.36f : 0.34f;
-    cfg.legatoFrameThresh = acousticProfile ? 0.54f : 0.56f;
-    cfg.legatoConfirmFrames = 2;
-    cfg.legatoHopoFrameThresh = 0.56f;
-    cfg.stepSettledBend = true;
+    cfg.legatoFrameThresh = 0.90f;
+    cfg.legatoConfirmFrames = 3;
+    cfg.legatoHopoFrameThresh = 0.64f;
+    cfg.legatoHopoOnsetThresh = 0.10f;
+    cfg.legatoHopoConfirmFrames = 2;
+    cfg.legatoHopoWindowFrames = 6;
+    cfg.stepSettledBend = false;
     cfg.stepBendHoldFrames = 3;
-    cfg.vocalMelodicAssist = true;
-    cfg.releaseGateRms = cfg.noiseGateRms * 0.30f;
+    cfg.vocalMelodicAssist = false;
+    cfg.releaseGateRms = cfg.noiseGateRms * 0.50f;
 }
 
-void applyDefaultLiveConfig(fretmidi::GuitarMidiEngine& eng, bool studio, bool acousticProfile) {
-    auto cfg = eng.getConfig();
+void pushEngineConfig(WasmState& s) {
+    auto cfg = s.engine.getConfig();
+    applyWebV17ModeConfig(cfg, s.studioMode, s.acousticProfile, s.vocalMode,
+                          s.monoMode, s.sensitivity, s.sustainHold);
+    if (!s.speakerSafe) {
+        cfg.noiseGateRms = s.baseGateRms;
+        cfg.releaseGateRms = s.baseGateRms * 0.50f;
+    }
+    s.lastPushedGateRms = cfg.noiseGateRms;
+    s.engine.setConfig(cfg);
+}
+
+void applyDefaultLiveConfig(WasmState& s) {
+    auto cfg = s.engine.getConfig();
     cfg.bendMode = fretmidi::MidiStateMachine::BendMode::MPE;
     cfg.bendDeadzoneCents = 18.0f;
     cfg.emitTimbreCC74 = true;
     cfg.pressureMode = fretmidi::MidiStateMachine::PressureMode::Dynamics;
     cfg.hexMode = true;
     cfg.hexStringMpe = true;
-    applyWebV15ModeConfig(cfg, studio, acousticProfile);
-    eng.setConfig(cfg);
+    applyWebV17ModeConfig(cfg, s.studioMode, s.acousticProfile, s.vocalMode,
+                          s.monoMode, s.sensitivity, s.sustainHold);
+    s.lastPushedGateRms = cfg.noiseGateRms;
+    s.engine.setConfig(cfg);
 }
 
 void clearTelemetrySnapshot(WasmState& s) {
@@ -179,6 +217,10 @@ void refreshTelemetrySnapshot(WasmState& s) {
         s.telemetry[43 + k] = (k < harmCount) ? static_cast<float>(harmNotes[k]) : -1.0f;
     }
     s.telemetry[55] = static_cast<float>(s.synth.getActiveVoiceCount());
+    s.telemetry[56] = s.lastTuner.detected ? 1.0f : 0.0f;
+    s.telemetry[57] = s.lastTuner.freqHz;
+    s.telemetry[58] = static_cast<float>(s.lastTuner.midiNote);
+    s.telemetry[59] = s.lastTuner.cents;
 }
 
 }  // namespace
@@ -198,15 +240,22 @@ FM_EXPORT int fm_init(double sampleRate, int maxBlockSize) {
     s.studioMode = false;
     s.acousticProfile = false;
     s.speakerSafe = false;
+    s.vocalMode = false;
+    s.monoMode = false;
+    s.sustainHold = false;
+    s.tunerMode = false;
+    s.sensitivity = 0.5f;
+    s.lastTuner = {};
     s.dryThru = false;
     s.inputGain = 1.0f;
     s.smoothInputGain = 1.0f;
     s.gainSmoothCoeff = 1.0f - std::exp(-1.0f / static_cast<float>(std::max(1.0, 0.015 * sr)));
 
     s.engine.prepare(sr, bs);
-    applyDefaultLiveConfig(s.engine, s.studioMode, s.acousticProfile);
+    applyDefaultLiveConfig(s);
 
     s.harmonizer.reset();
+    s.harmonizer.setVocalRangeClamp(false);
 
     s.synth.prepare(sr);
     s.synth.setPatch(fretmidi::PreviewSynth::Patch::MkgeeTape);
@@ -214,6 +263,7 @@ FM_EXPORT int fm_init(double sampleRate, int maxBlockSize) {
 
     s.bleedCanceller.prepare(sr);
     s.bleedCanceller.setEnabled(false);
+    s.bleedCanceller.setVocalMode(false);
     s.bleedCanceller.setAggressiveness(0.92f);
 
     clearTelemetrySnapshot(s);
@@ -293,16 +343,70 @@ FM_EXPORT void fm_set_synth_xy2(float warpRate, float res, float shimmerColor,
 
 FM_EXPORT void fm_set_harmonizer(int mode, int key, int scale, int customMask, int snapToScale, float mix) {
     auto& s = getState();
-    const int m = std::clamp(mode, 0, 8);
+    const int m = std::clamp(mode, 0, 10);
     const int k = ((key % 12) + 12) % 12;
     const int sc = std::clamp(scale, 0, 6);
-    const uint16_t mask = static_cast<uint16_t>(std::clamp(customMask, 0, 255));
+    const uint16_t mask = static_cast<uint16_t>(std::clamp(customMask, 0, 1023));
     s.harmonizer.setMode(static_cast<fretmidi::MidiHarmonizer::Mode>(m));
     s.harmonizer.setKey(k);
     s.harmonizer.setScale(static_cast<fretmidi::MidiHarmonizer::Scale>(sc));
     s.harmonizer.setCustomIntervals(mask);
     s.harmonizer.setSnapToScale(snapToScale != 0);
     s.harmonizer.setHarmonyMix(mix);
+}
+
+FM_EXPORT void fm_set_vocal_mode(int enable) {
+    auto& s = getState();
+    const bool want = (enable != 0);
+    if (want == s.vocalMode) return;
+    s.vocalMode = want;
+    s.bleedCanceller.setVocalMode(want);
+    s.harmonizer.setVocalRangeClamp(want);
+    // Clean voice release when crossing between Guitar (6-string) and Vocal (monophonic C2..C6)
+    s.engine.reset();
+    s.harmonizer.reset();
+    s.synth.allNotesOff();
+    pushEngineConfig(s);
+}
+
+FM_EXPORT void fm_set_mono_mode(int enable) {
+    auto& s = getState();
+    s.monoMode = (enable != 0);
+    pushEngineConfig(s);
+}
+
+FM_EXPORT void fm_set_hold(int enable) {
+    auto& s = getState();
+    s.sustainHold = (enable != 0);
+    pushEngineConfig(s);
+}
+
+FM_EXPORT void fm_set_sensitivity(float sens) {
+    auto& s = getState();
+    s.sensitivity = std::clamp(sens, 0.0f, 1.0f);
+    pushEngineConfig(s);
+}
+
+FM_EXPORT void fm_set_tuner_mode(int enable) {
+    auto& s = getState();
+    const bool want = (enable != 0);
+    if (want == s.tunerMode) return;
+    s.tunerMode = want;
+    s.lastTuner = {};
+    s.engine.resetTunerState();
+    if (want) {
+        s.engine.reset();
+        s.harmonizer.reset();
+        s.synth.allNotesOff();
+    }
+}
+
+FM_EXPORT void fm_set_vel_press_mode(int velCurve, int pressMode) {
+    auto& s = getState();
+    auto cfg = s.engine.getConfig();
+    cfg.velocityMode = static_cast<fretmidi::MidiStateMachine::VelocityMode>(std::clamp(velCurve, 0, 3));
+    cfg.pressureMode = static_cast<fretmidi::MidiStateMachine::PressureMode>(std::clamp(pressMode, 0, 2));
+    s.engine.setConfig(cfg);
 }
 
 FM_EXPORT void fm_set_speaker_safe(int enable) {
@@ -312,29 +416,19 @@ FM_EXPORT void fm_set_speaker_safe(int enable) {
     if (s.speakerSafe) {
         s.dryThru = false;
     }
-    auto cfg = s.engine.getConfig();
-    applyWebV15ModeConfig(cfg, s.studioMode, s.acousticProfile);
-    if (!s.speakerSafe) {
-        cfg.noiseGateRms = s.baseGateRms;
-        cfg.releaseGateRms = s.baseGateRms * 0.30f;
-    }
-    s.engine.setConfig(cfg);
+    pushEngineConfig(s);
 }
 
 FM_EXPORT void fm_set_acoustic_profile(int enable) {
     auto& s = getState();
     s.acousticProfile = (enable != 0);
-    auto cfg = s.engine.getConfig();
-    applyWebV15ModeConfig(cfg, s.studioMode, s.acousticProfile);
-    s.engine.setConfig(cfg);
+    pushEngineConfig(s);
 }
 
 FM_EXPORT void fm_set_studio(int enable) {
     auto& s = getState();
     s.studioMode = (enable != 0);
-    auto cfg = s.engine.getConfig();
-    applyWebV15ModeConfig(cfg, s.studioMode, s.acousticProfile);
-    s.engine.setConfig(cfg);
+    pushEngineConfig(s);
 }
 
 FM_EXPORT void fm_set_gate_db(float gateDb) {
@@ -345,6 +439,7 @@ FM_EXPORT void fm_set_gate_db(float gateDb) {
     const float fl = s.bleedCanceller.getBleedGateFloorRms();
     cfg.noiseGateRms = std::max(s.baseGateRms, fl);
     cfg.releaseGateRms = std::max(s.baseGateRms * 0.30f, fl * 0.90f);
+    s.lastPushedGateRms = cfg.noiseGateRms;
     s.engine.setConfig(cfg);
 }
 
@@ -354,7 +449,7 @@ FM_EXPORT void fm_set_dry_thru(int enable) {
 }
 
 FM_EXPORT void fm_set_input_gain_db(float gainDb) {
-    const float g = std::clamp(gainDb, -12.0f, 24.0f);
+    const float g = std::clamp(gainDb, -18.0f, 24.0f);
     getState().inputGain = std::pow(10.0f, g / 20.0f);
 }
 
@@ -421,14 +516,18 @@ FM_EXPORT int fm_process(const float* inMono, float* outL, float* outR, int numS
 
         // 2. Speaker-Safe Stereo NLMS + Room-Reverb Bleed Cancellation BEFORE Input Gain!
         //    (Changing the Input Gain dial never shatters the learned acoustic room path.)
-        if (bleedEn) {
+        if (bleedEn && !s.tunerMode) {
             s.bleedCanceller.processMicBlock(localBuf, chunkN);
-            auto cfg = s.engine.getConfig();
             const float effGain = std::max(0.25f, s.smoothInputGain);
             const float fl = s.bleedCanceller.getBleedGateFloorRms() * effGain;
-            cfg.noiseGateRms = std::max(s.baseGateRms, fl);
-            cfg.releaseGateRms = std::max(s.baseGateRms * 0.30f, fl * 0.90f);
-            s.engine.setConfig(cfg);
+            const float newGate = std::max(s.baseGateRms, fl);
+            if (std::abs(newGate - s.lastPushedGateRms) > 1e-6f) {
+                auto cfg = s.engine.getConfig();
+                cfg.noiseGateRms = newGate;
+                cfg.releaseGateRms = std::max(s.baseGateRms * 0.30f, fl * 0.90f);
+                s.lastPushedGateRms = newGate;
+                s.engine.setConfig(cfg);
+            }
         }
 
         // 3. Click-free per-sample smoothed Input Gain
@@ -442,6 +541,14 @@ FM_EXPORT int fm_process(const float* inMono, float* outL, float* outR, int numS
             }
             s.smoothInputGain = g;
         }
+
+        // 3b. Built-in Mute Pro Chromatic Tuner mode (both Guitar E2..E4 and Vocal C2..C6!)
+        if (s.tunerMode) {
+            s.engine.processBlockTunerOnly(localBuf, chunkN, s.lastTuner);
+            offset += chunkN;
+            continue;
+        }
+        s.lastTuner.detected = false;
 
         // 4. Neural guitar-to-MIDI engine
         const int nRaw = s.engine.processBlock(localBuf, chunkN, s.rawEvBuf.data(), kMaxMidiEvents);
