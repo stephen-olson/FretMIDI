@@ -19,6 +19,14 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
+juce_add_binary_data(FretMIDIFonts
+    SOURCES
+        assets/fonts/SpaceGroteskRegular.ttf
+        assets/fonts/SpaceGroteskMedium.ttf
+        assets/fonts/SpaceGroteskSemiBold.ttf
+        assets/fonts/SpaceGroteskBold.ttf
+)
+
 # ============================================================================
 # Ableton Live VST3 + Standalone Plugin (Audio Effect with VST3 MIDI Event Out)
 # ============================================================================
@@ -46,7 +54,7 @@ target_sources(FretMIDI PRIVATE
 
 set(FRETMIDI_PRIMARY_BIN "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/titan_v15.fmw")
 set(FRETMIDI_AUX0_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/web_v18_aux.fmw")
-set(FRETMIDI_AUX1_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/titan_v18_aux1.fmw")
+set(FRETMIDI_AUX1_BIN    "${CMAKE_CURRENT_SOURCE_DIR}/checkpoints/titan_v19_aux1.fmw")
 set(FRETMIDI_HAS_AUX0 1)
 set(FRETMIDI_HAS_AUX1 1)
 
@@ -80,6 +88,7 @@ juce_generate_juce_header(FretMIDI)
 
 target_link_libraries(FretMIDI
     PRIVATE
+        FretMIDIFonts
         juce::juce_audio_utils
         juce::juce_dsp
         "-framework Accelerate"
@@ -130,6 +139,7 @@ target_compile_definitions(FretMIDISnapshot PRIVATE
 juce_generate_juce_header(FretMIDISnapshot)
 target_link_libraries(FretMIDISnapshot
     PRIVATE
+        FretMIDIFonts
         juce::juce_audio_utils
         juce::juce_dsp
         "-framework Accelerate"

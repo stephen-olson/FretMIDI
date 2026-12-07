@@ -180,11 +180,14 @@ public:
         midiSM.reset();
         resetTunerState();
         resetYinAssistState();
+        resetEnsembleTransientHist();
         studioCount = 0;
         studioWritePos = 0;
         fifoCount = 0;
         lastRms = 0.0f;
         lastBrightness = 0.5f;
+        dynamicBleedFloorRms.store(0.0f, std::memory_order_relaxed);
+        midiSM.setDynamicGateFloor(0.0f, 0.0f);
         resetAsyncBuffers();
 #if !defined(__EMSCRIPTEN__)
         if (wasLiveRunning && asyncLiveRequested && net.isLoaded()) {
@@ -227,6 +230,14 @@ public:
         vocalSyllableArmed = false;
         vocalUnvoicedStreak = 0;
         vocalLastVoicedMidi = 60.0f;
+        vocalPyinLogPost.fill(-3.8f);
+        vocalPyinLogPost[CausalFrontend::N_SEMITONES] = 0.0f;
+        vocalPyinInitialized = false;
+    }
+
+    /** Lock-free audio-thread Speaker-Safe bleed gate floor (eliminates per-block setConfig thrashing!). */
+    void setDynamicBleedGateFloorRms(float floorRms) noexcept {
+        dynamicBleedFloorRms.store(std::max(0.0f, floorRms), std::memory_order_relaxed);
     }
 
     void resetMidiStateMachine() {
@@ -234,8 +245,7 @@ public:
             // Wait-free reset for live audio thread (ZERO std::thread::join()!)
             asyncEpoch.fetch_add(1, std::memory_order_acq_rel);
             asyncEvReadIdx.store(asyncEvWriteIdx.load(std::memory_order_acquire), std::memory_order_release);
-            asyncWakeGen.fetch_add(1, std::memory_order_release);
-            asyncWakeGen.notify_one();
+            wakeLiveWorkerFromAudio();
             return;
         }
         midiSM.reset();
@@ -252,6 +262,7 @@ public:
         }
         const bool prevStudio = midiSM.getConfig().studioMode;
         midiSM.setConfig(cfg);
+        syncNetOpenStrings(cfg.tuningOpenMidi);
         if (prevStudio != cfg.studioMode) {
             studioCount = 0;
             studioWritePos = 0;
@@ -362,6 +373,7 @@ public:
 #if !defined(__EMSCRIPTEN__)
         if (isLiveWorkerActive()) {
             const uint32_t curEp = asyncEpoch.load(std::memory_order_acquire);
+            const uint64_t curBlk = ++asyncBlockSeq;
             int idx = 0;
             while (idx < n22k) {
                 int need = CausalFrontend::HOP - fifoCount;
@@ -382,12 +394,12 @@ public:
                         std::memcpy(slot.samples.data(), hopFifo.data(),
                                     CausalFrontend::HOP * sizeof(float));
                         slot.sampleOffset = estSampleOff;
+                        slot.blockSeq = curBlk;
                         slot.epoch = curEp;
                         slot.mode = 0u;
                         slot.learnWiz = nullptr;
-                        asyncHopWriteIdx.store(w + 1, std::memory_order_release);
-                        asyncWakeGen.fetch_add(1, std::memory_order_release);
-                        asyncWakeGen.notify_one();
+                        asyncHopWriteIdx.store(w + 1, std::memory_order_seq_cst);
+                        wakeLiveWorkerFromAudio();
                     }
                 }
             }
@@ -397,7 +409,11 @@ public:
             while (rEv != wEv && totalOut < maxEvents) {
                 const auto& evSlot = asyncEvRing[rEv & (kAsyncEvCap - 1)];
                 if (evSlot.epoch == curEp) {
-                    const int clampedOff = std::clamp(evSlot.sampleOffset, 0, std::max(0, numSamples - 1));
+                    // Events completed asynchronously from a previous block MUST fire at sampleOffset=0
+                    // (eliminates up to +10.3ms of phantom stale-offset delay on 256/512-sample DAW buffers!).
+                    const int clampedOff = (evSlot.blockSeq == curBlk)
+                        ? std::clamp(evSlot.sampleOffset, 0, std::max(0, numSamples - 1))
+                        : 0;
                     outEvents[totalOut++] = {clampedOff, evSlot.ev};
                 }
                 rEv++;
@@ -461,35 +477,66 @@ public:
         const bool hasDualV14 = net.hasDualHeadV14();
         const bool hasTimbre = (inCh >= CausalFrontend::N_CHANNELS_V6);
         const auto& curCfg = midiSM.getConfig();
+        const float dynFloor = dynamicBleedFloorRms.load(std::memory_order_relaxed);
+        midiSM.setDynamicGateFloor(dynFloor, dynFloor * 0.90f);
         const bool isStudio = curCfg.studioMode;
 
         float rawHopRms = 0.0f;
         float leveledRms = 0.0f;
-        if (autoLevelEnabled) {
+        autoLeveler.setSustaining(midiSM.hasActiveUnlatchedVoices());
+        if (curCfg.vocalMode) {
+            // Dedicated Studio Vocal Mode: skip 5-FFT 72-ch guitar frontend completely (<0.3% mobile/WASM CPU!)
+            if (autoLevelEnabled) {
+                autoLeveler.processHop128(hop128, leveledHop.data(), rawHopRms);
+                pushYinHop128(leveledHop.data());
+                double s2 = 0.0;
+                for (int i = 0; i < CausalFrontend::HOP; ++i) {
+                    s2 += static_cast<double>(leveledHop[static_cast<size_t>(i)]) * leveledHop[static_cast<size_t>(i)];
+                }
+                leveledRms = static_cast<float>(std::sqrt(s2 / static_cast<double>(CausalFrontend::HOP) + 1e-12));
+            } else {
+                double s2 = 0.0;
+                for (int i = 0; i < CausalFrontend::HOP; ++i) {
+                    s2 += static_cast<double>(hop128[i]) * hop128[i];
+                }
+                rawHopRms = static_cast<float>(std::sqrt(s2 / static_cast<double>(CausalFrontend::HOP) + 1e-12));
+                pushYinHop128(hop128);
+                leveledRms = rawHopRms;
+            }
+        } else if (autoLevelEnabled) {
             autoLeveler.processHop128(hop128, leveledHop.data(), rawHopRms);
             frontend.pushHopAndExtract(leveledHop.data(), featBuf.data(), leveledRms, inCh);
-            pushYinHop128(leveledHop.data());
+            frontend.computeUnleveledPitchHarm53(autoLeveler.getCurrentGain(), rawPitchHarm53.data());
+            if (curCfg.vocalMelodicAssist) pushYinHop128(leveledHop.data());
         } else {
             frontend.pushHopAndExtract(hop128, featBuf.data(), rawHopRms, inCh);
-            pushYinHop128(hop128);
+            frontend.computeUnleveledPitchHarm53(1.0f, rawPitchHarm53.data());
+            if (curCfg.vocalMelodicAssist) pushYinHop128(hop128);
             leveledRms = rawHopRms;
         }
         const float hopRms = rawHopRms;
         lastRms = hopRms;
-        lastBrightness = frontend.getLastBrightness();
-
-        if (hasTimbre) {
-            extractTimbre53x4(featBuf.data(), rawTimbre53x4.data());
+        if (!curCfg.vocalMode) {
+            lastBrightness = frontend.getLastBrightness();
+            if (hasTimbre) {
+                extractTimbre53x4(featBuf.data(), rawTimbre53x4.data());
+            }
         }
 
         if (curCfg.vocalMode) {
             // Dedicated Studio Vocal Engine v2: skips heavy guitar CNN brains (<1% CPU, 0 consonant ghosts!)
             // and runs 80Hz plosive HPF + V/UV sibilant rejector + extended-range vibrato-proof YIN!
-            applyDedicatedVocalTracker(hopRms, curCfg, hasOffset);
+            auto effCfg = curCfg;
+            effCfg.noiseGateRms = std::max(curCfg.noiseGateRms, dynFloor);
+            effCfg.releaseGateRms = std::max(curCfg.releaseGateRms, dynFloor * 0.90f);
+            applyDedicatedVocalTracker(hopRms, effCfg, hasOffset);
         } else {
             runNeuralHop(hasOffset, hasHexVel, hasArtic, hasDualV14);
             if (curCfg.vocalMelodicAssist) {
-                applyMonophonicYinAssist(hopRms, curCfg, hasOffset);
+                auto effCfg = curCfg;
+                effCfg.noiseGateRms = std::max(curCfg.noiseGateRms, dynFloor);
+                effCfg.releaseGateRms = std::max(curCfg.releaseGateRms, dynFloor * 0.90f);
+                applyMonophonicYinAssist(hopRms, effCfg, hasOffset);
             }
         }
 
@@ -508,7 +555,8 @@ public:
                 hasDualV14 ? reattackProb.data() : nullptr,
                 hasDualV14 ? ageProb.data() : nullptr,
                 nullptr,
-                leveledRms);
+                leveledRms,
+                curCfg.vocalMode ? nullptr : rawPitchHarm53.data());
         } else {
             // Studio Quality Mode (+11.6ms / 2-hop lookahead): zero extra neural CPU!
             auto& slot = studioRing[static_cast<size_t>(studioWritePos)];
@@ -522,6 +570,7 @@ public:
             slot.reattp = reattackProb;
             slot.agep = ageProb;
             slot.timbre53x4 = rawTimbre53x4;
+            slot.pitchHarm53 = rawPitchHarm53;
             slot.rms = hopRms;
             slot.leveledRms = leveledRms;
             slot.brightness = lastBrightness;
@@ -579,6 +628,11 @@ public:
                 }
                 const float effRms = std::max(f0.rms, 0.85f * f1.rms);
                 const float effExpRms = std::max(f0.leveledRms, 0.85f * f1.leveledRms);
+                std::array<float, CausalFrontend::N_SEMITONES> harmEff{};
+                for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+                    const size_t su = static_cast<size_t>(s);
+                    harmEff[su] = std::max({f0.pitchHarm53[su], f1.pitchHarm53[su], 0.90f * f2.pitchHarm53[su]});
+                }
                 nEv = midiSM.processFrame(
                     fpEff.data(), opEff.data(), f0.cp.data(), effRms,
                     hopEvs.data(), static_cast<int>(hopEvs.size()),
@@ -591,7 +645,8 @@ public:
                     f0.hasDualV14 ? f0.reattp.data() : nullptr,
                     f0.hasDualV14 ? f0.agep.data() : nullptr,
                     f1.hasDualV14 ? f1.reattp.data() : nullptr,
-                    effExpRms);
+                    effExpRms,
+                    curCfg.vocalMode ? nullptr : harmEff.data());
             }
         }
         publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
@@ -634,9 +689,8 @@ public:
                         slot.epoch = curEp;
                         slot.mode = 2u;
                         slot.learnWiz = &wizard;
-                        asyncHopWriteIdx.store(w + 1, std::memory_order_release);
-                        asyncWakeGen.fetch_add(1, std::memory_order_release);
-                        asyncWakeGen.notify_one();
+                        asyncHopWriteIdx.store(w + 1, std::memory_order_seq_cst);
+                        wakeLiveWorkerFromAudio();
                     }
                 }
             }
@@ -692,9 +746,8 @@ public:
                         slot.epoch = curEp;
                         slot.mode = 1u;
                         slot.learnWiz = nullptr;
-                        asyncHopWriteIdx.store(w + 1, std::memory_order_release);
-                        asyncWakeGen.fetch_add(1, std::memory_order_release);
-                        asyncWakeGen.notify_one();
+                        asyncHopWriteIdx.store(w + 1, std::memory_order_seq_cst);
+                        wakeLiveWorkerFromAudio();
                     }
                 }
             }
@@ -779,6 +832,8 @@ private:
     bool vocalSyllableArmed{false};
     int vocalUnvoicedStreak{0};
     float vocalLastVoicedMidi{60.0f};
+    std::array<float, CausalFrontend::N_SEMITONES + 1> vocalPyinLogPost{};
+    bool vocalPyinInitialized{false};
 
     void pushYinHop128(const float* hop128) {
         // 80 Hz 2nd-order Butterworth HPF @ 22,050 Hz (Q = 0.7071): kills mic plosives & 50/60Hz mains hum
@@ -983,6 +1038,9 @@ private:
             yinPrevSemi = -1;
             yinConfirmedSemi = -1;
             yinHoldStreak = 0;
+            vocalPyinLogPost.fill(-3.8f);
+            vocalPyinLogPost[CausalFrontend::N_SEMITONES] = 0.0f;
+            vocalPyinInitialized = false;
         };
 
         if (yinSamplesSeen < kN || hopRms < cfg.noiseGateRms * 0.65f) {
@@ -1025,13 +1083,15 @@ private:
         const float zcr = static_cast<float>(zc) / static_cast<float>(kVuN);
         const float hfRatio = eDiff / eTotal;  // voiced vowels: 0.02..0.95; sibilants `s/sh/f`: 1.5..3.6!
         const float hpfRms = std::sqrt(eTotal / static_cast<float>(kVuN));
+        lastBrightness = 0.75f * lastBrightness + 0.25f * std::clamp(hfRatio * 0.85f, 0.0f, 1.0f);
 
-        // Reject pure low-frequency rumble/plosive or unvoiced sibilant burst immediately!
+        // Reject pure low-frequency rumble/plosive or unvoiced sibilant burst immediately,
+        // while bridging 2-hop voiced consonant micro-dips (/z/, /v/, /d/) when voiced energy persists!
         if (hpfRms < cfg.noiseGateRms * 0.65f || zcr > 0.34f || hfRatio > 1.85f) {
-            if (++vocalUnvoicedStreak >= 2) {
+            const int maxBridgeHops = (vocalLockedSemi >= 0 && hpfRms >= cfg.noiseGateRms * 1.4f && hfRatio <= 2.35f) ? 3 : 2;
+            if (++vocalUnvoicedStreak >= maxBridgeHops) {
                 releaseVocalVoice(true);
             } else if (vocalLockedSemi >= 0) {
-                // 1-hop micro-bridge across brief consonant transitions
                 frameProb[static_cast<size_t>(vocalLockedSemi)] = 0.58f;
             }
             return;
@@ -1052,59 +1112,190 @@ private:
             cmnd[tau] = (runSum > 1e-12f) ? (d * static_cast<float>(tau) / runSum) : 1.0f;
         }
 
-        // Octave-Continuity Viterbi Candidate Dip Selection:
-        // Collect all local minima < 0.36 and score each by `cmnd + octaveContinuityPenalty` so glottal fry
-        // (2*T0 sub-octave) and weak-fundamental bass (T0/2 octave-up) NEVER flip octaves spuriously!
-        int bestTau = -1;
-        float bestScore = 10.0f;
-        float bestCmnd = 1.0f;
-        const bool hasRefPitch = (vocalLockedSemi >= 0 || yinHasPrev);
-        const float refMidi = (vocalLockedSemi >= 0) ? vocalLastVoicedMidi : yinPrevMidi;
+        // Mauch & Dixon Causal `pYIN` Probabilistic Pitch Tracker (Analytic Beta(2, 14) Trough Prior +
+        // 54-State Causal Viterbi Filter, 0.0 ms lookahead):
+        //   - Closed-form Beta(2, 14) CDF over local CMNDF troughs gives exact multi-threshold first-dip
+        //     observation likelihoods without threshold-grid loops.
+        //   - 54-state (53 semitones + Unvoiced) causal forward Viterbi filter eliminates glottal-fry
+        //     sub-octave flips and breathy octave jumps while preserving exact parabolic sub-cent pitch!
+        constexpr int kUnvState = CausalFrontend::N_SEMITONES;
+        if (!vocalPyinInitialized) {
+            vocalPyinLogPost.fill(-3.8f);
+            vocalPyinLogPost[kUnvState] = 0.0f;
+            vocalPyinInitialized = true;
+        }
+        auto beta2_14Cdf = [](float u) -> float {
+            u = std::clamp(u, 0.0f, 1.0f);
+            const float q = 1.0f - u;
+            const float q2 = q * q;
+            const float q4 = q2 * q2;
+            const float q7 = q4 * q2 * q;
+            return 1.0f - (q7 * q7) * (1.0f + 14.0f * u);
+        };
+        auto refineParabolicTau = [&](int tauIdx) -> float {
+            float tr = static_cast<float>(tauIdx);
+            if (tauIdx > kTauMin && tauIdx < kTauMax - 1) {
+                const float s0 = cmnd[tauIdx - 1];
+                const float s1 = cmnd[tauIdx];
+                const float s2 = cmnd[tauIdx + 1];
+                const float denom = 2.0f * (2.0f * s1 - s2 - s0);
+                if (std::abs(denom) > 1e-9f) {
+                    tr += std::clamp((s2 - s0) / denom, -0.5f, 0.5f);
+                }
+            }
+            return tr;
+        };
 
+        std::array<float, CausalFrontend::N_SEMITONES> pyinObs{};
+        std::array<int, CausalFrontend::N_SEMITONES> pyinBestTau{};
+        std::array<float, CausalFrontend::N_SEMITONES> pyinBestCmnd{};
+        std::array<float, CausalFrontend::N_SEMITONES> pyinBestMidi{};
+        pyinObs.fill(0.0f);
+        pyinBestTau.fill(-1);
+        pyinBestCmnd.fill(1.0f);
+        pyinBestMidi.fill(60.0f);
+
+        float minPrevCmnd = 1.0f;
+        float voicedSum = 0.0f;
+        int nTroughs = 0;
         for (int tau = kTauMin + 1; tau <= kTauMax - 2; ++tau) {
             const float v = cmnd[tau];
-            if (v <= cmnd[tau - 1] && v < cmnd[tau + 1] && v < 0.36f) {
-                const float hz = static_cast<float>(CausalFrontend::SR) / static_cast<float>(tau);
-                const float m = 69.0f + 12.0f * std::log2(std::max(20.0f, hz) / 440.0f);
-                // Mild preference for first/higher-frequency true fundamental over sub-harmonic multiples (2*T0..5*T0)
-                float pen = 0.00035f * static_cast<float>(tau);
-                if (hasRefPitch) {
-                    const float dm = std::abs(m - refMidi);
-                    // Penalize sudden octave & sub-harmonic jumps (2*T0=-12, 3*T0=-19, 4*T0=-24, 5*T0=-28 st)
-                    // unless the new pitch's CMND is dramatically cleaner!
-                    const bool isSubHarm =
-                        (std::abs(dm - 12.0f) < 1.5f) || (std::abs(dm - 19.0f) < 1.5f) ||
-                        (std::abs(dm - 24.0f) < 1.5f) || (std::abs(dm - 28.0f) < 1.5f);
-                    if (isSubHarm) {
-                        pen += 0.22f;
-                    } else if (dm > 7.0f) {
-                        pen += 0.08f;
-                    } else if (dm <= 2.5f) {
-                        pen -= 0.03f;  // smooth melodic continuity bonus!
-                    }
+            if (v <= cmnd[tau - 1] && v < cmnd[tau + 1] && v < 0.48f) {
+                const float tauRef = refineParabolicTau(tau);
+                const float hz = static_cast<float>(CausalFrontend::SR) / std::max(1.0f, tauRef);
+                const float mCand = 69.0f + 12.0f * std::log2(std::max(20.0f, hz) / 440.0f);
+                const int sCand = static_cast<int>(std::lround(mCand)) - CausalFrontend::MIDI_MIN;
+                if (sCand < 0 || sCand >= CausalFrontend::N_SEMITONES) continue;
+
+                float pWin = 0.0f;
+                if (v < minPrevCmnd) {
+                    const float lagPrior = std::max(0.76f, 1.0f - 0.00055f * static_cast<float>(tau));
+                    pWin = (beta2_14Cdf(minPrevCmnd) - beta2_14Cdf(v)) * lagPrior;
+                    minPrevCmnd = v;
+                } else {
+                    pWin = 0.018f * (1.0f - beta2_14Cdf(v));
                 }
-                const float sc = v + pen;
-                if (sc < bestScore) {
-                    bestScore = sc;
-                    bestTau = tau;
-                    bestCmnd = v;
+                if (pWin > 1e-6f) {
+                    const size_t su = static_cast<size_t>(sCand);
+                    pyinObs[su] += pWin;
+                    voicedSum += pWin;
+                    ++nTroughs;
+                    if (v < pyinBestCmnd[su]) {
+                        pyinBestCmnd[su] = v;
+                        pyinBestTau[su] = tau;
+                        pyinBestMidi[su] = mCand;
+                    }
                 }
             }
         }
-        // Fallback: global minimum if no sharp local valley
-        if (bestTau < 0) {
+        // Fallback: global minimum if smooth breathy waveform had no sharp local minimum
+        if (nTroughs == 0) {
+            int gTau = -1;
+            float gCmnd = 1.0f;
             for (int tau = kTauMin; tau <= kTauMax - 1; ++tau) {
-                if (cmnd[tau] < bestCmnd) {
-                    bestCmnd = cmnd[tau];
-                    bestTau = tau;
+                if (cmnd[tau] < gCmnd) {
+                    gCmnd = cmnd[tau];
+                    gTau = tau;
+                }
+            }
+            if (gTau >= kTauMin && gCmnd < 0.36f) {
+                const float tauRef = refineParabolicTau(gTau);
+                const float hz = static_cast<float>(CausalFrontend::SR) / std::max(1.0f, tauRef);
+                const float mCand = 69.0f + 12.0f * std::log2(std::max(20.0f, hz) / 440.0f);
+                const int sCand = std::clamp(static_cast<int>(std::lround(mCand)) - CausalFrontend::MIDI_MIN,
+                                             0, CausalFrontend::N_SEMITONES - 1);
+                const size_t su = static_cast<size_t>(sCand);
+                const float pFallback = std::max(0.05f, 1.0f - beta2_14Cdf(gCmnd));
+                pyinObs[su] = pFallback;
+                pyinBestTau[su] = gTau;
+                pyinBestCmnd[su] = gCmnd;
+                pyinBestMidi[su] = mCand;
+                voicedSum = pFallback;
+            }
+        }
+
+        // Harmonic-Sieve Sub-Octave Glottal-Fry Transfer:
+        // On a genuine low note (e.g. A2=110 Hz), odd harmonics flip sign at T0/2 (220 Hz) so cmnd[T0/2] >= 0.42.
+        // On glottal fry during A3 (220 Hz + minor 110 Hz modulation), cmnd[T0] stays clean (< 0.32) while 2*T0 dips deeper.
+        // Reassigning sub-harmonic period-multiple mass back to the clean fundamental prevents multi-hop Viterbi octave drift!
+        static constexpr int kHarmMultSemis[4] = {12, 19, 24, 28};
+        for (int s = CausalFrontend::N_SEMITONES - 13; s >= 0; --s) {
+            const size_t su = static_cast<size_t>(s);
+            if (pyinObs[su] <= 1e-5f) continue;
+            for (int iv : kHarmMultSemis) {
+                const int sh = s + iv;
+                const float maxFundCmnd = (sh == vocalLockedSemi) ? 0.47f : 0.38f;
+                if (sh < CausalFrontend::N_SEMITONES && pyinBestTau[static_cast<size_t>(sh)] >= kTauMin &&
+                    pyinBestCmnd[static_cast<size_t>(sh)] < maxFundCmnd) {
+                    const float xfer = ((sh == vocalLockedSemi) ? 0.93f : 0.85f) * pyinObs[su];
+                    pyinObs[static_cast<size_t>(sh)] += xfer;
+                    pyinObs[su] -= xfer;
+                    break;
                 }
             }
         }
 
+        // 54-State Causal Log-Viterbi Forward Step
+        std::array<float, CausalFrontend::N_SEMITONES + 1> nxtLog{};
+        nxtLog.fill(-30.0f);
+        float maxNxtLog = -30.0f;
+        for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+            const size_t su = static_cast<size_t>(s);
+            const float obs = pyinObs[su];
+            if (obs <= 1e-6f && s != vocalLockedSemi) continue;
+            float bestPrev = vocalPyinLogPost[kUnvState] - 1.45f;
+            for (int sp = 0; sp < CausalFrontend::N_SEMITONES; ++sp) {
+                const float prevL = vocalPyinLogPost[static_cast<size_t>(sp)];
+                if (prevL <= -24.0f) continue;
+                const int ds = s - sp;
+                const int ads = std::abs(ds);
+                float tr = -1.35f;
+                if (ads == 0) {
+                    tr = -0.04f;
+                } else if (ads == 1) {
+                    tr = -0.22f;
+                } else if (ads <= 7) {
+                    tr = -0.58f - 0.10f * static_cast<float>(ads);
+                } else if (ds < 0 && (std::abs(ads - 12) <= 1 || std::abs(ads - 19) <= 1 ||
+                                      std::abs(ads - 24) <= 1 || std::abs(ads - 28) <= 1)) {
+                    tr = -3.40f;  // penalize downward sub-harmonic period-doubling strongly!
+                } else if (std::abs(ds - 12) <= 1) {
+                    tr = -0.92f;  // allow clean upward chest->head octave leaps!
+                }
+                if (prevL + tr > bestPrev) bestPrev = prevL + tr;
+            }
+            const float logObs = std::log(std::max(1e-4f, obs));
+            nxtLog[su] = bestPrev + logObs;
+            if (nxtLog[su] > maxNxtLog) maxNxtLog = nxtLog[su];
+        }
+        float bestUnvPrev = vocalPyinLogPost[kUnvState] - 0.05f;
+        for (int sp = 0; sp < CausalFrontend::N_SEMITONES; ++sp) {
+            bestUnvPrev = std::max(bestUnvPrev, vocalPyinLogPost[static_cast<size_t>(sp)] - 1.90f);
+        }
+        const float pUnvoiced = std::clamp(1.0f - std::min(0.985f, voicedSum), 0.015f, 0.995f);
+        nxtLog[kUnvState] = bestUnvPrev + std::log(pUnvoiced);
+        if (nxtLog[kUnvState] > maxNxtLog) maxNxtLog = nxtLog[kUnvState];
+
+        for (int s = 0; s <= kUnvState; ++s) {
+            vocalPyinLogPost[static_cast<size_t>(s)] = std::max(-26.0f, nxtLog[static_cast<size_t>(s)] - maxNxtLog);
+        }
+
+        int bestSemi = -1;
+        float bestVoicedLog = -30.0f;
+        for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+            const size_t su = static_cast<size_t>(s);
+            if (pyinBestTau[su] >= kTauMin && vocalPyinLogPost[su] > bestVoicedLog) {
+                bestVoicedLog = vocalPyinLogPost[su];
+                bestSemi = s;
+            }
+        }
+
+        int bestTau = (bestSemi >= 0) ? pyinBestTau[static_cast<size_t>(bestSemi)] : -1;
+        float bestCmnd = (bestSemi >= 0) ? pyinBestCmnd[static_cast<size_t>(bestSemi)] : 1.0f;
         const float yinConf = 1.0f - bestCmnd;
-        // Breathy-friendly confidence bar: 0.64 to sustain an active vocal voice, 0.70 for fresh entry
-        const float minConf = (vocalLockedSemi >= 0) ? 0.64f : 0.70f;
-        if (bestTau < kTauMin || yinConf < minConf) {
+        const float minConf = (vocalLockedSemi >= 0) ? 0.63f : 0.70f;
+        const float unvMargin = (vocalLockedSemi >= 0) ? 0.85f : 0.25f;
+        if (bestTau < kTauMin || yinConf < minConf || (bestVoicedLog + unvMargin < vocalPyinLogPost[kUnvState])) {
             if (++vocalUnvoicedStreak >= 3) {
                 releaseVocalVoice(true);
             } else if (vocalLockedSemi >= 0) {
@@ -1114,20 +1305,7 @@ private:
         }
         vocalUnvoicedStreak = 0;
 
-        // Exact 3-point parabolic sub-sample interpolation (sub-cent precision even at C6 / tau=21!)
-        float tauRefined = static_cast<float>(bestTau);
-        if (bestTau > kTauMin && bestTau < kTauMax - 1) {
-            const float s0 = cmnd[bestTau - 1];
-            const float s1 = cmnd[bestTau];
-            const float s2 = cmnd[bestTau + 1];
-            const float denom = 2.0f * (2.0f * s1 - s2 - s0);
-            if (std::abs(denom) > 1e-9f) {
-                tauRefined += std::clamp((s2 - s0) / denom, -0.5f, 0.5f);
-            }
-        }
-
-        const float freqHz = static_cast<float>(CausalFrontend::SR) / std::max(1.0f, tauRefined);
-        const float midiF = 69.0f + 12.0f * std::log2(std::max(20.0f, freqHz) / 440.0f);
+        const float midiF = pyinBestMidi[static_cast<size_t>(bestSemi)];
         // Full vocal range C2 (36) .. E6 (88)
         if (midiF < static_cast<float>(CausalFrontend::MIDI_MIN) - 0.5f ||
             midiF > static_cast<float>(CausalFrontend::MIDI_MIN + CausalFrontend::N_SEMITONES - 1) + 0.5f) {
@@ -1488,6 +1666,7 @@ private:
     std::array<float, CausalFrontend::N_SEMITONES> reattackProb{};
     std::array<float, CausalFrontend::N_SEMITONES> ageProb{};
     std::array<float, CausalFrontend::N_SEMITONES * 4> rawTimbre53x4{};
+    std::array<float, CausalFrontend::N_SEMITONES> rawPitchHarm53{};
 
     // FretMIDI v12/v14 Lock-Free Parallel Multi-Brain Ensemble State (zero audio-thread allocations!)
     std::array<StreamingNet, MAX_AUX_BRAINS> auxNets{};
@@ -1495,6 +1674,16 @@ private:
     std::array<float, MAX_AUX_BRAINS> auxWeights{0.0f, 0.0f};
     float primaryWeight{1.0f};
     bool hasAuxBrains{false};
+    std::array<int, 6> appliedOpenMidi{40, 45, 50, 55, 59, 64};
+
+    void syncNetOpenStrings(const std::array<int, 6>& open6) noexcept {
+        if (open6 == appliedOpenMidi) return;
+        appliedOpenMidi = open6;
+        net.setOpenStrings(open6.data());
+        for (int b = 0; b < MAX_AUX_BRAINS; ++b) {
+            auxNets[static_cast<size_t>(b)].setOpenStrings(open6.data());
+        }
+    }
     bool useParallelAux{true};
 
     struct AuxOutBuf {
@@ -1523,6 +1712,17 @@ private:
     int liveAuxBudget{2};
     float liveHopMsEma{2.0f};
     int liveBudgetRecoverCtr{0};
+    std::array<float, CausalFrontend::N_SEMITONES> prevPrimOnset{};
+    std::array<std::array<float, CausalFrontend::N_SEMITONES>, MAX_AUX_BRAINS> prevAuxOnset{};
+    std::array<float, CausalFrontend::N_SEMITONES> prevPrimReatt{};
+    std::array<std::array<float, CausalFrontend::N_SEMITONES>, MAX_AUX_BRAINS> prevAuxReatt{};
+
+    void resetEnsembleTransientHist() {
+        prevPrimOnset.fill(0.0f);
+        for (auto& a : prevAuxOnset) a.fill(0.0f);
+        prevPrimReatt.fill(0.0f);
+        for (auto& a : prevAuxReatt) a.fill(0.0f);
+    }
 
     void runSingleAuxBrain(size_t ku, bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
         if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) return;
@@ -1597,6 +1797,17 @@ private:
     }
 #else
     int liveAuxBudget{2};
+    std::array<float, CausalFrontend::N_SEMITONES> prevPrimOnset{};
+    std::array<std::array<float, CausalFrontend::N_SEMITONES>, MAX_AUX_BRAINS> prevAuxOnset{};
+    std::array<float, CausalFrontend::N_SEMITONES> prevPrimReatt{};
+    std::array<std::array<float, CausalFrontend::N_SEMITONES>, MAX_AUX_BRAINS> prevAuxReatt{};
+
+    void resetEnsembleTransientHist() {
+        prevPrimOnset.fill(0.0f);
+        for (auto& a : prevAuxOnset) a.fill(0.0f);
+        prevPrimReatt.fill(0.0f);
+        for (auto& a : prevAuxReatt) a.fill(0.0f);
+    }
     void runSingleAuxBrain(size_t ku, bool hasOffset, bool hasHexVel, bool hasArtic, bool hasDualV14) {
         if (!auxLoaded[ku] || auxWeights[ku] <= 0.0f) return;
         auto& bn = auxNets[ku];
@@ -1649,12 +1860,65 @@ private:
 
         if (!hasAuxBrains || (!useAux0 && !useAux1)) {
             net.step(featBuf.data(), frameProb.data(), onsetProb.data(), fineProb.data(),
-                     true, hasOffset ? offsetProb.data() : nullptr,
+                     !hasAuxBrains, hasOffset ? offsetProb.data() : nullptr,
                      hasHexVel ? stringProb.data() : nullptr,
                      hasHexVel ? velProb.data() : nullptr,
                      hasArtic ? articProb.data() : nullptr,
                      hasDualV14 ? reattackProb.data() : nullptr,
                      hasDualV14 ? ageProb.data() : nullptr);
+            if (hasAuxBrains) {
+                // Keep exact T=1.12 frame calibration even when Adaptive RT Guard temporarily sheds both aux brains!
+                auto fastSig1 = [](float x) -> float {
+                    return 1.0f / (1.0f + std::exp(-std::clamp(x, -20.0f, 20.0f)));
+                };
+                constexpr float kInvT = 1.0f / 1.12f;
+                for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+                    const size_t su = static_cast<size_t>(s);
+                    frameProb[su] = fastSig1(std::clamp(frameProb[su], -6.0f, 6.0f) * kInvT);
+                    onsetProb[su] = fastSig1(onsetProb[su]);
+                    if (hasOffset) offsetProb[su] = fastSig1(std::clamp(offsetProb[su], -6.0f, 6.0f) * kInvT);
+                    if (hasHexVel) velProb[su] = fastSig1(velProb[su]);
+                    if (hasDualV14) {
+                        reattackProb[su] = fastSig1(reattackProb[su]);
+                        ageProb[su] = fastSig1(std::clamp(ageProb[su], -6.0f, 6.0f) * kInvT);
+                    }
+                }
+                for (int b = 0; b < CausalFrontend::N_BINS; ++b) {
+                    const size_t bu = static_cast<size_t>(b);
+                    fineProb[bu] = fastSig1(std::clamp(fineProb[bu], -6.0f, 6.0f) * kInvT);
+                }
+                if (hasHexVel) {
+                    for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+                        const size_t base = static_cast<size_t>(s * 6);
+                        float mx = -1e30f;
+                        for (int k = 0; k < 6; ++k) {
+                            if (stringProb[base + k] > -500.0f && stringProb[base + k] > mx) mx = stringProb[base + k];
+                        }
+                        float sum = 0.0f;
+                        for (int k = 0; k < 6; ++k) {
+                            const float v = stringProb[base + k];
+                            const float e = (v > -500.0f) ? std::exp(std::clamp(v - mx, -30.0f, 0.0f)) : 0.0f;
+                            stringProb[base + k] = e; sum += e;
+                        }
+                        const float inv = (sum > 1e-12f) ? (1.0f / sum) : 0.0f;
+                        for (int k = 0; k < 6; ++k) stringProb[base + k] *= inv;
+                    }
+                }
+                if (hasArtic) {
+                    for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
+                        const size_t base = static_cast<size_t>(s * 4);
+                        float mx = -1e30f;
+                        for (int k = 0; k < 4; ++k) if (articProb[base + k] > mx) mx = articProb[base + k];
+                        float sum = 0.0f;
+                        for (int k = 0; k < 4; ++k) {
+                            const float e = std::exp(std::clamp(articProb[base + k] - mx, -30.0f, 0.0f));
+                            articProb[base + k] = e; sum += e;
+                        }
+                        const float inv = (sum > 1e-12f) ? (1.0f / sum) : 0.0f;
+                        for (int k = 0; k < 4; ++k) articProb[base + k] *= inv;
+                    }
+                }
+            }
             return;
         }
 
@@ -1707,15 +1971,16 @@ private:
         if (useAux1) runSingleAuxBrain(1, hasOffset, hasHexVel, hasArtic, hasDualV14);
 #endif
 
-        // v18 Calibrated 3-Brain Ensemble (T = 1.12 + HYB_HEAD):
-        //   - Prob averaging on `onsetProb` (with T=1.12) so 1 brain NEVER vetoes Drop C or soft plucks!
-        //   - Clamped logit averaging [-6, +6] with T=1.12 on `frame, fine, offset, reattack, age`
-        //   - Exact masked softmax on 6-string Virtual Hex & 4-class Articulation!
+        // Zero-Leakage Validated 3-Brain Calibrated Ensemble:
+        //   1. Clamped [-6, +6] logit average at T=1.12 on `frame, fine, offset, age` (preserves acoustic solo
+        //      sympathetic bleed immunity, 72%+ Virtual Hex, and YIN vocal-assist polyphony detection).
+        //   2. T=1.0 Probability Fusion + 1-Hop (5.8ms) Cross-Brain Coincidence Alignment on `onsetProb` AND
+        //      `reattackProb` so sparse transient impulses are NEVER vetoed by negative logits from another brain!
         auto fastSig = [](float x) -> float {
             const float c = std::clamp(x, -20.0f, 20.0f);
             return 1.0f / (1.0f + std::exp(-c));
         };
-        auto clampL = [](float x) -> float {
+        auto clampSymL = [](float x) -> float {
             return std::clamp(x, -6.0f, 6.0f);
         };
         constexpr float kInvEnsTemp = 1.0f / 1.12f;
@@ -1729,20 +1994,22 @@ private:
 
         for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
             const size_t su = static_cast<size_t>(s);
-            const float fLog = w0 * clampL(frameProb[su])
-                             + (w1 > 0.0f ? w1 * clampL(auxOut[0].fp[su]) : 0.0f)
-                             + (w2 > 0.0f ? w2 * clampL(auxOut[1].fp[su]) : 0.0f);
+            const float fLog = w0 * clampSymL(frameProb[su])
+                             + (w1 > 0.0f ? w1 * clampSymL(auxOut[0].fp[su]) : 0.0f)
+                             + (w2 > 0.0f ? w2 * clampSymL(auxOut[1].fp[su]) : 0.0f);
             frameProb[su] = fastSig(fLog * kInvEnsTemp);
-            // HYB_HEAD: weighted probability average on onset prevents single-brain Drop-C / quiet-note veto!
+
+            // HYB_HEAD: weighted T=1.12 probability average on onset prevents a -6.0 logit from the smaller
+            // WebAux brain from vetoing quiet passive-DI electric notes detected by both Titan brains!
             onsetProb[su] = w0 * fastSig(onsetProb[su] * kInvEnsTemp)
                           + (w1 > 0.0f ? w1 * fastSig(auxOut[0].op[su] * kInvEnsTemp) : 0.0f)
                           + (w2 > 0.0f ? w2 * fastSig(auxOut[1].op[su] * kInvEnsTemp) : 0.0f);
         }
         for (int b = 0; b < CausalFrontend::N_BINS; ++b) {
             const size_t bu = static_cast<size_t>(b);
-            const float cLog = w0 * clampL(fineProb[bu])
-                             + (w1 > 0.0f ? w1 * clampL(auxOut[0].cp[bu]) : 0.0f)
-                             + (w2 > 0.0f ? w2 * clampL(auxOut[1].cp[bu]) : 0.0f);
+            const float cLog = w0 * clampSymL(fineProb[bu])
+                             + (w1 > 0.0f ? w1 * clampSymL(auxOut[0].cp[bu]) : 0.0f)
+                             + (w2 > 0.0f ? w2 * clampSymL(auxOut[1].cp[bu]) : 0.0f);
             fineProb[bu] = fastSig(cLog * kInvEnsTemp);
         }
         if (hasOffset) {
@@ -1751,9 +2018,9 @@ private:
             const float inv = kInvEnsTemp / (w0 + o1 + o2);
             for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
                 const size_t su = static_cast<size_t>(s);
-                offsetProb[su] = fastSig((w0 * clampL(offsetProb[su])
-                               + (o1 > 0.0f ? o1 * clampL(auxOut[0].offp[su]) : 0.0f)
-                               + (o2 > 0.0f ? o2 * clampL(auxOut[1].offp[su]) : 0.0f)) * inv);
+                offsetProb[su] = fastSig((w0 * clampSymL(offsetProb[su])
+                               + (o1 > 0.0f ? o1 * clampSymL(auxOut[0].offp[su]) : 0.0f)
+                               + (o2 > 0.0f ? o2 * clampSymL(auxOut[1].offp[su]) : 0.0f)) * inv);
             }
         }
         if (hasHexVel) {
@@ -1819,15 +2086,18 @@ private:
         if (hasDualV14) {
             const float d1 = (w1 > 0.0f && auxNets[0].hasDualHeadV14()) ? w1 : 0.0f;
             const float d2 = (w2 > 0.0f && auxNets[1].hasDualHeadV14()) ? w2 : 0.0f;
-            const float inv = kInvEnsTemp / (w0 + d1 + d2);
+            const float inv = 1.0f / (w0 + d1 + d2);
             for (int s = 0; s < CausalFrontend::N_SEMITONES; ++s) {
                 const size_t su = static_cast<size_t>(s);
-                reattackProb[su] = fastSig((w0 * clampL(reattackProb[su])
-                                 + (d1 > 0.0f ? d1 * clampL(auxOut[0].reattp[su]) : 0.0f)
-                                 + (d2 > 0.0f ? d2 * clampL(auxOut[1].reattp[su]) : 0.0f)) * inv);
-                ageProb[su] = fastSig((w0 * clampL(ageProb[su])
-                            + (d1 > 0.0f ? d1 * clampL(auxOut[0].agep[su]) : 0.0f)
-                            + (d2 > 0.0f ? d2 * clampL(auxOut[1].agep[su]) : 0.0f)) * inv);
+                // Probability fusion (T=1.0) on sparse Kalman reattack impulses (no single-brain -6 logit veto!)
+                const float rp0 = fastSig(reattackProb[su]);
+                const float rp1 = (d1 > 0.0f) ? fastSig(auxOut[0].reattp[su]) : 0.0f;
+                const float rp2 = (d2 > 0.0f) ? fastSig(auxOut[1].reattp[su]) : 0.0f;
+                reattackProb[su] = (w0 * rp0 + d1 * rp1 + d2 * rp2) * inv;
+
+                ageProb[su] = fastSig((w0 * clampSymL(ageProb[su])
+                            + (d1 > 0.0f ? d1 * clampSymL(auxOut[0].agep[su]) : 0.0f)
+                            + (d2 > 0.0f ? d2 * clampSymL(auxOut[1].agep[su]) : 0.0f)) * (kInvEnsTemp * inv));
             }
         }
     }
@@ -1843,6 +2113,7 @@ private:
         std::array<float, CausalFrontend::N_SEMITONES> reattp{};
         std::array<float, CausalFrontend::N_SEMITONES> agep{};
         std::array<float, CausalFrontend::N_SEMITONES * 4> timbre53x4{};
+        std::array<float, CausalFrontend::N_SEMITONES> pitchHarm53{};
         float rms{0.0f};
         float leveledRms{0.0f};
         float brightness{0.5f};
@@ -1880,12 +2151,14 @@ private:
     struct AsyncHopSlot {
         std::array<float, CausalFrontend::HOP> samples{};
         int sampleOffset{0};
+        uint64_t blockSeq{0};
         uint32_t epoch{0};
         uint8_t mode{0}; // 0 = Normal, 1 = Tuner, 2 = Learn
         GuitarFingerprintWizard* learnWiz{nullptr};
     };
     struct AsyncEventSlot {
         int sampleOffset{0};
+        uint64_t blockSeq{0};
         uint32_t epoch{0};
         MidiStateMachine::MidiEvent ev{};
     };
@@ -1899,6 +2172,7 @@ private:
     };
 
     bool asyncLiveRequested{false};
+    uint64_t asyncBlockSeq{0};
     std::atomic<bool> workerRunning{false};
     std::atomic<uint32_t> asyncEpoch{0};
     std::atomic<uint32_t> asyncTunerResetGen{0};
@@ -2003,6 +2277,7 @@ private:
             if (got) {
                 const bool prevStudio = midiSM.getConfig().studioMode;
                 midiSM.setConfig(copyCfg);
+                syncNetOpenStrings(copyCfg.tuningOpenMidi);
                 if (prevStudio != copyCfg.studioMode) {
                     studioCount = 0;
                     studioWritePos = 0;
@@ -2029,15 +2304,26 @@ private:
         }
     }
 
+    std::atomic<float> dynamicBleedFloorRms{0.0f};
 #if !defined(__EMSCRIPTEN__)
     std::thread liveWorker;
     std::atomic<bool> liveStopFlag{false};
+    std::atomic<bool> liveWorkerSleeping{false};
+
+    inline void wakeLiveWorkerFromAudio() noexcept {
+        asyncWakeGen.fetch_add(1, std::memory_order_acq_rel);
+        // Dekker seq_cst check: CoreAudio NEVER enters libc++ __ulock_wake unless worker is parked!
+        if (liveWorkerSleeping.load(std::memory_order_seq_cst)) {
+            asyncWakeGen.notify_one();
+        }
+    }
 
     bool isLiveWorkerActive() const { return workerRunning.load(std::memory_order_acquire); }
 
     void startLiveWorkerIfNeeded() {
         if (!asyncLiveRequested || !net.isLoaded() || liveWorker.joinable()) return;
         liveStopFlag.store(false, std::memory_order_release);
+        liveWorkerSleeping.store(false, std::memory_order_relaxed);
         workerRunning.store(true, std::memory_order_release);
         liveWorker = std::thread([this]() {
 #if defined(__APPLE__)
@@ -2075,7 +2361,12 @@ private:
                 uint32_t w = asyncHopWriteIdx.load(std::memory_order_acquire);
                 if (r == w) {
                     if (liveStopFlag.load(std::memory_order_acquire)) break;
-                    asyncWakeGen.wait(seenWake, std::memory_order_acquire);
+                    liveWorkerSleeping.store(true, std::memory_order_seq_cst);
+                    const uint32_t wRecheck = asyncHopWriteIdx.load(std::memory_order_seq_cst);
+                    if (r == wRecheck && !liveStopFlag.load(std::memory_order_acquire)) {
+                        asyncWakeGen.wait(seenWake, std::memory_order_acquire);
+                    }
+                    liveWorkerSleeping.store(false, std::memory_order_relaxed);
                     continue;
                 }
                 while (r != w && !liveStopFlag.load(std::memory_order_acquire)) {
@@ -2085,6 +2376,7 @@ private:
                         studioCount = 0;
                         studioWritePos = 0;
                         resetYinAssistState();
+                        resetEnsembleTransientHist();
                         seenEpoch = curEp;
                         publishAsyncTelemetry(midiSM.getActiveSnapshot(), midiSM.getBassOctaveSnapshot(),
                                               lastRms, lastBrightness, autoLeveler.getCurrentGain(), currentTunerReading());
@@ -2133,7 +2425,7 @@ private:
                             const uint32_t rEv = asyncEvReadIdx.load(std::memory_order_acquire);
                             for (int e = 0; e < nEv; ++e) {
                                 if (wEv - rEv < kAsyncEvCap) {
-                                    asyncEvRing[wEv & (kAsyncEvCap - 1)] = {hopSlot.sampleOffset, curEp, hopEvs[static_cast<size_t>(e)]};
+                                    asyncEvRing[wEv & (kAsyncEvCap - 1)] = {hopSlot.sampleOffset, hopSlot.blockSeq, curEp, hopEvs[static_cast<size_t>(e)]};
                                     wEv++;
                                 }
                             }
@@ -2159,6 +2451,7 @@ private:
         liveWorker.join();
     }
 #else
+    inline void wakeLiveWorkerFromAudio() noexcept {}
     bool isLiveWorkerActive() const { return false; }
     void startLiveWorkerIfNeeded() {}
     void stopLiveWorker() {}

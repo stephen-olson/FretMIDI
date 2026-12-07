@@ -13,7 +13,7 @@ namespace fretmidi {
  *   - Only adapts its slow rig-level envelope when raw hop RMS > 0.0075 (-42.5 dBFS),
  *     strictly ABOVE loud -46 dBFS single-coil hum (0.0050) -> gain stays 1.000x on hum/silence!
  *   - Smoothly adapts within ~1 second of normal playing to bring any guitar into the neural
- *     sweet spot (target active RMS = 0.125 ~ -18 dBFS, bounded 0.45x .. 4.50x).
+ *     sweet spot (target active RMS = 0.090 ~ -20.9 dBFS, bounded 0.35x .. 4.00x).
  *   - Preserves natural pick dynamics within every phrase (~120 ms gain slew, ~1.5 s rig envelope)
  *     and returns raw (unboosted) RMS so the Noise Gate stays physically calibrated!
  */
@@ -27,15 +27,20 @@ public:
 
     void reset() {
         env = kTargetRms;
+        prevRawRms = 0.0f;
+        monotonicDecayHops = 0;
         gain = 1.0f;
+        sustaining = false;
     }
 
     float getCurrentGain() const { return gain; }
+    void setSustaining(bool activeVoicesSustaining) { sustaining = activeVoicesSustaining; }
 
     /**
      * Process one 128-sample 22.05 kHz hop strictly causally (0 future samples, 0 allocations).
      * Peak-Hold Rig-Level Tracker (fast 96ms attack, 220ms attenuation recovery, 830ms boost hold,
-     * smooth silence relaxation back to 1.0x when attenuated -> zero post-chord silence lockup!).
+     * monotonic-ringout guard so >260ms single-chord decays NEVER ride gain up +19 dB into tanh
+     * while active quiet phrases after loud strums still lift all the way to 4.00x).
      * Writes leveled audio to `out128` and raw unboosted hop RMS to `rawRmsOut`.
      */
     void processHop128(const float* in128, float* out128, float& rawRmsOut) {
@@ -48,25 +53,39 @@ public:
         rawRmsOut = rawRms;
 
         if (rawRms > kGateRms) {
-            // Fast upward attack (96ms) tracks hot plucks; faster 220ms downward recovery while attenuating
-            // (gain < 0.95) prevents quiet fingerpicking after a loud chord from getting crushed; slow 830ms
-            // downward track while boosting prevents tail pumping!
-            const float alpha = (rawRms > env) ? 0.060f : ((gain < 0.95f) ? 0.026f : 0.0070f);
-            env = (1.0f - alpha) * env + alpha * rawRms;
-            const float tgtGain = std::clamp(kTargetRms / std::max(env, 1e-4f), kMinGain, kMaxGain);
+            if (rawRms > prevRawRms * 1.03f + 8.0e-5f) {
+                monotonicDecayHops = 0;
+            } else if (monotonicDecayHops < 10000) {
+                ++monotonicDecayHops;
+            }
+            prevRawRms = rawRms;
+
+            const bool inMonotonicRingout = sustaining && (monotonicDecayHops > 45);
+            if (rawRms > env) {
+                env = 0.940f * env + 0.060f * rawRms;
+            } else if (gain < 0.95f) {
+                env = 0.974f * env + 0.026f * rawRms;
+            } else if (!inMonotonicRingout) {
+                env = 0.9930f * env + 0.0070f * rawRms;
+            }
+            const float capG = inMonotonicRingout ? std::max(1.15f, gain) : kMaxGain;
+            const float tgtGain = std::clamp(kTargetRms / std::max(env, 1e-4f), kMinGain, capG);
             gain = 0.94f * gain + 0.06f * tgtGain;
-        } else if (rawRms < kRelaxRms) {
-            if (gain > 1.8f) {
-                // Gently relax high passive-pickup gain AND env together during long silence/hum pauses
-                gain = 0.996f * gain + 0.004f * 1.8f;
+        } else {
+            prevRawRms = rawRms;
+            monotonicDecayHops = 0;
+            // Unified sub-gate relaxation (eliminates [0.0055..0.0075] dead-zone!)
+            const float relaxRate = (rawRms < kRelaxRms) ? 1.0f : 0.35f;
+            if (gain > 1.8f && !sustaining) {
+                const float a = 0.004f * relaxRate;
+                gain = (1.0f - a) * gain + a * 1.8f;
                 const float targetEnv = kTargetRms / std::max(gain, 1e-3f);
-                env = 0.996f * env + 0.004f * targetEnv;
+                env = (1.0f - a) * env + a * targetEnv;
             } else if (gain < 0.98f) {
-                // Smoothly recover attenuated gain back toward 1.0x during silence so loud chords NEVER
-                // permanently lock gain at 0.35x..0.55x before a quiet phrase!
-                gain = 0.992f * gain + 0.008f * 1.0f;
+                const float a = 0.008f * relaxRate;
+                gain = (1.0f - a) * gain + a * 1.0f;
                 const float targetEnv = kTargetRms / std::max(gain, 1e-3f);
-                env = 0.992f * env + 0.008f * targetEnv;
+                env = (1.0f - a) * env + a * targetEnv;
             }
         }
 
@@ -89,7 +108,10 @@ public:
 
 private:
     float env{kTargetRms};
+    float prevRawRms{0.0f};
+    int monotonicDecayHops{0};
     float gain{1.0f};
+    bool sustaining{false};
 };
 
 }  // namespace fretmidi

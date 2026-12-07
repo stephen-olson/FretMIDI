@@ -97,6 +97,7 @@ echo "======================================================================"
 for bin in \
   "$HOME/Library/Audio/Plug-Ins/VST3/FretMIDI.vst3/Contents/MacOS/FretMIDI" \
   "$HOME/Applications/FretMIDI.app/Contents/MacOS/FretMIDI" \
+  "$HOME/Desktop/Felt.app/Contents/MacOS/FretMIDI" \
   "$HOME/Desktop/FretMIDI.app/Contents/MacOS/FretMIDI"; do
   if [[ -f "$bin" ]]; then
     echo "--- otool -L $(basename "$(dirname "$(dirname "$(dirname "$bin")")")") ---"
@@ -109,8 +110,22 @@ fi
 if [[ -d "$HOME/Applications/FretMIDI.app" ]]; then
   codesign --verify --deep --strict -vvv "$HOME/Applications/FretMIDI.app" 2>&1 | tail -n 2
 fi
+if [[ -d "$HOME/Desktop/Felt.app" ]]; then
+  codesign --verify --deep --strict -vvv "$HOME/Desktop/Felt.app" 2>&1 | tail -n 2
+  codesign -d --entitlements - "$HOME/Desktop/Felt.app" 2>&1 | grep -q "com.apple.security.device.audio-input" \
+    && echo "  [PASS] Felt.app signed with com.apple.security.device.audio-input entitlement" \
+    || { echo "  [FAIL] Felt.app missing audio-input entitlement"; exit 1; }
+fi
 if [[ -d "$HOME/Desktop/FretMIDI.app" ]]; then
   codesign --verify --deep --strict -vvv "$HOME/Desktop/FretMIDI.app" 2>&1 | tail -n 2
+fi
+if [[ -f "dist/FretMIDI-v15-AppleSilicon.pkg" ]]; then
+  DS_CNT=$(pkgutil --payload-files "dist/FretMIDI-v15-AppleSilicon.pkg" | grep -c '\.DS_Store' || true)
+  if [[ "$DS_CNT" -ne 0 ]]; then
+    echo "  [FAIL] Found $DS_CNT .DS_Store files inside dist/FretMIDI-v15-AppleSilicon.pkg"
+    exit 1
+  fi
+  echo "  [PASS] dist/FretMIDI-v15-AppleSilicon.pkg verified clean (0 .DS_Store files)"
 fi
 
 echo ""
@@ -127,7 +142,7 @@ python3 ml/eval_cpp.py
 
 echo ""
 echo "======================================================================"
-echo "7/7  Browser WebAssembly Load & 32 _fm_* Exports Check (Node)"
+echo "7/7  Browser WebAssembly Load & 40 _fm_* Exports Check (Node)"
 echo "======================================================================"
 if command -v node >/dev/null 2>&1; then
   node --input-type=module - <<'JS'
@@ -170,6 +185,11 @@ const expectedExports = [
   '_fm_set_synth_fx',
   '_fm_set_synth_res',
   '_fm_set_synth_xy2',
+  '_fm_set_synth_splicer',
+  '_fm_set_synth_artic',
+  '_fm_set_bpm',
+  '_fm_set_bass_split',
+  '_fm_set_freeze',
   '_fm_set_harmonizer',
   '_fm_set_vocal_mode',
   '_fm_set_mono_mode',
@@ -182,9 +202,12 @@ const expectedExports = [
   '_fm_set_studio',
   '_fm_set_gate_db',
   '_fm_set_dry_thru',
+  '_fm_set_dry_level',
   '_fm_set_input_gain_db',
   '_fm_set_bend_mode',
+  '_fm_set_pitch_quantize',
   '_fm_set_octave_shift',
+  '_fm_set_open_strings',
   '_fm_panic',
   '_fm_process',
   '_fm_get_telemetry_ptr',

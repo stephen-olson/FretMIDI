@@ -124,6 +124,12 @@ public:
         shimEnergyDecay    = std::exp(-invSr / 0.018f);
         revEnergyDecay     = std::exp(-invSr / 0.028f);
         svfSmoothCoeff     = std::clamp(1.0f - std::exp(-(64.0f * invSr) / 0.0045f), 0.08f, 0.75f);
+        splicerAttCoeff    = std::clamp(1.0f - std::exp(-invSr / 0.00095f), 0.002f, 0.22f);
+        splicerRelCoeff    = std::clamp(1.0f - std::exp(-invSr / 0.00195f), 0.001f, 0.12f);
+        splicerPreLpCoeff  = std::clamp(1.0f - std::exp(-kTwoPi * std::min(4600.0f, srF * 0.20f) * invSr), 0.05f, 0.80f);
+        splicerSilkLpCoeff = std::clamp(1.0f - std::exp(-kTwoPi * std::min(3100.0f, srF * 0.15f) * invSr), 0.03f, 0.68f);
+        splicerOptLpCoeff  = std::clamp(1.0f - std::exp(-kTwoPi * std::min(1900.0f, srF * 0.16f) * invSr), 0.02f, 0.55f);
+        splicerGrainLen    = std::clamp(0.034f * srF, 512.0f, static_cast<float>(kSplicerBufSize - 64));
 
         // Precompute sample-rate-dependent envelope constants once in prepare()!
         mkAtt      = 1.0f / (0.0040f * srF);
@@ -193,6 +199,7 @@ public:
         choirBreathPhase = 0.0f;
 
         stealFadeL = stealFadeR = 0.0f;
+        stealChL = stealChR = 0.0f;
         smoothedVoiceLoad = 1.0f;
         cachedVoiceNorm = 1.0f;
 
@@ -248,6 +255,37 @@ public:
         masterLp1L = masterLp2L = 0.0f;
         masterLp1R = masterLp2R = 0.0f;
         masterDcL = masterDcR = 0.0f;
+        splicerPhase = 0.0f;
+        splicerEnvL = 1.0f;
+        splicerEnvR = 1.0f;
+        splicerBufL.fill(0.0f);
+        splicerBufR.fill(0.0f);
+        splicerWrite = 0;
+        splicerSubPhL = 0.0f;
+        splicerSubPhR = 0.50f;
+        splicerOctPhL = 0.0f;
+        splicerOctPhR = 0.25f;
+        splicerFifthPhL = 0.13f;
+        splicerFifthPhR = 0.38f;
+        splicerHiPhL = 0.07f;
+        splicerHiPhR = 0.32f;
+        splicerPreLpL = splicerPreLpR = 0.0f;
+        splicerSilkLpL = splicerSilkLpR = 0.0f;
+        splicerOptLpL = splicerOptLpR = 0.0f;
+        splicerSvfIc1L = splicerSvfIc2L = 0.0f;
+        splicerSvfIc1R = splicerSvfIc2R = 0.0f;
+        splicerSmoothCutL = splicerSmoothCutR = 1200.0f;
+        splicerApL.fill(0.0f);
+        splicerApR.fill(0.0f);
+        splicerApFbL = splicerApFbR = 0.0f;
+        synthTimeSec = 0.0f;
+        freezeEnabled = false;
+        freezeArmed = false;
+        freezeCaptureEndSec = -1.0f;
+        lastLeadMidiF = 60.0f;
+        lastLeadOnTime = -100.0f;
+        chLastMidiF.fill(60.0f);
+        chLastOnTime.fill(-100.0f);
         prevOutLevel = 0.0f;
         for (int k = 0; k < 5; ++k) {
             layerGain[static_cast<size_t>(k)] = ((patchMask & (1u << k)) != 0u) ? 1.0f : 0.0f;
@@ -335,6 +373,56 @@ public:
     void setDelayTime(float amt) { delayTime = std::clamp(amt, 0.0f, 1.0f); }
     float getDelayTime() const { return delayTime; }
 
+    void setSplicerAmount(float amt) { splicerAmount = std::clamp(amt, 0.0f, 1.0f); }
+    float getSplicerAmount() const { return splicerAmount; }
+
+    void setSplicerMode(int mode) { splicerMode = std::clamp(mode, 0, 4); }
+    int getSplicerMode() const { return splicerMode; }
+
+    void setSwellAmount(float amt) { swellAmount = std::clamp(amt, 0.0f, 1.0f); }
+    float getSwellAmount() const { return swellAmount; }
+
+    void setGlideAmount(float amt) { glideAmount = std::clamp(amt, 0.0f, 1.0f); }
+    float getGlideAmount() const { return glideAmount; }
+
+    void setBpm(float newBpm) { bpm = std::clamp(newBpm, 60.0f, 180.0f); }
+    float getBpm() const { return bpm; }
+
+    void setBassSplit(bool enable) { bassSplit = enable; }
+    bool getBassSplit() const { return bassSplit; }
+
+    void setFreeze(bool enable) {
+        if (enable == freezeEnabled) return;
+        freezeEnabled = enable;
+        if (!enable) {
+            freezeArmed = false;
+            freezeCaptureEndSec = -1.0f;
+            for (auto& v : voices) {
+                if (v.active && v.frozen) {
+                    v.frozen = false;
+                    v.releasing = true;
+                    v.fastRel = false;
+                }
+            }
+            return;
+        }
+        int frozenCnt = 0;
+        for (auto& v : voices) {
+            if (v.active && !v.releasing && frozenCnt < 12) {
+                v.frozen = true;
+                ++frozenCnt;
+            }
+        }
+        if (frozenCnt > 0) {
+            freezeArmed = false;
+            freezeCaptureEndSec = synthTimeSec + 0.08f;
+        } else {
+            freezeArmed = true;
+            freezeCaptureEndSec = -1.0f;
+        }
+    }
+    bool getFreeze() const { return freezeEnabled; }
+
     void setMasterMix(float mix) { masterMix = std::clamp(mix, 0.0f, 1.0f); }
     float getMasterMix() const { return masterMix; }
 
@@ -350,9 +438,13 @@ public:
     }
 
     void allNotesOff() {
+        freezeEnabled = false;
+        freezeArmed = false;
+        freezeCaptureEndSec = -1.0f;
         for (auto& v : voices) {
-            if (v.active && !v.releasing) {
-                v.releasing = true;
+            if (v.active) {
+                v.frozen = false;
+                if (!v.releasing) v.releasing = true;
             }
         }
     }
@@ -376,9 +468,70 @@ public:
                 break;
             }
             case MidiStateMachine::EventType::NoteOn: {
-                if (patchMask == MaskNone) break;
+                const bool splitLow = bassSplit && ((ev.stringIndex == 0 || ev.stringIndex == 1)
+                                                    || (ev.stringIndex < 0 && ch >= 2 && ch <= 3 && ev.note < 52));
+                if (patchMask == MaskNone && !splitLow) break;
+                bool hadSustaining = false;
+                bool hasSameChLive = false;
+                int sameChSlot = -1;
+                float sameChLiveMidiF = 60.0f;
+                uint64_t sameChBestBirth = 0;
+                int activeOtherPrimary = 0;
+                int frozenCount = 0;
+                for (int vi = 0; vi < MAX_SYNTH_VOICES; ++vi) {
+                    const auto& xv = voices[static_cast<size_t>(vi)];
+                    if (!xv.active) continue;
+                    if (xv.frozen) {
+                        ++frozenCount;
+                        hadSustaining = true;
+                        continue;
+                    }
+                    if (!xv.releasing) {
+                        hadSustaining = true;
+                        if (xv.channel != ch && xv.channel <= 7) {
+                            ++activeOtherPrimary;
+                        }
+                    }
+                    if (xv.channel == ch && (!xv.releasing || xv.lastMaxEnv > 0.04f || xv.noteAgeSec < 0.05f)) {
+                        if (!hasSameChLive || xv.birthOrder > sameChBestBirth) {
+                            hasSameChLive = true;
+                            sameChSlot = vi;
+                            sameChBestBirth = xv.birthOrder;
+                            sameChLiveMidiF = static_cast<float>(xv.midiNote) + xv.smoothBend + xv.glideSemis;
+                        }
+                    }
+                }
+                const Voice prevSameChVoice = (sameChSlot >= 0) ? voices[static_cast<size_t>(sameChSlot)] : Voice{};
+                if (!hadSustaining) {
+                    splicerPhase = 0.0f;
+                }
+                float initGlideSemis = 0.0f;
+                if (glideAmount > 0.005f) {
+                    float srcMidiF = -1000.0f;
+                    if (hasSameChLive) {
+                        srcMidiF = sameChLiveMidiF;
+                    } else if (ch <= 7 && activeOtherPrimary == 0
+                               && (synthTimeSec - lastLeadOnTime) > 0.018f
+                               && (synthTimeSec - lastLeadOnTime) <= 1.8f) {
+                        srcMidiF = lastLeadMidiF;
+                    } else if (chLastOnTime[cu] >= 0.0f && (synthTimeSec - chLastOnTime[cu]) <= 4.0f) {
+                        srcMidiF = chLastMidiF[cu];
+                    }
+                    if (srcMidiF > -100.0f) {
+                        initGlideSemis = std::clamp(srcMidiF - (static_cast<float>(ev.note) + chBendSemis[cu]), -24.0f, 24.0f);
+                    }
+                }
                 for (auto& v : voices) {
-                    if (v.active && v.channel == ch && v.midiNote == ev.note && !v.releasing) {
+                    if (v.active && !v.frozen && v.channel == ch) {
+                        if (glideAmount > 0.005f) {
+                            v.releasing = true;
+                            v.fastRel = true;
+                        } else if (v.midiNote == ev.note && !v.releasing) {
+                            v.releasing = true;
+                            v.fastRel = true;
+                        }
+                    } else if (v.active && !v.frozen && splitLow && v.isSplitBass && !v.releasing) {
+                        // Monophonic tight bass-split low register: release previous bass note cleanly so low E & A never muddy!
                         v.releasing = true;
                         v.fastRel = true;
                     }
@@ -388,22 +541,71 @@ public:
                 if (v.active) {
                     stealFadeL += v.lastOutL;
                     stealFadeR += v.lastOutR;
+                    stealChL   += v.lastChL;
+                    stealChR   += v.lastChR;
                 }
                 v = Voice{};
                 v.active = true;
                 v.releasing = false;
                 v.fastRel = false;
+                v.isSplitBass = splitLow;
+                if (freezeEnabled) {
+                    if (freezeArmed && freezeCaptureEndSec < 0.0f) {
+                        freezeArmed = false;
+                        freezeCaptureEndSec = synthTimeSec + 0.14f;
+                    }
+                    if (synthTimeSec <= freezeCaptureEndSec && frozenCount < 12) {
+                        v.frozen = true;
+                    }
+                }
                 v.channel = ch;
                 v.midiNote = ev.note;
                 v.velocity = std::clamp(static_cast<float>(ev.value) / 127.0f, 0.08f, 1.0f);
                 v.smoothBend = chBendSemis[cu];
-                const float initMidiF = std::clamp(static_cast<float>(ev.note) + v.smoothBend, 12.0f, 136.0f);
+                v.glideSemis = initGlideSemis;
+                const bool useSwell = (swellAmount > 0.005f);
+                v.swellPhase = useSwell ? 0.0f : 1.0f;
+                v.swellGain0 = useSwell ? 0.0f : 1.0f;
+                v.swellGain1 = useSwell ? 0.0f : 1.0f;
+                chLastMidiF[cu] = static_cast<float>(ev.note) + v.smoothBend;
+                chLastOnTime[cu] = synthTimeSec;
+                if (ch <= 7) {
+                    lastLeadMidiF = chLastMidiF[cu];
+                    lastLeadOnTime = synthTimeSec;
+                }
+                const float initMidiF = std::clamp(static_cast<float>(ev.note) + v.smoothBend + v.glideSemis, 12.0f, 136.0f);
                 const float initFreq = std::clamp(440.0f * std::pow(2.0f, (initMidiF - 69.0f) / 12.0f), 16.0f, static_cast<float>(sr) * 0.42f);
                 v.cachedFreq = initFreq;
                 v.cachedInc = std::clamp(initFreq * invSr, 1e-5f, 0.42f);
                 v.prevCachedInc = v.cachedInc;
                 v.birthOrder = ++ageCounter;
                 v.pan = std::clamp((static_cast<float>(ev.note) - 57.0f) / 24.0f, -0.68f, 0.68f);
+
+                // Deterministic Golden-Ratio voice-to-voice phase dispersion (eliminates 18-voice chord thumps!)
+                // while preserving true analog VCO phase continuity on same-channel legato portamento glides!
+                if (hasSameChLive && glideAmount > 0.005f) {
+                    v.mkP1 = prevSameChVoice.mkP1; v.mkP2 = prevSameChVoice.mkP2;
+                    v.mkP3 = prevSameChVoice.mkP3; v.mkP4 = prevSameChVoice.mkP4;
+                    v.bowP1 = prevSameChVoice.bowP1; v.bowP2 = prevSameChVoice.bowP2;
+                    v.bowP5 = prevSameChVoice.bowP5; v.bowPOct = prevSameChVoice.bowPOct;
+                    v.subP1 = prevSameChVoice.subP1; v.subP2 = prevSameChVoice.subP2; v.subP3 = prevSameChVoice.subP3;
+                    v.vangP1 = prevSameChVoice.vangP1; v.vangP2 = prevSameChVoice.vangP2; v.vangSub = prevSameChVoice.vangSub;
+                    v.glP1 = prevSameChVoice.glP1; v.glP2 = prevSameChVoice.glP2;
+                    v.glHalo = prevSameChVoice.glHalo; v.glBell = prevSameChVoice.glBell; v.glCrys = prevSameChVoice.glCrys;
+                } else {
+                    const float phi0 = std::fmod(static_cast<float>(ageCounter) * 0.61803398875f, 1.0f);
+                    v.mkP1 = phi0;
+                    v.mkP2 = std::fmod(phi0 + 0.12f, 1.0f);
+                    v.bowP1 = std::fmod(phi0 + 0.17f, 1.0f);
+                    v.bowP2 = std::fmod(phi0 + 0.29f, 1.0f);
+                    v.bowP5 = std::fmod(phi0 + 0.41f, 1.0f);
+                    v.subP1 = std::fmod(phi0 + 0.11f, 1.0f);
+                    v.subP2 = std::fmod(phi0 + 0.23f, 1.0f);
+                    v.vangP1 = std::fmod(phi0 + 0.23f, 1.0f);
+                    v.vangP2 = std::fmod(phi0 + 0.35f, 1.0f);
+                    v.glP1   = std::fmod(phi0 + 0.29f, 1.0f);
+                    v.glP2   = std::fmod(phi0 + 0.41f, 1.0f);
+                }
 
                 const float seedFrac = static_cast<float>((ageCounter * 37u) % 100u) * 0.01f;
                 v.mkWowOff     = seedFrac;
@@ -419,7 +621,7 @@ public:
             }
             case MidiStateMachine::EventType::NoteOff: {
                 for (auto& v : voices) {
-                    if (v.active && v.channel == ch && v.midiNote == ev.note && !v.releasing) {
+                    if (v.active && !v.frozen && v.channel == ch && v.midiNote == ev.note && !v.releasing) {
                         v.releasing = true;
                     }
                 }
@@ -431,20 +633,23 @@ public:
     /** Mix stereo multi-layer studio synth output cleanly into outL / outR (zero allocations!). */
     void renderAndAdd(float* outL, float* outR, int numSamples) {
         if (numSamples <= 0) return;
+        synthTimeSec += static_cast<float>(numSamples) * invSr;
 
         int activeIdx[MAX_SYNTH_VOICES];
         int nActive = 0;
+        bool anySplitBass = false;
         for (int idx = 0; idx < MAX_SYNTH_VOICES; ++idx) {
             if (voices[static_cast<size_t>(idx)].active) {
                 activeIdx[nActive++] = idx;
+                if (voices[static_cast<size_t>(idx)].isSplitBass) anySplitBass = true;
             }
         }
         const bool anyActive = (nActive > 0);
-        const float stealE = std::abs(stealFadeL) + std::abs(stealFadeR);
+        const float stealE = std::abs(stealFadeL) + std::abs(stealFadeR) + std::abs(stealChL) + std::abs(stealChR);
         float activeLayerGainSum = 0.0f;
         for (int k = 0; k < 5; ++k) activeLayerGainSum += layerGain[static_cast<size_t>(k)];
         const bool tailsAudible = (revEnergy >= 1e-7f) || (echoEnergy >= 1e-7f) || (shimEnergy >= 1e-7f) || (stealE >= 1e-7f);
-        if (patchMask == MaskNone && !tailsAudible && (!anyActive || activeLayerGainSum < 1e-4f)) {
+        if (patchMask == MaskNone && !anySplitBass && !tailsAudible && (!anyActive || activeLayerGainSum < 1e-4f)) {
             if (patchMask == MaskNone) {
                 for (int k = 0; k < 5; ++k) layerGain[static_cast<size_t>(k)] = 0.0f;
                 prevOutLevel = 0.0f;
@@ -461,7 +666,7 @@ public:
         };
         const bool enMkgee = (targetLayerGain[0] > 0.0f) || (layerGain[0] > 1e-4f);
         const bool enSigur = (targetLayerGain[1] > 0.0f) || (layerGain[1] > 1e-4f);
-        const bool enSub   = (targetLayerGain[2] > 0.0f) || (layerGain[2] > 1e-4f);
+        const bool enSub   = (targetLayerGain[2] > 0.0f) || (layerGain[2] > 1e-4f) || anySplitBass;
         const bool enVang  = (targetLayerGain[3] > 0.0f) || (layerGain[3] > 1e-4f);
         const bool enGlass = (targetLayerGain[4] > 0.0f) || (layerGain[4] > 1e-4f);
 
@@ -494,9 +699,10 @@ public:
         const float shimCutHz = std::min(srF * 0.40f, 1800.0f + 9800.0f * shimmerColor);
         const float effShimPostLp = std::clamp(1.0f - std::exp(-kTwoPi * shimCutHz * invSr), 0.04f, 0.92f);
 
-        // Dynamic Delay Time controlled by DELAY X-axis (delayTime: 90 ms slapback -> 420 ms L / 630 ms R)
+        // Dynamic Delay Time controlled by DELAY X-axis + master BPM sync (132 BPM baseline = bit-exact!)
         const float halfSr = srF * 0.5f;
-        const float targetTapSecL = 0.090f + 0.330f * delayTime;
+        const float tempoScale = 132.0f / std::clamp(bpm, 60.0f, 180.0f);
+        const float targetTapSecL = (0.090f + 0.330f * delayTime) * tempoScale;
         const float targetTapL = std::clamp(targetTapSecL * halfSr, 32.0f, static_cast<float>(kEchoBufSize - 96));
         const float targetTapR = std::clamp(targetTapSecL * 1.50f * halfSr, 48.0f, static_cast<float>(kEchoBufSize - 96));
 
@@ -551,6 +757,7 @@ public:
 
             // 1. Seed micro-block bus buffers + pre-compute shared pink air & silky cello rosin breath!
             float sfL = stealFadeL, sfR = stealFadeR;
+            float sfChL = stealChL, sfChR = stealChR;
             const float sfDec = stealFadeDecay;
             uint32_t ns = noiseSeed;
             float pb0 = pinkB0, pb1 = pinkB1, pb2 = pinkB2;
@@ -560,7 +767,8 @@ public:
             for (int i = 0; i < subN; ++i) {
                 bDryL[i] = sfL; bDryR[i] = sfR;
                 sfL *= sfDec; sfR *= sfDec;
-                bChL[i] = 0.0f;   bChR[i] = 0.0f;
+                bChL[i] = sfChL; bChR[i] = sfChR;
+                sfChL *= sfDec; sfChR *= sfDec;
                 bEchoL[i] = 0.0f; bEchoR[i] = 0.0f;
                 bRevL[i] = 0.0f;  bRevR[i] = 0.0f;
                 if (needPink) {
@@ -581,6 +789,8 @@ public:
             }
             stealFadeL = (std::abs(sfL) < 1e-12f) ? 0.0f : sfL;
             stealFadeR = (std::abs(sfR) < 1e-12f) ? 0.0f : sfR;
+            stealChL   = (std::abs(sfChL) < 1e-12f) ? 0.0f : sfChL;
+            stealChR   = (std::abs(sfChR) < 1e-12f) ? 0.0f : sfChR;
             noiseSeed = ns;
             pinkB0 = pb0; pinkB1 = pb1; pinkB2 = pb2;
             rosinLp = rLp; rosinBp = rBp;
@@ -617,13 +827,40 @@ public:
                     if (!v.active) continue;
                     const size_t cu = static_cast<size_t>(v.channel);
                     v.prevCachedInc = v.cachedInc;
-                    v.smoothBend += bendSmoothCoeff * (chBendSemis[cu] - v.smoothBend);
-                    const float midiF = std::clamp(static_cast<float>(v.midiNote) + v.smoothBend, 12.0f, 136.0f);
+                    if (!v.frozen) {
+                        v.smoothBend += bendSmoothCoeff * (chBendSemis[cu] - v.smoothBend);
+                    }
+                    if (std::abs(v.glideSemis) > 1e-4f) {
+                        if (glideAmount <= 0.005f) {
+                            v.glideSemis *= 0.20f;
+                        } else {
+                            const float glideTau = 0.006f + 0.34f * glideAmount * glideAmount;
+                            v.glideSemis *= std::exp(-(subDt * invSr) / glideTau);
+                        }
+                        if (std::abs(v.glideSemis) < 1e-4f) v.glideSemis = 0.0f;
+                    }
+                    v.swellGain0 = v.swellGain1;
+                    if (v.swellPhase < 1.0f) {
+                        if (swellAmount <= 0.005f) {
+                            v.swellPhase = 1.0f;
+                            v.swellGain1 = 1.0f;
+                        } else {
+                            const float swellRiseSec = 0.035f + 1.15f * swellAmount * swellAmount;
+                            v.swellPhase = std::min(1.0f, v.swellPhase + (subDt * invSr) / swellRiseSec);
+                            const float sp = v.swellPhase;
+                            v.swellGain1 = sp * sp * (3.0f - 2.0f * sp);
+                        }
+                    } else {
+                        v.swellGain1 = 1.0f;
+                    }
+                    const float midiF = std::clamp(static_cast<float>(v.midiNote) + v.smoothBend + v.glideSemis, 12.0f, 136.0f);
                     v.cachedFreq = std::clamp(440.0f * std::pow(2.0f, (midiF - 69.0f) / 12.0f), 16.0f, maxSafeFreq);
                     v.cachedInc = std::clamp(v.cachedFreq * invSr, 1e-5f, 0.42f);
                     v.noteAgeSec += invSr * subDt;
                     v.lastOutL = 0.0f;
                     v.lastOutR = 0.0f;
+                    v.lastChL  = 0.0f;
+                    v.lastChR  = 0.0f;
                     v.lastMaxEnv = 0.0f;
                     sAcc += chSlide[cu];
                     pAcc += chPressure[cu];
@@ -641,7 +878,7 @@ public:
 
                 for (int a = 0; a < nActive; ++a) {
                     auto& v = voices[static_cast<size_t>(activeIdx[a])];
-                    if (!v.active) continue;
+                    if (!v.active || v.isSplitBass) continue;
                     const size_t cu = static_cast<size_t>(v.channel);
                     const float slide = chSlide[cu], pres = chPressure[cu];
                     const float vel = v.velocity, vel2 = vel * vel;
@@ -676,7 +913,9 @@ public:
                     const float pluckGain = hiFade * 0.30f * vel2;
                     const bool rel = v.releasing;
                     const float relM = v.fastRel ? fastRelMul : mkRel;
-                    constexpr float kMkSustain = 0.44f;
+                    const float mkSus = 0.44f + 0.28f * swellAmount;
+                    float swG = v.swellGain0;
+                    const float swStep = (v.swellGain1 - v.swellGain0) * invSubN;
 
                     float p1 = v.mkP1, p2 = v.mkP2, p3 = v.mkP3, p4 = v.mkP4;
                     float lp = v.mkLp;
@@ -687,14 +926,15 @@ public:
 
                     for (int i = 0; i < subN; ++i) {
                         curInc += mkIncStep;
+                        swG += swStep;
                         if (rel) {
                             env *= relM;
                         } else if (att) {
                             env += mkAtt;
                             if (env >= 1.0f) { env = 1.0f; att = false; }
                         } else {
-                            // Exponential decay from pluck transient (1.0) onto warm sustaining electric-piano bed (0.44)!
-                            env = kMkSustain + (env - kMkSustain) * mkDec;
+                            // Exponential decay from pluck transient (1.0) onto warm sustaining electric-piano bed (0.44..0.72)!
+                            env = mkSus + (env - mkSus) * mkDec;
                         }
                         const float inc1 = std::min(0.45f, curInc * 0.9974f);
                         const float inc2 = std::min(0.45f, curInc * 1.0026f);
@@ -726,7 +966,7 @@ public:
                         const float sat = fastTanh(preSat + 0.14f * preSat * preSat) - 0.035f * lp * lp;
                         const float side = 0.22f * (triA - triB) + tineChime * panV;
 
-                        const float envS = (!rel && att) ? (env * env * (3.0f - 2.0f * env)) : env;
+                        const float envS = ((!rel && att) ? (env * env * (3.0f - 2.0f * env)) : env) * swG;
                         lastL = (sat + side) * envS * pL;
                         lastR = (sat - side) * envS * pR;
                         layL[i] += lastL;
@@ -743,7 +983,9 @@ public:
                     v.envMk = env; v.tineEnv = tEnv; v.pluckEnv = plEnv; v.mkAttack = att;
                     v.lastOutL += lastL * 0.62f * lgNext[0];
                     v.lastOutR += lastR * 0.62f * lgNext[0];
-                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * lgNext[0]);
+                    v.lastChL  += lastL * 0.86f * lgNext[0];
+                    v.lastChR  += lastR * 0.86f * lgNext[0];
+                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * v.swellGain1 * lgNext[0]);
                 }
 
                 float hpL = mkBusHpL, hpR = mkBusHpR, airL = mkBusAirL, airR = mkBusAirR, dcL = mkBusDcL, dcR = mkBusDcR;
@@ -783,7 +1025,7 @@ public:
 
                 for (int a = 0; a < nActive; ++a) {
                     auto& v = voices[static_cast<size_t>(activeIdx[a])];
-                    if (!v.active) continue;
+                    if (!v.active || v.isSplitBass) continue;
                     const size_t cu = static_cast<size_t>(v.channel);
                     const float slide = chSlide[cu], pres = chPressure[cu];
                     const float vel = v.velocity;
@@ -820,10 +1062,22 @@ public:
                     float lp = v.bowLp, bp = v.bowBp, sLp = v.bowSideLp;
                     float env = v.envBow, hEnv = v.bowHarmEnv, brEnv = v.bowBreathEnv;
                     float curInc = bInc0;
+                    const float bInv1_0 = 1.0f / std::max(1e-6f, std::min(0.45f, bInc0 * 0.9956f));
+                    const float bInv1_1 = 1.0f / std::max(1e-6f, std::min(0.45f, bInc1 * 0.9956f));
+                    const float bInv1Step = (bInv1_1 - bInv1_0) * invSubN;
+                    const float bInv2_0 = 1.0f / std::max(1e-6f, std::min(0.45f, bInc0 * 1.0044f));
+                    const float bInv2_1 = 1.0f / std::max(1e-6f, std::min(0.45f, bInc1 * 1.0044f));
+                    const float bInv2Step = (bInv2_1 - bInv2_0) * invSubN;
+                    float inv1 = bInv1_0, inv2 = bInv2_0;
+                    float swG = v.swellGain0;
+                    const float swStep = (v.swellGain1 - v.swellGain0) * invSubN;
                     float lastL = 0.0f, lastR = 0.0f;
 
                     for (int i = 0; i < subN; ++i) {
                         curInc += bIncStep;
+                        inv1 += bInv1Step;
+                        inv2 += bInv2Step;
+                        swG += swStep;
                         if (!rel) {
                             env = std::min(1.0f, env + attStep);
                             hEnv = std::min(1.0f, hEnv + harmStep);
@@ -833,13 +1087,11 @@ public:
                         }
                         brEnv *= bowBrDec;
 
-                        // 3-string lush chamber section (center + left/right detuned unison + octave swell — NO dissonant +7!)
+                        // 3-string lush chamber section (zero per-sample fdiv!)
                         const float inc1 = std::min(0.45f, curInc * 0.9956f);
                         const float inc2 = std::min(0.45f, curInc * 1.0044f);
                         const float inc3 = std::min(0.45f, curInc * 0.9992f);
                         const float incO = (octFade > 0.0f) ? std::min(0.46f, curInc * 2.0000f) : 0.0f;
-                        const float inv1 = 1.0f / std::max(1e-6f, inc1);
-                        const float inv2 = 1.0f / std::max(1e-6f, inc2);
 
                         p1 += inc1; if (p1 >= 1.0f) p1 -= 1.0f;
                         p2 += inc2; if (p2 >= 1.0f) p2 -= 1.0f;
@@ -857,7 +1109,7 @@ public:
                         lp += fB * bp;
                         sLp += sC * (0.36f * (strL - strR) - sLp);
 
-                        const float envS = (!rel && env < 1.0f) ? (env * env * (3.0f - 2.0f * env)) : env;
+                        const float envS = ((!rel && env < 1.0f) ? (env * env * (3.0f - 2.0f * env)) : env) * swG;
                         const float wide = sLp * (0.45f + 0.55f * hEnv);
                         lastL = (lp + wide) * envS * pL;
                         lastR = (lp - wide) * envS * pR;
@@ -873,7 +1125,7 @@ public:
                     v.envBow = env; v.bowHarmEnv = hEnv; v.bowBreathEnv = brEnv;
                     v.lastOutL += lastL * 0.56f * lgNext[1];
                     v.lastOutR += lastR * 0.56f * lgNext[1];
-                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * lgNext[1]);
+                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * v.swellGain1 * lgNext[1]);
                 }
 
                 const float gStep1 = (lgNext[1] - lgPrev[1]) * invSubN;
@@ -891,10 +1143,11 @@ public:
             // ---- LAYER 2: SubOrgan (Full-Sustain Mono-Centered Locked -12 Analog Sub + Warm Drawbar Organ) ----
             if (enSub && anyActive) {
                 for (int i = 0; i < subN; ++i) { layL[i] = 0.0f; }
+                const bool organLayerActive = (targetLayerGain[2] > 0.0f) || (lgNext[2] > 1e-4f);
 
                 for (int a = 0; a < nActive; ++a) {
                     auto& v = voices[static_cast<size_t>(activeIdx[a])];
-                    if (!v.active) continue;
+                    if (!v.active || (!organLayerActive && !v.isSplitBass)) continue;
                     const size_t cu = static_cast<size_t>(v.channel);
                     const float slide = chSlide[cu], vel = v.velocity;
 
@@ -903,7 +1156,7 @@ public:
                         115.0f, std::min(2400.0f, nyqClamp));
                     const float subC = fastOnePoleCoeff(cutHz * invSr);
 
-                    const float octMul = (v.midiNote >= 48) ? 0.5f : 1.0f;
+                    const float octMul = (v.isSplitBass || v.midiNote >= 48) ? 0.5f : 1.0f;
                     const float subInc0 = std::clamp(v.prevCachedInc * octMul, 1e-5f, 0.43f);
                     const float subInc1 = std::clamp(v.cachedInc * octMul, 1e-5f, 0.43f);
                     const float subIncStep = (subInc1 - subInc0) * invSubN;
@@ -911,7 +1164,7 @@ public:
                     const float s3Fade = std::clamp((0.44f - 3.0f * subInc1) * 16.0f, 0.0f, 1.0f);
 
                     const float highTame = std::clamp(1.0f - (static_cast<float>(v.midiNote) - 56.0f) / 28.0f, 0.28f, 1.0f);
-                    const float gainMul = (0.30f + 0.70f * vel) * (0.58f + 0.42f * highTame) * 0.24f;
+                    const float gainMul = (0.30f + 0.70f * vel) * (0.58f + 0.42f * highTame) * (v.isSplitBass ? 0.28f : 0.24f);
                     const bool rel = v.releasing;
                     const float relM = v.fastRel ? fastRelMul : subRel;
                     constexpr float kSubSustain = 0.92f;
@@ -921,10 +1174,13 @@ public:
                     float env = v.envSub, fEnv = v.filterEnv;
                     bool att = v.subAttack;
                     float curInc = subInc0;
+                    float swG = v.swellGain0;
+                    const float swStep = (v.swellGain1 - v.swellGain0) * invSubN;
                     float lastS = 0.0f;
 
                     for (int i = 0; i < subN; ++i) {
                         curInc += subIncStep;
+                        swG += swStep;
                         if (rel) {
                             env *= relM;
                         } else if (att) {
@@ -946,9 +1202,14 @@ public:
                         lp2 += subC * (lp1 - lp2);
                         const float drawbar = ((s2Fade * 0.16f * fastSinUnit(p2))
                                              + (s3Fade * 0.055f * fastSinUnit(p3))) * highTame;
-                        const float envS = (!rel && att) ? (env * env * (3.0f - 2.0f * env)) : env;
+                        const float envS = ((!rel && att) ? (env * env * (3.0f - 2.0f * env)) : env) * swG;
                         lastS = (0.62f * fastSinUnit(p1) + 0.38f * lp2 + drawbar) * envS * gainMul;
-                        layL[i] += lastS;
+                        if (v.isSplitBass) {
+                            bDryL[i] += lastS; bDryR[i] += lastS;
+                            bRevL[i] += lastS * 0.04f; bRevR[i] += lastS * 0.04f;
+                        } else {
+                            layL[i] += lastS;
+                        }
                     }
                     if (env < 1e-6f) env = 0.0f;
                     if (fEnv < 1e-6f) fEnv = 0.0f;
@@ -956,9 +1217,10 @@ public:
                     v.subLp1 = (std::abs(lp1) < 1e-18f) ? 0.0f : lp1;
                     v.subLp2 = (std::abs(lp2) < 1e-18f) ? 0.0f : lp2;
                     v.envSub = env; v.filterEnv = fEnv; v.subAttack = att;
-                    v.lastOutL += lastS * lgNext[2];
-                    v.lastOutR += lastS * lgNext[2];
-                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * lgNext[2]);
+                    const float effSubLg = v.isSplitBass ? 1.0f : lgNext[2];
+                    v.lastOutL += lastS * effSubLg;
+                    v.lastOutR += lastS * effSubLg;
+                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * v.swellGain1 * effSubLg);
                 }
 
                 const float gStep2 = (lgNext[2] - lgPrev[2]) * invSubN;
@@ -977,7 +1239,7 @@ public:
 
                 for (int a = 0; a < nActive; ++a) {
                     auto& v = voices[static_cast<size_t>(activeIdx[a])];
-                    if (!v.active) continue;
+                    if (!v.active || v.isSplitBass) continue;
                     const size_t cu = static_cast<size_t>(v.channel);
                     const float slide = chSlide[cu], pres = chPressure[cu];
                     const float vel = v.velocity, vel2 = vel * vel;
@@ -1009,10 +1271,22 @@ public:
                     float lp = v.vangLp, bp = v.vangBp, lp2 = v.vangLp2, sLp = v.vangSideLp;
                     float env = v.envVang, brEnv = v.vangBrassEnv;
                     float curInc = vInc0;
+                    const float vInv1_0 = 1.0f / std::max(1e-6f, std::min(0.45f, vInc0 * 0.9950f));
+                    const float vInv1_1 = 1.0f / std::max(1e-6f, std::min(0.45f, vInc1 * 0.9950f));
+                    const float vInv1Step = (vInv1_1 - vInv1_0) * invSubN;
+                    const float vInv2_0 = 1.0f / std::max(1e-6f, std::min(0.45f, vInc0 * 1.0050f));
+                    const float vInv2_1 = 1.0f / std::max(1e-6f, std::min(0.45f, vInc1 * 1.0050f));
+                    const float vInv2Step = (vInv2_1 - vInv2_0) * invSubN;
+                    float inv1 = vInv1_0, inv2 = vInv2_0;
+                    float swG = v.swellGain0;
+                    const float swStep = (v.swellGain1 - v.swellGain0) * invSubN;
                     float lastL = 0.0f, lastR = 0.0f;
 
                     for (int i = 0; i < subN; ++i) {
                         curInc += vIncStep;
+                        inv1 += vInv1Step;
+                        inv2 += vInv2Step;
+                        swG += swStep;
                         if (!rel) {
                             env = std::min(1.0f, env + vangAtt);
                             brEnv = std::min(1.0f, brEnv + vangBrAtt);
@@ -1023,8 +1297,6 @@ public:
 
                         const float inc1 = std::min(0.45f, curInc * 0.9950f);
                         const float inc2 = std::min(0.45f, curInc * 1.0050f);
-                        const float inv1 = 1.0f / std::max(1e-6f, inc1);
-                        const float inv2 = 1.0f / std::max(1e-6f, inc2);
                         const float incS = curInc * 0.5f;
 
                         p1 += inc1; if (p1 >= 1.0f) p1 -= 1.0f;
@@ -1040,7 +1312,7 @@ public:
                         lp2 += fLp2 * (lp - lp2);
                         sLp += sC * (wideScale * (sawL - sawR) - sLp);
 
-                        const float envS = (!rel && env < 1.0f) ? (env * env * (3.0f - 2.0f * env)) : env;
+                        const float envS = ((!rel && env < 1.0f) ? (env * env * (3.0f - 2.0f * env)) : env) * swG;
                         lastL = (lp2 + sLp) * envS * pL;
                         lastR = (lp2 - sLp) * envS * pR;
                         layL[i] += lastL;
@@ -1055,7 +1327,9 @@ public:
                     v.envVang = env; v.vangBrassEnv = brEnv;
                     v.lastOutL += lastL * 0.72f * lgNext[3];
                     v.lastOutR += lastR * 0.72f * lgNext[3];
-                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * lgNext[3]);
+                    v.lastChL  += lastL * 0.44f * lgNext[3];
+                    v.lastChR  += lastR * 0.44f * lgNext[3];
+                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * v.swellGain1 * lgNext[3]);
                 }
 
                 const float gStep3 = (lgNext[3] - lgPrev[3]) * invSubN;
@@ -1079,7 +1353,7 @@ public:
 
                 for (int a = 0; a < nActive; ++a) {
                     auto& v = voices[static_cast<size_t>(activeIdx[a])];
-                    if (!v.active) continue;
+                    if (!v.active || v.isSplitBass) continue;
                     const size_t cu = static_cast<size_t>(v.channel);
                     const float slide = chSlide[cu], vel = v.velocity;
 
@@ -1111,10 +1385,22 @@ public:
                     float env = v.envGlass, gEnv = v.glassEnv;
                     bool att = v.glassAttack;
                     float curInc = cInc0;
+                    const float cInv1_0 = 1.0f / std::max(1e-6f, std::min(0.45f, cInc0 * 0.9980f));
+                    const float cInv1_1 = 1.0f / std::max(1e-6f, std::min(0.45f, cInc1 * 0.9980f));
+                    const float cInv1Step = (cInv1_1 - cInv1_0) * invSubN;
+                    const float cInv2_0 = 1.0f / std::max(1e-6f, std::min(0.45f, cInc0 * 1.0036f));
+                    const float cInv2_1 = 1.0f / std::max(1e-6f, std::min(0.45f, cInc1 * 1.0036f));
+                    const float cInv2Step = (cInv2_1 - cInv2_0) * invSubN;
+                    float inv1 = cInv1_0, inv2 = cInv2_0;
+                    float swG = v.swellGain0;
+                    const float swStep = (v.swellGain1 - v.swellGain0) * invSubN;
                     float lastBellL = 0.0f, lastBellR = 0.0f, lastGlotL = 0.0f, lastGlotR = 0.0f;
 
                     for (int i = 0; i < subN; ++i) {
                         curInc += cIncStep;
+                        inv1 += cInv1Step;
+                        inv2 += cInv2Step;
+                        swG += swStep;
                         if (rel) {
                             env *= relM;
                         } else if (att) {
@@ -1128,8 +1414,6 @@ public:
 
                         const float inc1 = std::min(0.45f, curInc * 0.9980f);
                         const float inc2 = std::min(0.45f, curInc * 1.0036f);
-                        const float inv1 = 1.0f / std::max(1e-6f, inc1);
-                        const float inv2 = 1.0f / std::max(1e-6f, inc2);
                         const float incH = (hFade > 0.0f)   ? std::min(0.46f, curInc * 2.000f) : 0.0f;
                         const float incB = (f12Fade > 0.0f) ? std::min(0.46f, curInc * 3.001f) : 0.0f;
                         const float incC = (f24Fade > 0.0f) ? std::min(0.46f, curInc * 4.000f) : 0.0f;
@@ -1143,7 +1427,7 @@ public:
                         const float sOct  = hFade   * fastSinUnit(pH);
                         const float s12th = f12Fade * fastSinUnit(pB);
                         const float s24th = f24Fade * fastSinUnit(pC);
-                        const float envS  = (!rel && att) ? (env * env * (3.0f - 2.0f * env)) : env;
+                        const float envS  = ((!rel && att) ? (env * env * (3.0f - 2.0f * env)) : env) * swG;
 
                         // Authentic 1x f0 bandlimited PolyBLEP detuned glottal exciter (ZERO aliasing, warm F1/F2 vowel body!)
                         const float glotL = (0.42f * blepSawFast(p1, inc1, inv1) + 0.32f * fastTriUnit(p1) + 0.065f * bPink[i]) * envS;
@@ -1167,10 +1451,12 @@ public:
                     if (gEnv < 1e-6f) gEnv = 0.0f;
                     v.glP1 = p1; v.glP2 = p2; v.glHalo = pH; v.glBell = pB; v.glCrys = pC;
                     v.envGlass = env; v.glassEnv = gEnv; v.glassAttack = att;
-                    // Include choir contribution in voice-steal de-click handoff so stealing GlassChoir NEVER clicks!
-                    v.lastOutL += (lastBellL + 0.42f * lastGlotL) * 0.54f * lgNext[4];
-                    v.lastOutR += (lastBellR + 0.42f * lastGlotR) * 0.54f * lgNext[4];
-                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * lgNext[4]);
+                    // Only feed filtered crystalline bell into dry steal-fade (NEVER raw un-formant-filtered lastGlotL sawtooth!)
+                    v.lastOutL += lastBellL * 0.54f * lgNext[4];
+                    v.lastOutR += lastBellR * 0.54f * lgNext[4];
+                    v.lastChL  += lastBellL * 0.36f * lgNext[4];
+                    v.lastChR  += lastBellR * 0.36f * lgNext[4];
+                    v.lastMaxEnv = std::max(v.lastMaxEnv, env * v.swellGain1 * lgNext[4]);
                 }
 
                 // Shared Stereo 3-Formant Human Choir Bank ("oo" <-> "oh" <-> "ah" + velvety F3 air!)
@@ -1338,10 +1624,452 @@ public:
                     drivePrevR = dryR;
                 }
 
+                // ---- Macro 7A: Complex 2-Bar Stereo Electronic & Hardware-Pedal Splicer Engine ----
+                // 0 = trance (32-step 3+3+3+3+2+2 euphoric trance gate + stereo ghost ticks + 32nd/48th rolls)
+                // 1 = techno (32-step 5-against-16 Berlin polymetric acid gate + off-beat pump + Q=4.0 ZDF bark + -12 sub)
+                // 2 = slicer (multi-subdivision hardware slicer: dotted-16th + 1/24 sextuplet roll + L/R hocket + 1/64 zipper)
+                // 3 = phaser (4-stage resonant stereo jet-phaser + reverse-envelope suction swells + triplet rotary chops)
+                // 4 = arp    (32-step polyrhythmic multi-interval harmonic slicer: -12, 0, +7, +12, +19, +24 + crystal ratchets)
+                float spSendScale = 1.0f;
+                const float spEffDepth = splicerAmount * (2.0f - splicerAmount); // steep perceptual hardware depth curve
+                const bool runSplicer = (splicerAmount > 0.002f || splicerEnvL < 0.998f || splicerEnvR < 0.998f);
+                if (runSplicer) {
+                    splicerPhase += (std::clamp(bpm, 60.0f, 180.0f) / 480.0f) * invSr; // 2-bar (8-beat / 32-step) master clock @ BPM
+                    if (splicerPhase >= 1.0f) splicerPhase -= 1.0f;
+
+                    // Keep dual-LPF harmonic grain buffers primed whenever splicer is active
+                    splicerPreLpL += splicerPreLpCoeff * (dryL - splicerPreLpL);
+                    splicerPreLpR += splicerPreLpCoeff * (dryR - splicerPreLpR);
+                    splicerSilkLpL += splicerSilkLpCoeff * (splicerPreLpL - splicerSilkLpL);
+                    splicerSilkLpR += splicerSilkLpCoeff * (splicerPreLpR - splicerSilkLpR);
+                    splicerBufL[static_cast<size_t>(splicerWrite)] = (splicerMode == 4) ? splicerSilkLpL : splicerPreLpL;
+                    splicerBufR[static_cast<size_t>(splicerWrite)] = (splicerMode == 4) ? splicerSilkLpR : splicerPreLpR;
+
+                    const float subInc   = -0.50000000f / splicerGrainLen; // -12 st (0.50x sub-octave)
+                    const float fifthInc =  0.49830708f / splicerGrainLen; // +7 st  (1.4983x fifth)
+                    const float octInc   =  1.00000000f / splicerGrainLen; // +12 st (2.00x octave)
+                    const float hiInc    =  1.99661415f / splicerGrainLen; // +19 st (2.9966x oct + fifth)
+                    splicerSubPhL   += subInc;   if (splicerSubPhL   <  0.0f) splicerSubPhL   += 1.0f;
+                    splicerSubPhR   += subInc;   if (splicerSubPhR   <  0.0f) splicerSubPhR   += 1.0f;
+                    splicerFifthPhL += fifthInc; if (splicerFifthPhL >= 1.0f) splicerFifthPhL -= 1.0f;
+                    splicerFifthPhR += fifthInc; if (splicerFifthPhR >= 1.0f) splicerFifthPhR -= 1.0f;
+                    splicerOctPhL   += octInc;   if (splicerOctPhL   >= 1.0f) splicerOctPhL   -= 1.0f;
+                    splicerOctPhR   += octInc;   if (splicerOctPhR   >= 1.0f) splicerOctPhR   -= 1.0f;
+                    splicerHiPhL    += hiInc;    if (splicerHiPhL    >= 1.0f) splicerHiPhL    -= 1.0f;
+                    splicerHiPhR    += hiInc;    if (splicerHiPhR    >= 1.0f) splicerHiPhR    -= 1.0f;
+
+                    float tgtL = 1.0f, tgtR = 1.0f;
+                    const float p32 = splicerPhase * 32.0f;
+                    const int step32 = static_cast<int>(p32) & 31;
+                    const float sub16 = p32 - static_cast<float>(step32);
+
+                    if (splicerAmount > 0.002f) {
+                        if (splicerMode == 0) {
+                            // Mode 0: TRANCE -- 32-Step Euphoric Trance Gate (3+3+3+3+2+2 + stereo ghost ticks + 32nd/48th rolls)
+                            // Codes: 0=rest, 1=accent center, 2=ghost-L micro-tick, 3=ghost-R micro-tick, 4=mid stab, 5=32nd L->R roll, 6=48th triplet roll
+                            static constexpr uint8_t kTrancePat[32] = {
+                                1, 0, 2, 1,  0, 3, 1, 2,  4, 1, 0, 3,  1, 0, 4, 5,
+                                1, 2, 0, 1,  3, 0, 1, 0,  4, 1, 2, 3,  1, 5, 4, 6
+                            };
+                            const uint8_t code = kTrancePat[step32];
+                            if (code == 0) {
+                                tgtL = 0.0f; tgtR = 0.0f;
+                            } else if (code == 1 || code == 4) {
+                                const float duty = (code == 1) ? 0.50f : 0.38f;
+                                if (sub16 < duty) {
+                                    const float u = sub16 / duty;
+                                    const float env = ((code == 1) ? 1.05f : 0.84f) * (0.30f + 0.70f * (1.0f - u) * (1.0f - u));
+                                    tgtL = env; tgtR = env;
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            } else if (code == 2 || code == 3) {
+                                // Ultra-tight 26% staccato Haas ping-pong ghost tick
+                                if (sub16 < 0.27f) {
+                                    const float u = sub16 / 0.27f;
+                                    const float env = 0.78f * (1.0f - 0.65f * u);
+                                    tgtL = (code == 2) ? env : (0.10f * env);
+                                    tgtR = (code == 3) ? env : (0.10f * env);
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            } else if (code == 5) {
+                                // 32nd-note stereo chase roll
+                                const bool h2 = (sub16 >= 0.5f);
+                                const float u32 = h2 ? ((sub16 - 0.5f) * 2.0f) : (sub16 * 2.0f);
+                                const float env = (u32 < 0.48f) ? (0.94f * (1.0f - 0.55f * (u32 / 0.48f))) : 0.0f;
+                                tgtL = env * (h2 ? 0.18f : 1.00f);
+                                tgtR = env * (h2 ? 1.00f : 0.18f);
+                            } else {
+                                // 48th-note (3 hits inside 1 16th!) euphoric turnaround burst
+                                const float p3 = sub16 * 3.0f;
+                                const int s3 = static_cast<int>(p3);
+                                const float u3 = p3 - static_cast<float>(s3);
+                                const float env = (u3 < 0.52f) ? ((0.78f + 0.12f * static_cast<float>(s3)) * (1.0f - 0.50f * (u3 / 0.52f))) : 0.0f;
+                                tgtL = env * ((s3 == 0) ? 1.0f : ((s3 == 1) ? 0.22f : 1.0f));
+                                tgtR = env * ((s3 == 0) ? 0.22f : 1.0f);
+                            }
+                        } else if (splicerMode == 1) {
+                            // Mode 1: TECHNO -- 32-Step Berlin Polymetric Acid-Techno (5-step Euclidean + off-beat "&" pump + 32nd industrial ratchets)
+                            const int beatSub = step32 & 3;
+                            const int mod5 = step32 % 5;
+                            if (step32 == 7 || step32 == 15 || step32 == 23 || step32 == 31) {
+                                // Industrial 32nd double-ratchet on beat-4 offbeats
+                                const bool h2 = (sub16 >= 0.5f);
+                                const float u32 = h2 ? ((sub16 - 0.5f) * 2.0f) : (sub16 * 2.0f);
+                                const float env = (u32 < 0.46f) ? (0.96f * (1.0f - 0.50f * (u32 / 0.46f))) : 0.0f;
+                                tgtL = env * (h2 ? 1.0f : 0.24f);
+                                tgtR = env * (h2 ? 0.24f : 1.0f);
+                            } else if (beatSub == 2) {
+                                // Iconic techno "&" off-beat: suction attack into hard acid stab
+                                if (sub16 < 0.62f) {
+                                    const float u = sub16 / 0.62f;
+                                    const float env = (u < 0.26f) ? (0.45f + 0.62f * (u / 0.26f)) : (1.07f * (1.0f - 0.62f * ((u - 0.26f) / 0.74f)));
+                                    tgtL = env; tgtR = env;
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            } else if (beatSub == 0) {
+                                // Downbeat: punchy staccato sub-anchor on even beats, sidechain duck gap on odd beats
+                                const bool kickHit = ((step32 & 4) == 0) || (mod5 == 0);
+                                if (kickHit && sub16 < 0.36f) {
+                                    const float env = 0.96f * (1.0f - 0.60f * (sub16 / 0.36f));
+                                    tgtL = env; tgtR = env;
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            } else {
+                                // Polymetric 5-step Euclidean stabs across slots 1 & 3
+                                const bool fire = (mod5 == 1 || mod5 == 3);
+                                if (fire && sub16 < 0.34f) {
+                                    const float env = 0.86f * (1.0f - 0.58f * (sub16 / 0.34f));
+                                    const bool panR = ((step32 + mod5) & 1) != 0;
+                                    tgtL = env * (panR ? 0.16f : 1.00f);
+                                    tgtR = env * (panR ? 1.00f : 0.16f);
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            }
+                        } else if (splicerMode == 2) {
+                            // Mode 2: SLICER -- Multi-Subdivision Hardware Slicer (dotted-16th + 1/24 sextuplet roll + L/R stereo hocket + 1/64 zipper)
+                            const float beatPos = splicerPhase * 8.0f;
+                            const int beat = static_cast<int>(beatPos) & 7;
+                            const float bf = beatPos - static_cast<float>(beat);
+                            if (beat == 0 || beat == 4) {
+                                // Beat 1/5: Dotted-8th punch (0..0.34) -> gap -> 16th Left stab (0.50..0.64) -> 32nd R->C double snap (0.75..1.0)
+                                if (bf < 0.33f) {
+                                    const float u = bf / 0.33f;
+                                    const float env = 1.05f * (1.0f - 0.55f * u);
+                                    tgtL = env; tgtR = env;
+                                } else if (bf >= 0.50f && bf < 0.63f) {
+                                    const float u = (bf - 0.50f) / 0.13f;
+                                    const float env = 0.90f * (1.0f - 0.50f * u);
+                                    tgtL = env; tgtR = 0.14f * env;
+                                } else if (bf >= 0.75f) {
+                                    const float p2 = (bf - 0.75f) * 8.0f; // two 32nds inside last quarter
+                                    const int s2 = static_cast<int>(p2) & 1;
+                                    const float u2 = p2 - static_cast<float>(static_cast<int>(p2));
+                                    const float env = (u2 < 0.50f) ? (0.94f * (1.0f - 0.48f * (u2 / 0.50f))) : 0.0f;
+                                    tgtL = env * (s2 == 0 ? 0.14f : 1.00f);
+                                    tgtR = env * 1.00f;
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            } else if (beat == 1 || beat == 5) {
+                                // Beat 2/6: 1/24 Sextuplet Triplet Machine-Gun Roll sweeping Left <-> Right!
+                                const float p6 = bf * 6.0f;
+                                const int s6 = std::min(5, static_cast<int>(p6));
+                                const float u6 = p6 - static_cast<float>(s6);
+                                if (u6 < 0.48f) {
+                                    const float env = (0.78f + 0.045f * static_cast<float>(s6)) * (1.0f - 0.52f * (u6 / 0.48f));
+                                    const float pan = (beat == 1) ? (static_cast<float>(s6) / 5.0f) : (1.0f - static_cast<float>(s6) / 5.0f);
+                                    tgtL = env * (1.0f - 0.86f * pan);
+                                    tgtR = env * (0.14f + 0.86f * pan);
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            } else if (beat == 2 || beat == 6) {
+                                // Beat 3/7: True Out-of-Phase L/R Stereo Hocket (3D Cross alternating slices!)
+                                const int subdiv = (beat == 6) ? 6 : 4;
+                                const float ps = bf * static_cast<float>(subdiv);
+                                const int ss = static_cast<int>(ps);
+                                const float us = ps - static_cast<float>(ss);
+                                if (us < 0.46f) {
+                                    const float env = 0.96f * (1.0f - 0.48f * (us / 0.46f));
+                                    const bool rightTurn = (ss & 1) != 0;
+                                    tgtL = rightTurn ? 0.0f : env;
+                                    tgtR = rightTurn ? env  : 0.0f;
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            } else if (beat == 3) {
+                                // Beat 4: Syncopated 32nd-note stereo bounce + silence pocket before Bar 2
+                                static constexpr uint8_t kB3[8] = {1, 0, 2, 3, 1, 2, 3, 0};
+                                const float p8 = bf * 8.0f;
+                                const int s8 = static_cast<int>(p8) & 7;
+                                const float u8 = p8 - static_cast<float>(s8);
+                                const uint8_t c = kB3[s8];
+                                if (c != 0 && u8 < 0.50f) {
+                                    const float env = 0.94f * (1.0f - 0.50f * (u8 / 0.50f));
+                                    tgtL = env * ((c == 3) ? 0.14f : 1.00f);
+                                    tgtR = env * ((c == 2) ? 0.14f : 1.00f);
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            } else {
+                                // Beat 8: Accelerating 16th-triplet -> 32nd -> 64th Zipper Stutter Turnaround!
+                                float u = 0.0f;
+                                int panIdx = 0;
+                                if (bf < 0.50f) {
+                                    const float p3 = (bf / 0.50f) * 3.0f;
+                                    panIdx = static_cast<int>(p3);
+                                    u = p3 - static_cast<float>(panIdx);
+                                } else if (bf < 0.75f) {
+                                    const float p2 = ((bf - 0.50f) / 0.25f) * 2.0f;
+                                    panIdx = 3 + static_cast<int>(p2);
+                                    u = p2 - std::floor(p2);
+                                } else {
+                                    const float p4 = ((bf - 0.75f) / 0.25f) * 4.0f; // 1/64th zipper!
+                                    panIdx = 5 + static_cast<int>(p4);
+                                    u = p4 - std::floor(p4);
+                                }
+                                if (u < 0.48f) {
+                                    const float env = 0.98f * (1.0f - 0.45f * (u / 0.48f));
+                                    const bool rSide = (panIdx & 1) != 0;
+                                    tgtL = env * (rSide ? 0.22f : 1.00f);
+                                    tgtR = env * (rSide ? 1.00f : 0.22f);
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            }
+                        } else if (splicerMode == 3) {
+                            // Mode 3: PHASER -- 4-Stage Stereo Jet-Phaser + Reverse-Suction Swells + Triplet Rotary Chops
+                            const float beatPos = splicerPhase * 8.0f;
+                            const int beat = static_cast<int>(beatPos) & 7;
+                            const float bf = beatPos - static_cast<float>(beat);
+                            if (beat == 1 || beat == 5) {
+                                // Reverse-envelope vacuum suction swell that snaps shut cleanly at bf=0.88!
+                                if (bf < 0.88f) {
+                                    const float u = bf / 0.88f;
+                                    const float swell = 1.08f * u * u;
+                                    tgtL = swell * ((beat == 1) ? (0.30f + 0.70f * u) : 1.0f);
+                                    tgtR = swell * ((beat == 5) ? (0.30f + 0.70f * u) : 1.0f);
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            } else if (beat == 3 || beat == 7) {
+                                // 1/24 Sextuplet stereo rotary phaser swirl
+                                const float p6 = bf * 6.0f;
+                                const int s6 = std::min(5, static_cast<int>(p6));
+                                const float u6 = p6 - static_cast<float>(s6);
+                                if (u6 < 0.46f) {
+                                    const float env = 0.95f * (1.0f - 0.48f * (u6 / 0.46f));
+                                    const bool odd = (s6 & 1) != 0;
+                                    tgtL = env * (odd ? 0.16f : 1.00f);
+                                    tgtR = env * (odd ? 1.00f : 0.16f);
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            } else {
+                                // Staccato syncopated phaser-notch stabs (1 . x X)
+                                static constexpr float kPhVel[4]  = {1.02f, 0.00f, 0.76f, 0.96f};
+                                static constexpr float kPhDuty[4] = {0.46f, 0.00f, 0.34f, 0.44f};
+                                const int s4 = step32 & 3;
+                                const float v = kPhVel[s4], d = kPhDuty[s4];
+                                if (v > 0.0f && sub16 < d) {
+                                    const float env = v * (1.0f - 0.54f * (sub16 / d));
+                                    tgtL = env * ((s4 == 2) ? 1.00f : ((s4 == 3) ? 0.20f : 1.00f));
+                                    tgtR = env * ((s4 == 2) ? 0.20f : 1.00f);
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            }
+                        } else {
+                            // Mode 4: ARP -- 32-Step Polyrhythmic Multi-Interval Harmonic Slicer (-12, 0, +7, +12, +19) + 32nd Crystal Ratchets
+                            static constexpr uint8_t kArpGate[32] = {
+                                1, 2, 0, 1,  2, 0, 1, 2,  1, 0, 2, 1,  0, 2, 1, 3,
+                                1, 0, 2, 1,  0, 2, 1, 0,  1, 2, 1, 2,  1, 0, 3, 3
+                            };
+                            const uint8_t gCode = kArpGate[step32];
+                            if (gCode == 0) {
+                                tgtL = 0.0f; tgtR = 0.0f;
+                            } else if (gCode == 3) {
+                                // 32nd-note ascending crystal ratchet
+                                const bool h2 = (sub16 >= 0.5f);
+                                const float u32 = h2 ? ((sub16 - 0.5f) * 2.0f) : (sub16 * 2.0f);
+                                const float env = (u32 < 0.48f) ? (0.96f * (1.0f - 0.48f * (u32 / 0.48f))) : 0.0f;
+                                tgtL = env * (h2 ? 0.22f : 1.00f);
+                                tgtR = env * (h2 ? 1.00f : 0.22f);
+                            } else {
+                                const float duty = (gCode == 1) ? 0.48f : 0.36f;
+                                if (sub16 < duty) {
+                                    const float u = sub16 / duty;
+                                    const float env = ((gCode == 1) ? 1.02f : 0.88f) * (1.0f - 0.54f * u);
+                                    const bool panSide = ((step32 * 3) & 2) != 0;
+                                    tgtL = env * ((gCode == 1) ? 0.96f : (panSide ? 0.20f : 1.00f));
+                                    tgtR = env * ((gCode == 1) ? 0.96f : (panSide ? 1.00f : 0.20f));
+                                } else {
+                                    tgtL = 0.0f; tgtR = 0.0f;
+                                }
+                            }
+                        }
+                    }
+
+                    const float cL = (tgtL > splicerEnvL) ? splicerAttCoeff : splicerRelCoeff;
+                    const float cR = (tgtR > splicerEnvR) ? splicerAttCoeff : splicerRelCoeff;
+                    splicerEnvL += cL * (tgtL - splicerEnvL);
+                    splicerEnvR += cR * (tgtR - splicerEnvR);
+
+                    float shapedL = dryL;
+                    float shapedR = dryR;
+
+                    if (splicerAmount > 0.002f) {
+                        if (splicerMode == 0) {
+                            // Trance Gate dynamic high-shelf transient sparkle on accented hits, tight dark mute in valleys
+                            splicerOptLpL += splicerOptLpCoeff * (shapedL - splicerOptLpL);
+                            splicerOptLpR += splicerOptLpCoeff * (shapedR - splicerOptLpR);
+                            const float hiL = shapedL - splicerOptLpL;
+                            const float hiR = shapedR - splicerOptLpR;
+                            const float sheenL = 0.45f + 0.95f * std::clamp(splicerEnvL, 0.0f, 1.1f);
+                            const float sheenR = 0.45f + 0.95f * std::clamp(splicerEnvR, 0.0f, 1.1f);
+                            shapedL = splicerOptLpL + sheenL * hiL;
+                            shapedR = splicerOptLpR + sheenR * hiR;
+                        } else if (splicerMode == 1) {
+                            // Techno: 5-step Polymetric Acid Resonant ZDF Filter (Q = 4.0) + Downbeat -12 Sub-Octave Rumble
+                            static constexpr float kAcidHz[5] = {280.0f, 1550.0f, 540.0f, 2950.0f, 920.0f};
+                            const int mod5 = step32 % 5;
+                            const float baseHz = kAcidHz[mod5];
+                            const float nyqSafe = static_cast<float>(sr) * 0.36f;
+                            const float targetCutL = std::clamp(baseHz * (0.40f + 1.18f * splicerEnvL), 150.0f, nyqSafe);
+                            const float targetCutR = std::clamp(baseHz * (((step32 & 1) != 0) ? 1.26f : 0.82f) * (0.40f + 1.18f * splicerEnvR), 150.0f, nyqSafe);
+                            splicerSmoothCutL += 0.055f * (targetCutL - splicerSmoothCutL);
+                            splicerSmoothCutR += 0.055f * (targetCutR - splicerSmoothCutR);
+
+                            const float gL = 3.14159265f * splicerSmoothCutL * invSr;
+                            const float gR = 3.14159265f * splicerSmoothCutR * invSr;
+                            constexpr float kAcidRes = 0.26f; // Q = 3.85 aggressive TB acid bark!
+                            const float a1L = 1.0f / (1.0f + gL * (gL + kAcidRes));
+                            const float a2L = gL * a1L, a3L = gL * a2L;
+                            const float v3L = shapedL - splicerSvfIc2L;
+                            const float v1L = a1L * splicerSvfIc1L + a2L * v3L;
+                            const float v2L = splicerSvfIc2L + a2L * splicerSvfIc1L + a3L * v3L;
+                            splicerSvfIc1L = 2.0f * v1L - splicerSvfIc1L;
+                            splicerSvfIc2L = 2.0f * v2L - splicerSvfIc2L;
+
+                            const float a1R = 1.0f / (1.0f + gR * (gR + kAcidRes));
+                            const float a2R = gR * a1R, a3R = gR * a2R;
+                            const float v3R = shapedR - splicerSvfIc2R;
+                            const float v1R = a1R * splicerSvfIc1R + a2R * v3R;
+                            const float v2R = splicerSvfIc2R + a2R * splicerSvfIc1R + a3R * v3R;
+                            splicerSvfIc1R = 2.0f * v1R - splicerSvfIc1R;
+                            splicerSvfIc2R = 2.0f * v2R - splicerSvfIc2R;
+
+                            float acidL = 0.80f * v2L + 0.72f * fastTanh(1.35f * v1L);
+                            float acidR = 0.80f * v2R + 0.72f * fastTanh(1.35f * v1R);
+                            if ((step32 & 3) == 0) {
+                                // Inject -12 sub-octave bass punch on techno downbeats
+                                const float subL = readHannPitch4<kSplicerBufSize>(splicerBufL, splicerWrite, splicerSubPhL, splicerGrainLen);
+                                const float subR = readHannPitch4<kSplicerBufSize>(splicerBufR, splicerWrite, splicerSubPhR, splicerGrainLen);
+                                acidL += 0.62f * subL;
+                                acidR += 0.62f * subR;
+                            }
+                            shapedL = shapedL + spEffDepth * (acidL - shapedL);
+                            shapedR = shapedR + spEffDepth * (acidR - shapedR);
+                        } else if (splicerMode == 3) {
+                            // Phaser: 4-Stage Resonant Stereo Allpass Jet-Phaser swept by step matrix + reverse swells
+                            static constexpr float kNotchHz[8] = {
+                                340.0f, 1650.0f, 560.0f, 2400.0f, 420.0f, 1950.0f, 780.0f, 2850.0f
+                            };
+                            const float baseHz = kNotchHz[step32 & 7];
+                            const float nyqSafe = static_cast<float>(sr) * 0.34f;
+                            const float fL = std::clamp(baseHz * (0.45f + 1.10f * splicerEnvL), 180.0f, nyqSafe);
+                            const float fR = std::clamp(baseHz * (1.35f - 0.55f * splicerEnvR) * (0.50f + 0.95f * splicerEnvR), 180.0f, nyqSafe);
+                            splicerSmoothCutL += 0.045f * (fL - splicerSmoothCutL);
+                            splicerSmoothCutR += 0.045f * (fR - splicerSmoothCutR);
+
+                            const float gL = std::clamp(3.14159265f * splicerSmoothCutL * invSr, 0.008f, 0.82f);
+                            const float gR = std::clamp(3.14159265f * splicerSmoothCutR * invSr, 0.008f, 0.82f);
+                            const float aL = (gL - 1.0f) / (gL + 1.0f);
+                            const float aR = (gR - 1.0f) / (gR + 1.0f);
+
+                            float xL = shapedL + 0.62f * fastTanh(splicerApFbL);
+                            float xR = shapedR + 0.62f * fastTanh(splicerApFbR);
+                            for (int stg = 0; stg < 4; ++stg) {
+                                const size_t su = static_cast<size_t>(stg);
+                                const float yL = aL * xL + splicerApL[su];
+                                splicerApL[su] = xL - aL * yL;
+                                xL = yL;
+                                const float yR = aR * xR + splicerApR[su];
+                                splicerApR[su] = xR - aR * yR;
+                                xR = yR;
+                            }
+                            splicerApFbL = xL;
+                            splicerApFbR = xR;
+                            const float phOutL = 0.64f * (shapedL + xL);
+                            const float phOutR = 0.64f * (shapedR + xR);
+                            shapedL = shapedL + spEffDepth * (phOutL - shapedL);
+                            shapedR = shapedR + spEffDepth * (phOutR - shapedR);
+                        } else if (splicerMode == 4) {
+                            // Arp: 32-Step Polyrhythmic Multi-Interval Harmonic Matrix (-12, 0, +7, +12, +19, Dyads & 32nd Ascending Rolls)
+                            // 0=Root, 1=-12 Sub, 2=+7 Fifth, 3=+12 Oct, 4=+19 Oct+5th, 5=Stereo +7/+12 Dyad, 6=32nd +12->+19 Roll
+                            static constexpr uint8_t kArpHarm[32] = {
+                                0, 3, 0, 2,  4, 0, 3, 2,  1, 0, 3, 4,  0, 2, 5, 6,
+                                0, 0, 3, 2,  0, 4, 1, 0,  3, 2, 4, 3,  5, 0, 6, 6
+                            };
+                            uint8_t hCode = kArpHarm[step32];
+                            if (hCode == 6) {
+                                hCode = (sub16 < 0.5f) ? 3 : 4; // 32nd +12 -> +19 ascending sparkle!
+                            }
+                            if (hCode != 0) {
+                                float hL = shapedL, hR = shapedR;
+                                if (hCode == 1) {
+                                    const float subL = readHannPitch4<kSplicerBufSize>(splicerBufL, splicerWrite, splicerSubPhL, splicerGrainLen);
+                                    const float subR = readHannPitch4<kSplicerBufSize>(splicerBufR, splicerWrite, splicerSubPhR, splicerGrainLen);
+                                    hL = 0.25f * shapedL + 1.15f * subL;
+                                    hR = 0.25f * shapedR + 1.15f * subR;
+                                } else if (hCode == 2) {
+                                    const float f5L = readHannPitch4<kSplicerBufSize>(splicerBufL, splicerWrite, splicerFifthPhL, splicerGrainLen);
+                                    const float f5R = readHannPitch4<kSplicerBufSize>(splicerBufR, splicerWrite, splicerFifthPhR, splicerGrainLen);
+                                    hL = 0.16f * shapedL + 1.12f * f5L;
+                                    hR = 0.16f * shapedR + 1.12f * f5R;
+                                } else if (hCode == 3) {
+                                    const float oL = readHannPitch4<kSplicerBufSize>(splicerBufL, splicerWrite, splicerOctPhL, splicerGrainLen);
+                                    const float oR = readHannPitch4<kSplicerBufSize>(splicerBufR, splicerWrite, splicerOctPhR, splicerGrainLen);
+                                    hL = 0.14f * shapedL + 1.16f * oL;
+                                    hR = 0.14f * shapedR + 1.16f * oR;
+                                } else if (hCode == 4) {
+                                    const float hiL = readHannPitch4<kSplicerBufSize>(splicerBufL, splicerWrite, splicerHiPhL, splicerGrainLen);
+                                    const float hiR = readHannPitch4<kSplicerBufSize>(splicerBufR, splicerWrite, splicerHiPhR, splicerGrainLen);
+                                    hL = 0.14f * shapedL + 1.18f * hiL;
+                                    hR = 0.14f * shapedR + 1.18f * hiR;
+                                } else {
+                                    const float f5L = readHannPitch4<kSplicerBufSize>(splicerBufL, splicerWrite, splicerFifthPhL, splicerGrainLen);
+                                    const float oR  = readHannPitch4<kSplicerBufSize>(splicerBufR, splicerWrite, splicerOctPhR,   splicerGrainLen);
+                                    const float hiL = readHannPitch4<kSplicerBufSize>(splicerBufL, splicerWrite, splicerHiPhL,    splicerGrainLen);
+                                    hL = 0.22f * shapedL + 0.78f * f5L + 0.52f * hiL;
+                                    hR = 0.22f * shapedR + 0.96f * oR;
+                                }
+                                shapedL = shapedL + spEffDepth * (hL - shapedL);
+                                shapedR = shapedR + spEffDepth * (hR - shapedR);
+                            }
+                        }
+                    }
+                    splicerWrite = (splicerWrite + 1) & kSplicerBufMask;
+
+                    const float makeup = 1.0f + 0.24f * spEffDepth;
+                    const float gL = (1.0f - spEffDepth * (1.0f - splicerEnvL)) * makeup;
+                    const float gR = (1.0f - spEffDepth * (1.0f - splicerEnvR)) * makeup;
+                    dryL = shapedL * gL;
+                    dryR = shapedR * gR;
+                    driveSendL *= gL;
+                    driveSendR *= gR;
+                    spSendScale = 1.0f - spEffDepth * (1.0f - std::min(1.0f, 0.5f * (splicerEnvL + splicerEnvR) * 1.15f));
+                }
+
                 // ---- Macro 6: Anti-Aliased Stereo Dotted-Eighth Tape Ping-Pong Echo (SR/2) ----
                 smoothedEchoFb += fbSmoothCoeff * (targetEchoFb - smoothedEchoFb);
-                echoAaL += echoAaLpCoeff * ((bEchoL[i] + 0.55f * driveSendL) - echoAaL);
-                echoAaR += echoAaLpCoeff * ((bEchoR[i] + 0.55f * driveSendR) - echoAaR);
+                echoAaL += echoAaLpCoeff * ((bEchoL[i] * spSendScale + 0.55f * driveSendL) - echoAaL);
+                echoAaR += echoAaLpCoeff * ((bEchoR[i] * spSendScale + 0.55f * driveSendR) - echoAaR);
                 echoDecimToggle ^= 1;
                 float echoOutL, echoOutR;
                 if (echoDecimToggle == 0) {
@@ -1387,8 +2115,8 @@ public:
 
                 // ---- Macro 1 + 2: 22 ms Pre-Delay + 4-Allpass Diffused Hadamard FDN + 4-Head True-Stereo Shimmer ----
                 smoothedFb += fbSmoothCoeff * (targetFb - smoothedFb);
-                const float rInRawL = bRevL[i] + 0.45f * driveSendL + 0.24f * echoWet * echoOutL;
-                const float rInRawR = bRevR[i] + 0.45f * driveSendR + 0.24f * echoWet * echoOutR;
+                const float rInRawL = bRevL[i] * spSendScale + 0.45f * driveSendL + 0.24f * echoWet * echoOutL;
+                const float rInRawR = bRevR[i] * spSendScale + 0.45f * driveSendR + 0.24f * echoWet * echoOutR;
                 revSendHpL += revSendHpCoeff * (rInRawL - revSendHpL);
                 revSendHpR += revSendHpCoeff * (rInRawR - revSendHpR);
                 const float rHpL = rInRawL - revSendHpL;
@@ -1535,6 +2263,16 @@ public:
                     sigR = sigR + lpBlend * (v2R * curSvfComp - sigR);
                 }
 
+                // Macro 7B: True-Stereo Post-Space Gate Contour (razor-deep Trance/Techno/Slicer pockets + stereo hocket separation!)
+                if (runSplicer && splicerAmount > 0.002f) {
+                    const float chEnvL = std::min(1.0f, 0.92f * splicerEnvL + 0.08f * splicerEnvR);
+                    const float chEnvR = std::min(1.0f, 0.92f * splicerEnvR + 0.08f * splicerEnvL);
+                    const float pocketL = 1.0f - (0.93f * spEffDepth) * (1.0f - chEnvL);
+                    const float pocketR = 1.0f - (0.93f * spEffDepth) * (1.0f - chEnvR);
+                    sigL *= pocketL;
+                    sigR *= pocketR;
+                }
+
                 // Smooth master DC block + transparent 0.89 soft ceiling (never flat-tops!)
                 masterDcL += masterDcCoeff * (sigL - masterDcL);
                 masterDcR += masterDcCoeff * (sigR - masterDcR);
@@ -1668,6 +2406,8 @@ private:
     static constexpr int kShimmerBufMask = kShimmerBufSize - 1;
     static constexpr int kEchoBufSize    = 32768; // SR/2 -> 682 ms max even at 96 kHz!
     static constexpr int kEchoBufMask    = kEchoBufSize - 1;
+    static constexpr int kSplicerBufSize = 8192;  // 85 ms @ 96 kHz for tight +12/+7 harmonic pitch slices!
+    static constexpr int kSplicerBufMask = kSplicerBufSize - 1;
 
     inline float runAllpass(int idx, float x, float g) {
         const size_t iu = static_cast<size_t>(idx);
@@ -1682,16 +2422,17 @@ private:
     }
 
     // 4-head quarter-phase Hann overlap pitch reader (constant sum = 2.0 -> zero grain AM buzz!)
-    static inline float readHannPitch4(const std::array<float, kShimmerBufSize>& buf, int writePos, float ph, float gLen) {
+    template <size_t N = kShimmerBufSize>
+    static inline float readHannPitch4(const std::array<float, N>& buf, int writePos, float ph, float gLen) {
         const float p0 = ph;
         const float p1 = (ph >= 0.75f) ? (ph - 0.75f) : (ph + 0.25f);
         const float p2 = (ph >= 0.50f) ? (ph - 0.50f) : (ph + 0.50f);
         const float p3 = (ph >= 0.25f) ? (ph - 0.25f) : (ph + 0.75f);
 
-        const float s0 = readRing<kShimmerBufSize>(buf, writePos, 4.0f + (1.0f - p0) * gLen);
-        const float s1 = readRing<kShimmerBufSize>(buf, writePos, 4.0f + (1.0f - p1) * gLen);
-        const float s2 = readRing<kShimmerBufSize>(buf, writePos, 4.0f + (1.0f - p2) * gLen);
-        const float s3 = readRing<kShimmerBufSize>(buf, writePos, 4.0f + (1.0f - p3) * gLen);
+        const float s0 = readRing<static_cast<int>(N)>(buf, writePos, 4.0f + (1.0f - p0) * gLen);
+        const float s1 = readRing<static_cast<int>(N)>(buf, writePos, 4.0f + (1.0f - p1) * gLen);
+        const float s2 = readRing<static_cast<int>(N)>(buf, writePos, 4.0f + (1.0f - p2) * gLen);
+        const float s3 = readRing<static_cast<int>(N)>(buf, writePos, 4.0f + (1.0f - p3) * gLen);
 
         const float w0 = 0.5f - 0.5f * fastCosUnit(p0);
         const float w1 = 0.5f - 0.5f * fastCosUnit(p1);
@@ -1718,6 +2459,8 @@ private:
         bool active{false};
         bool releasing{false};
         bool fastRel{false};
+        bool frozen{false};
+        bool isSplitBass{false};
         bool mkAttack{true};
         bool subAttack{true};
         bool glassAttack{true};
@@ -1726,6 +2469,10 @@ private:
         float velocity{0.8f};
         float pan{0.0f};
         float smoothBend{0.0f};
+        float glideSemis{0.0f};
+        float swellPhase{1.0f};
+        float swellGain0{1.0f};
+        float swellGain1{1.0f};
         float noteAgeSec{0.0f};
         float driftOff{0.0f};
         float cachedFreq{261.63f};
@@ -1733,6 +2480,7 @@ private:
         float prevCachedInc{0.0f};
 
         float lastOutL{0.0f}, lastOutR{0.0f};
+        float lastChL{0.0f},  lastChR{0.0f};
         float lastMaxEnv{0.0f};
 
         float mkP1{0.0f}, mkP2{0.0f}, mkP3{0.0f}, mkP4{0.0f}, mkLp{0.0f}, mkWowOff{0.0f};
@@ -1773,10 +2521,15 @@ private:
         int bestIdx = 0;
         float bestEnv = 1e9f;
         uint64_t oldest = UINT64_MAX;
+        bool foundNonFrozen = false;
         for (int i = 0; i < MAX_SYNTH_VOICES; ++i) {
             const auto& v = voices[static_cast<size_t>(i)];
-            const float effEnv = (v.noteAgeSec == 0.0f && !v.releasing) ? 1.0f : v.lastMaxEnv;
-            if (effEnv < bestEnv - 0.05f || (std::abs(effEnv - bestEnv) <= 0.05f && v.birthOrder < oldest)) {
+            if (v.frozen) continue;
+            const float effEnv = (!v.releasing && v.swellPhase < 1.0f)
+                                     ? std::max(0.5f, v.lastMaxEnv)
+                                     : ((v.noteAgeSec == 0.0f && !v.releasing) ? 1.0f : v.lastMaxEnv);
+            if (!foundNonFrozen || effEnv < bestEnv - 0.05f || (std::abs(effEnv - bestEnv) <= 0.05f && v.birthOrder < oldest)) {
+                foundNonFrozen = true;
                 bestEnv = effEnv;
                 oldest = v.birthOrder;
                 bestIdx = i;
@@ -1801,6 +2554,43 @@ private:
     float warpRate{0.42f};
     float delayAmount{0.32f};
     float delayTime{0.45f};
+    float splicerAmount{0.0f};
+    int splicerMode{2};
+    float swellAmount{0.0f};
+    float glideAmount{0.0f};
+    float bpm{132.0f};
+    bool bassSplit{false};
+    bool freezeEnabled{false};
+    bool freezeArmed{false};
+    float freezeCaptureEndSec{-1.0f};
+    float synthTimeSec{0.0f};
+    float lastLeadMidiF{60.0f};
+    float lastLeadOnTime{-100.0f};
+    std::array<float, 17> chLastMidiF{60.0f, 60.0f, 60.0f, 60.0f, 60.0f, 60.0f, 60.0f, 60.0f, 60.0f,
+                                      60.0f, 60.0f, 60.0f, 60.0f, 60.0f, 60.0f, 60.0f, 60.0f};
+    std::array<float, 17> chLastOnTime{-100.0f, -100.0f, -100.0f, -100.0f, -100.0f, -100.0f, -100.0f, -100.0f, -100.0f,
+                                       -100.0f, -100.0f, -100.0f, -100.0f, -100.0f, -100.0f, -100.0f, -100.0f};
+    float splicerPhase{0.0f};
+    float splicerEnvL{1.0f}, splicerEnvR{1.0f};
+    float splicerAttCoeff{0.02f}, splicerRelCoeff{0.01f};
+    float splicerPreLpCoeff{0.46f}, splicerSilkLpCoeff{0.34f}, splicerOptLpCoeff{0.22f};
+    float splicerGrainLen{1632.0f};
+    int splicerWrite{0};
+    float splicerSubPhL{0.0f}, splicerSubPhR{0.50f};
+    float splicerOctPhL{0.0f}, splicerOctPhR{0.25f};
+    float splicerFifthPhL{0.13f}, splicerFifthPhR{0.38f};
+    float splicerHiPhL{0.07f}, splicerHiPhR{0.32f};
+    float splicerPreLpL{0.0f}, splicerPreLpR{0.0f};
+    float splicerSilkLpL{0.0f}, splicerSilkLpR{0.0f};
+    float splicerOptLpL{0.0f}, splicerOptLpR{0.0f};
+    float splicerSvfIc1L{0.0f}, splicerSvfIc2L{0.0f};
+    float splicerSvfIc1R{0.0f}, splicerSvfIc2R{0.0f};
+    float splicerSmoothCutL{1200.0f}, splicerSmoothCutR{1200.0f};
+    std::array<float, 4> splicerApL{};
+    std::array<float, 4> splicerApR{};
+    float splicerApFbL{0.0f}, splicerApFbR{0.0f};
+    std::array<float, kSplicerBufSize> splicerBufL{};
+    std::array<float, kSplicerBufSize> splicerBufR{};
     float masterMix{1.0f};
     float masterGain{1.0f};
 
@@ -1839,6 +2629,7 @@ private:
     float choirBreathPhase{0.0f};
 
     float stealFadeL{0.0f}, stealFadeR{0.0f};
+    float stealChL{0.0f},   stealChR{0.0f};
     float stealFadeDecay{0.995f};
     float smoothedVoiceLoad{1.0f};
     float cachedVoiceNorm{1.0f};

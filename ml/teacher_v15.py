@@ -454,6 +454,15 @@ def load_v15_datasets(data_root: Path, need_val: bool = True):
 
     egdb_train = t10.EgdbCache(data_root / "egdb", split="train")
     gaps_train = t10.GapsCache(data_root / "gaps")
+    try:
+        _sys_ram_gb = (os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")) / (1024 ** 3)
+    except Exception:
+        _sys_ram_gb = 32.0
+    if _sys_ram_gb < 18.0 and len(gaps_train.items) > 130:
+        import gc as _gc
+        gaps_train.items = gaps_train.items[::2]
+        _gc.collect()
+        print(f"  [low-RAM guard: {_sys_ram_gb:.1f} GB] Subsampled GAPS to {len(gaps_train.items)} tracks to prevent host OOM", flush=True)
     # Build clean DI single-note bank BEFORE injecting real mic'd-amp tracks (saves ~3.5 GB RAM & keeps bank pure DI!)
     chord6_bank = base_train.RealDISingleNoteBank(gt_train=gt_train, idmt_train=idmt_train)
     t10.augment_bank_with_egfxset(chord6_bank, data_root / "egfxset")
@@ -551,6 +560,8 @@ MIX_PRESETS: Dict[str, List[float]] = {
     "v17_electric_comp":   [0.03, 0.07, 0.03, 0.01, 0.01, 0.01, 0.19, 0.16, 0.13, 0.01, 0.03, 0.02, 0.02, 0.00, 0.07, 0.06, 0.09, 0.06],
     "v18_allround":        [0.04, 0.10, 0.04, 0.03, 0.01, 0.02, 0.16, 0.16, 0.14, 0.01, 0.03, 0.02, 0.02, 0.00, 0.06, 0.05, 0.06, 0.05],
     "v18_electric_pro":    [0.03, 0.06, 0.03, 0.03, 0.02, 0.02, 0.19, 0.18, 0.11, 0.02, 0.03, 0.01, 0.02, 0.00, 0.07, 0.06, 0.07, 0.05],
+    "v19_allround":        [0.06, 0.10, 0.05, 0.03, 0.02, 0.02, 0.16, 0.14, 0.14, 0.01, 0.03, 0.02, 0.02, 0.00, 0.05, 0.04, 0.10, 0.01],
+    "v19_electric_pro":    [0.05, 0.06, 0.05, 0.03, 0.03, 0.02, 0.20, 0.15, 0.10, 0.01, 0.03, 0.01, 0.02, 0.00, 0.06, 0.05, 0.11, 0.02],
 }
 
 
@@ -690,18 +701,45 @@ class FretMidiV15IterableDataset(IterableDataset):
 
             if pick not in ("silence", "hard_neg", "vocal_phrase"):
                 preserve_low_end = any(int(n["midi"]) <= 39 for n in notes)
+                # Calibrate physical velocity targets BEFORE random gain:
+                # - EGDB has score-constant Guitar Pro velocities (~0.75, r=+0.16 with audio); derive physical pluck energy!
+                # - Guitar-TECHS P2 has compressed Fishman velocities (med ~0.38 vs 0.72); apply gentle power calibration!
+                if pick == "egdb" and notes:
+                    n_e = []
+                    for n in notes:
+                        s0 = max(0, min(len(audio) - 256, int(float(n["onset"]) * SR)))
+                        seg = audio[s0 : min(len(audio), s0 + 768)]
+                        rms_n = float(np.sqrt(np.mean(seg * seg) + 1e-12)) if len(seg) > 0 else 1e-5
+                        n_e.append(20.0 * math.log10(rms_n + 1e-9))
+                    p90_db = float(np.percentile(n_e, 90))
+                    top_db = max(-22.0, p90_db + 3.0)
+                    for n, db_v in zip(notes, n_e):
+                        phys_v = float(np.clip(0.20 + 0.76 * ((db_v - (top_db - 28.0)) / 28.0), 0.10, 0.98))
+                        tab_v = float(n.get("canonical_vel") or 0.72)
+                        n["canonical_vel"] = float(0.80 * phys_v + 0.20 * tab_v)
+                elif pick == "guitartechs" and notes:
+                    for n in notes:
+                        cv = n.get("canonical_vel")
+                        if cv is not None and 0.02 < float(cv) < 0.99:
+                            n["canonical_vel"] = float(np.clip(float(cv) ** 0.65, 0.08, 0.98))
+
                 audio = apply_v15_domain_randomization(
                     audio, rng, is_electric=is_electric, strength=self.aug_strength,
                     preserve_low_end=preserve_low_end,
                 )
-                if self.mix_preset.startswith("v18_"):
+                if self.mix_preset.startswith(("v18_", "v19_")):
                     audio = apply_v18_realworld_fx(
                         audio, rng, is_electric=is_electric, preserve_low_end=preserve_low_end,
-                        strength=self.aug_strength * 0.55,
+                        strength=self.aug_strength * 0.45,
                     )
                 if rng.random() < 0.78:
                     gain_db = float(rng.uniform(-16.0, 6.0))
                     audio = np.clip(audio * (10.0 ** (gain_db / 20.0)), -0.99, 0.99).astype(np.float32)
+                    # Couple random gain monotonically so SmoothL1 velocity head never sees contradictory gain vs label!
+                    for n in notes:
+                        cv = n.get("canonical_vel")
+                        if cv is not None and float(cv) > 0.0:
+                            n["canonical_vel"] = float(np.clip(float(cv) + 0.016 * gain_db, 0.06, 0.99))
             elif pick == "vocal_phrase":
                 if rng.random() < 0.70:
                     gain_db = float(rng.uniform(-14.0, 5.0))

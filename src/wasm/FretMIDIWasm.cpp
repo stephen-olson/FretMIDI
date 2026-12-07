@@ -54,12 +54,14 @@ namespace {
 //   [59]     tuner.cents (-50..+50)
 constexpr int kTelemetryFloats = 60;
 
-// Compact packed MIDI event buffer for Web MIDI API output (4 ints per event):
-//   [4*k + 0] = type (0=NoteOn, 1=NoteOff, 2=PitchBend, 3=ChannelPressure, 4=TimbreCC74)
-//   [4*k + 1] = channel (1..16)
-//   [4*k + 2] = note (or 14-bit pitch bend 0..16383)
-//   [4*k + 3] = value (velocity / pressure / CC74)
+// Compact packed MIDI event buffer for Web MIDI API output & sample-accurate SMF recording (5 ints per event):
+//   [5*k + 0] = type (0=NoteOn, 1=NoteOff, 2=PitchBend, 3=ChannelPressure, 4=TimbreCC74)
+//   [5*k + 1] = channel (1..16)
+//   [5*k + 2] = note (or 14-bit pitch bend 0..16383)
+//   [5*k + 3] = value (velocity / pressure / CC74)
+//   [5*k + 4] = offsetMicros (signed sub-hop onset-age-corrected offset from block start in microseconds)
 constexpr int kMaxMidiEvents = fretmidi::GuitarMidiEngine::MAX_OUT_EVENTS;
+constexpr int kMidiEventStride = 5;
 
 // Smooth C2-continuous soft master limiter:
 //   - Strict unity linear gain for |x| <= 0.85
@@ -81,11 +83,13 @@ struct WasmState {
     fretmidi::SynthBleedCanceller bleedCanceller;
     std::array<fretmidi::GuitarMidiEngine::TimestampedMidiEvent, kMaxMidiEvents> rawEvBuf{};
     std::array<fretmidi::GuitarMidiEngine::TimestampedMidiEvent, kMaxMidiEvents> evBuf{};
-    std::array<int32_t, kMaxMidiEvents * 4> packedMidi{};
+    std::array<int32_t, kMaxMidiEvents * kMidiEventStride> packedMidi{};
     std::array<float, kTelemetryFloats> telemetry{};
+    double sampleRate{48000.0};
     int lastMidiCount{0};
     bool dryThru{false};
-    float dryGain{0.35f};
+    float dryGain{0.0f};
+    float smoothDryGain{0.0f};
     float inputGain{1.0f};
     float smoothInputGain{1.0f};
     float gainSmoothCoeff{0.004f};
@@ -95,10 +99,14 @@ struct WasmState {
     bool speakerSafe{false};
     bool vocalMode{false};
     bool monoMode{false};
+    bool bassSplit{false};
     bool sustainHold{false};
+    bool freezeActive{false};
     bool tunerMode{false};
+    float bpm{132.0f};
     float sensitivity{0.5f};
-    float lastPushedGateRms{-1.0f};
+    float pitchQuantize{0.0f};
+    std::array<int, 6> openStrings{40, 45, 50, 55, 59, 64};
     fretmidi::GuitarMidiEngine::TunerReading lastTuner{};
     bool initialized{false};
 };
@@ -154,11 +162,17 @@ void pushEngineConfig(WasmState& s) {
     auto cfg = s.engine.getConfig();
     applyWebV17ModeConfig(cfg, s.studioMode, s.acousticProfile, s.vocalMode,
                           s.monoMode, s.sensitivity, s.sustainHold);
+    cfg.pitchQuantize = s.pitchQuantize;
+    cfg.tuningOpenMidi = s.openStrings;
+    int minOpen = 40;
+    for (int m : s.openStrings) minOpen = std::min(minOpen, m);
+    cfg.minMidiNote = s.vocalMode ? 36 : std::clamp(minOpen, 36, 40);
+    cfg.maxMidiNote = 88;
+    cfg.noiseGateRms = s.baseGateRms;
+    cfg.releaseGateRms = s.baseGateRms * 0.50f;
     if (!s.speakerSafe) {
-        cfg.noiseGateRms = s.baseGateRms;
-        cfg.releaseGateRms = s.baseGateRms * 0.50f;
+        s.engine.setDynamicBleedGateFloorRms(0.0f);
     }
-    s.lastPushedGateRms = cfg.noiseGateRms;
     s.engine.setConfig(cfg);
 }
 
@@ -170,9 +184,18 @@ void applyDefaultLiveConfig(WasmState& s) {
     cfg.pressureMode = fretmidi::MidiStateMachine::PressureMode::Dynamics;
     cfg.hexMode = true;
     cfg.hexStringMpe = true;
+    cfg.tuningOpenMidi = s.openStrings;
+    int minOpen = 40;
+    for (int m : s.openStrings) minOpen = std::min(minOpen, m);
+    cfg.minMidiNote = s.vocalMode ? 36 : std::clamp(minOpen, 36, 40);
+    cfg.maxMidiNote = 88;
+    cfg.noiseGateRms = s.baseGateRms;
+    cfg.releaseGateRms = s.baseGateRms * 0.50f;
     applyWebV17ModeConfig(cfg, s.studioMode, s.acousticProfile, s.vocalMode,
                           s.monoMode, s.sensitivity, s.sustainHold);
-    s.lastPushedGateRms = cfg.noiseGateRms;
+    s.engine.setDynamicBleedGateFloorRms(0.0f);
+    s.harmonizer.setPitchBendRange(cfg.pitchBendRange);
+    s.synth.setPitchBendRange(cfg.pitchBendRange);
     s.engine.setConfig(cfg);
 }
 
@@ -237,16 +260,22 @@ FM_EXPORT int fm_init(double sampleRate, int maxBlockSize) {
     auto& s = getState();
     const double sr = (sampleRate > 8000.0) ? sampleRate : 48000.0;
     const int bs = std::clamp(maxBlockSize, 64, 4096);
+    s.sampleRate = sr;
     s.studioMode = false;
     s.acousticProfile = false;
     s.speakerSafe = false;
     s.vocalMode = false;
     s.monoMode = false;
+    s.bassSplit = false;
     s.sustainHold = false;
+    s.freezeActive = false;
     s.tunerMode = false;
+    s.bpm = 132.0f;
     s.sensitivity = 0.5f;
     s.lastTuner = {};
     s.dryThru = false;
+    s.dryGain = 0.0f;
+    s.smoothDryGain = 0.0f;
     s.inputGain = 1.0f;
     s.smoothInputGain = 1.0f;
     s.gainSmoothCoeff = 1.0f - std::exp(-1.0f / static_cast<float>(std::max(1.0, 0.015 * sr)));
@@ -256,10 +285,14 @@ FM_EXPORT int fm_init(double sampleRate, int maxBlockSize) {
 
     s.harmonizer.reset();
     s.harmonizer.setVocalRangeClamp(false);
+    s.harmonizer.setBassSplitSkipLowStrings(false);
 
     s.synth.prepare(sr);
     s.synth.setPatch(fretmidi::PreviewSynth::Patch::MkgeeTape);
     s.synth.setPitchBendRange(48);
+    s.synth.setBpm(132.0f);
+    s.synth.setBassSplit(false);
+    s.synth.setFreeze(false);
 
     s.bleedCanceller.prepare(sr);
     s.bleedCanceller.setEnabled(false);
@@ -341,6 +374,38 @@ FM_EXPORT void fm_set_synth_xy2(float warpRate, float res, float shimmerColor,
     s.synth.setReverbTone(reverbTone);
 }
 
+FM_EXPORT void fm_set_synth_splicer(float amount, int mode) {
+    auto& s = getState();
+    s.synth.setSplicerAmount(amount);
+    s.synth.setSplicerMode(mode);
+}
+
+FM_EXPORT void fm_set_synth_artic(float swell, float glide) {
+    auto& s = getState();
+    s.synth.setSwellAmount(swell);
+    s.synth.setGlideAmount(glide);
+}
+
+FM_EXPORT void fm_set_bpm(float bpm) {
+    auto& s = getState();
+    s.bpm = std::clamp(bpm, 60.0f, 180.0f);
+    s.synth.setBpm(s.bpm);
+}
+
+FM_EXPORT void fm_set_bass_split(int enable) {
+    auto& s = getState();
+    s.bassSplit = (enable != 0);
+    const bool effSplit = s.bassSplit && !s.vocalMode;
+    s.synth.setBassSplit(effSplit);
+    s.harmonizer.setBassSplitSkipLowStrings(effSplit);
+}
+
+FM_EXPORT void fm_set_freeze(int enable) {
+    auto& s = getState();
+    s.freezeActive = (enable != 0);
+    s.synth.setFreeze(s.freezeActive);
+}
+
 FM_EXPORT void fm_set_harmonizer(int mode, int key, int scale, int customMask, int snapToScale, float mix) {
     auto& s = getState();
     const int m = std::clamp(mode, 0, 10);
@@ -360,8 +425,12 @@ FM_EXPORT void fm_set_vocal_mode(int enable) {
     const bool want = (enable != 0);
     if (want == s.vocalMode) return;
     s.vocalMode = want;
+    s.freezeActive = false;
     s.bleedCanceller.setVocalMode(want);
     s.harmonizer.setVocalRangeClamp(want);
+    const bool effSplit = s.bassSplit && !s.vocalMode;
+    s.synth.setBassSplit(effSplit);
+    s.harmonizer.setBassSplitSkipLowStrings(effSplit);
     // Clean voice release when crossing between Guitar (6-string) and Vocal (monophonic C2..C6)
     s.engine.reset();
     s.harmonizer.reset();
@@ -395,6 +464,7 @@ FM_EXPORT void fm_set_tuner_mode(int enable) {
     s.lastTuner = {};
     s.engine.resetTunerState();
     if (want) {
+        s.freezeActive = false;
         s.engine.reset();
         s.harmonizer.reset();
         s.synth.allNotesOff();
@@ -413,9 +483,7 @@ FM_EXPORT void fm_set_speaker_safe(int enable) {
     auto& s = getState();
     s.speakerSafe = (enable != 0);
     s.bleedCanceller.setEnabled(s.speakerSafe);
-    if (s.speakerSafe) {
-        s.dryThru = false;
-    }
+    s.dryThru = (!s.speakerSafe) && (s.dryGain > 0.005f);
     pushEngineConfig(s);
 }
 
@@ -436,16 +504,26 @@ FM_EXPORT void fm_set_gate_db(float gateDb) {
     auto cfg = s.engine.getConfig();
     const float clamped = std::clamp(gateDb, -75.0f, -20.0f);
     s.baseGateRms = std::pow(10.0f, clamped / 20.0f);
-    const float fl = s.bleedCanceller.getBleedGateFloorRms();
-    cfg.noiseGateRms = std::max(s.baseGateRms, fl);
-    cfg.releaseGateRms = std::max(s.baseGateRms * 0.30f, fl * 0.90f);
-    s.lastPushedGateRms = cfg.noiseGateRms;
+    cfg.noiseGateRms = s.baseGateRms;
+    cfg.releaseGateRms = s.baseGateRms * 0.50f;
     s.engine.setConfig(cfg);
 }
 
 FM_EXPORT void fm_set_dry_thru(int enable) {
     auto& s = getState();
-    s.dryThru = (enable != 0) && !s.bleedCanceller.isEnabled();
+    const bool on = (enable != 0) && !s.bleedCanceller.isEnabled();
+    s.dryThru = on;
+    if (on && s.dryGain <= 0.005f) {
+        s.dryGain = 0.45f;
+    } else if (!on && enable == 0) {
+        s.dryGain = 0.0f;
+    }
+}
+
+FM_EXPORT void fm_set_dry_level(float level) {
+    auto& s = getState();
+    s.dryGain = std::clamp(level, 0.0f, 1.0f);
+    s.dryThru = (s.dryGain > 0.005f) && !s.bleedCanceller.isEnabled();
 }
 
 FM_EXPORT void fm_set_input_gain_db(float gainDb) {
@@ -462,6 +540,14 @@ FM_EXPORT void fm_set_bend_mode(int mode) {
     s.engine.setConfig(cfg);
 }
 
+FM_EXPORT void fm_set_pitch_quantize(float amount) {
+    auto& s = getState();
+    s.pitchQuantize = std::clamp(amount, 0.0f, 1.0f);
+    auto cfg = s.engine.getConfig();
+    cfg.pitchQuantize = s.pitchQuantize;
+    s.engine.setConfig(cfg);
+}
+
 FM_EXPORT void fm_set_octave_shift(int oct) {
     auto& s = getState();
     auto cfg = s.engine.getConfig();
@@ -469,8 +555,22 @@ FM_EXPORT void fm_set_octave_shift(int oct) {
     s.engine.setConfig(cfg);
 }
 
+FM_EXPORT void fm_set_open_strings(int s0, int s1, int s2, int s3, int s4, int s5) {
+    auto& s = getState();
+    s.openStrings = {
+        std::clamp(s0, 36, 76),
+        std::clamp(s1, 36, 76),
+        std::clamp(s2, 36, 76),
+        std::clamp(s3, 36, 76),
+        std::clamp(s4, 36, 76),
+        std::clamp(s5, 36, 76)
+    };
+    pushEngineConfig(s);
+}
+
 FM_EXPORT int fm_panic() {
     auto& s = getState();
+    s.freezeActive = false;
     const int nRaw = s.engine.panicAllNotesOff(s.rawEvBuf.data(), kMaxMidiEvents);
     int nEv = s.harmonizer.processEvents(s.rawEvBuf.data(), nRaw, s.evBuf.data(), kMaxMidiEvents);
     if (nEv < kMaxMidiEvents) {
@@ -480,10 +580,11 @@ FM_EXPORT int fm_panic() {
     s.lastMidiCount = nEv;
     for (int i = 0; i < nEv; ++i) {
         const auto& ev = s.evBuf[static_cast<size_t>(i)].ev;
-        s.packedMidi[static_cast<size_t>(i * 4 + 0)] = static_cast<int32_t>(ev.type);
-        s.packedMidi[static_cast<size_t>(i * 4 + 1)] = ev.channel;
-        s.packedMidi[static_cast<size_t>(i * 4 + 2)] = ev.note;
-        s.packedMidi[static_cast<size_t>(i * 4 + 3)] = ev.value;
+        s.packedMidi[static_cast<size_t>(i * kMidiEventStride + 0)] = static_cast<int32_t>(ev.type);
+        s.packedMidi[static_cast<size_t>(i * kMidiEventStride + 1)] = ev.channel;
+        s.packedMidi[static_cast<size_t>(i * kMidiEventStride + 2)] = ev.note;
+        s.packedMidi[static_cast<size_t>(i * kMidiEventStride + 3)] = ev.value;
+        s.packedMidi[static_cast<size_t>(i * kMidiEventStride + 4)] = 0;
     }
     refreshTelemetrySnapshot(s);
     return nEv;
@@ -520,14 +621,9 @@ FM_EXPORT int fm_process(const float* inMono, float* outL, float* outR, int numS
             s.bleedCanceller.processMicBlock(localBuf, chunkN);
             const float effGain = std::max(0.25f, s.smoothInputGain);
             const float fl = s.bleedCanceller.getBleedGateFloorRms() * effGain;
-            const float newGate = std::max(s.baseGateRms, fl);
-            if (std::abs(newGate - s.lastPushedGateRms) > 1e-6f) {
-                auto cfg = s.engine.getConfig();
-                cfg.noiseGateRms = newGate;
-                cfg.releaseGateRms = std::max(s.baseGateRms * 0.30f, fl * 0.90f);
-                s.lastPushedGateRms = newGate;
-                s.engine.setConfig(cfg);
-            }
+            s.engine.setDynamicBleedGateFloorRms(fl);
+        } else {
+            s.engine.setDynamicBleedGateFloorRms(0.0f);
         }
 
         // 3. Click-free per-sample smoothed Input Gain
@@ -556,6 +652,27 @@ FM_EXPORT int fm_process(const float* inMono, float* outL, float* outR, int numS
         // 5. Zero-latency polyphonic in-key MPE Harmonizer
         const int nEv = s.harmonizer.processEvents(s.rawEvBuf.data(), nRaw, s.evBuf.data(), kMaxMidiEvents);
 
+        // Propagate sub-hop NoteOn onset-age pullback to same-hop pre-NoteOn MPE PitchBend/CC74/re-attack NoteOff
+        float effPullback[kMaxMidiEvents]{};
+        float chanPullback[17]{};
+        int chanSample[17];
+        for (int c = 0; c < 17; ++c) chanSample[c] = -1;
+        for (int i = nEv - 1; i >= 0; --i) {
+            const auto& m = s.evBuf[static_cast<size_t>(i)].ev;
+            const int ch = std::clamp(m.channel, 1, 16);
+            const int smp = s.evBuf[static_cast<size_t>(i)].sampleOffset;
+            if (m.type == fretmidi::MidiStateMachine::EventType::NoteOn && m.pullbackSec > 0.0f) {
+                chanPullback[ch] = std::max(chanPullback[ch], m.pullbackSec);
+                chanSample[ch] = smp;
+                effPullback[i] = chanPullback[ch];
+            } else if (chanSample[ch] == smp && chanPullback[ch] > 0.0f) {
+                effPullback[i] = chanPullback[ch];
+            } else {
+                effPullback[i] = m.pullbackSec;
+                if (chanSample[ch] != smp) chanPullback[ch] = 0.0f;
+            }
+        }
+
         // 6. Sample-accurate MIDI dispatch into PreviewSynth + pack Web MIDI output
         int synthPos = 0;
         for (int i = 0; i < nEv; ++i) {
@@ -567,10 +684,14 @@ FM_EXPORT int fm_process(const float* inMono, float* outL, float* outR, int numS
             const auto& ev = s.evBuf[static_cast<size_t>(i)].ev;
             s.synth.handleMidiEvent(ev);
             if (totalMidi < kMaxMidiEvents) {
-                s.packedMidi[static_cast<size_t>(totalMidi * 4 + 0)] = static_cast<int32_t>(ev.type);
-                s.packedMidi[static_cast<size_t>(totalMidi * 4 + 1)] = ev.channel;
-                s.packedMidi[static_cast<size_t>(totalMidi * 4 + 2)] = ev.note;
-                s.packedMidi[static_cast<size_t>(totalMidi * 4 + 3)] = ev.value;
+                const double exactSample = static_cast<double>(offset + evSample)
+                                         - static_cast<double>(effPullback[i]) * s.sampleRate;
+                const double micros = std::clamp(exactSample * 1e6 / s.sampleRate, -50000.0, 1000000.0);
+                s.packedMidi[static_cast<size_t>(totalMidi * kMidiEventStride + 0)] = static_cast<int32_t>(ev.type);
+                s.packedMidi[static_cast<size_t>(totalMidi * kMidiEventStride + 1)] = ev.channel;
+                s.packedMidi[static_cast<size_t>(totalMidi * kMidiEventStride + 2)] = ev.note;
+                s.packedMidi[static_cast<size_t>(totalMidi * kMidiEventStride + 3)] = ev.value;
+                s.packedMidi[static_cast<size_t>(totalMidi * kMidiEventStride + 4)] = static_cast<int32_t>(std::lround(micros));
                 ++totalMidi;
             }
         }
@@ -578,15 +699,20 @@ FM_EXPORT int fm_process(const float* inMono, float* outL, float* outR, int numS
             s.synth.renderAndAdd(oL + synthPos, oR + synthPos, chunkN - synthPos);
         }
 
-        // 7. Optional dry guitar monitoring (strictly disabled in Speaker-Safe mode!) + C2 soft limiter
-        if (addDry) {
-            const float dg = s.dryGain;
+        // 7. Optional dry guitar/mic monitoring (strictly disabled in Speaker-Safe mode!) + C2 soft limiter
+        const float targetDry = addDry ? s.dryGain : 0.0f;
+        if (targetDry > 1e-4f || s.smoothDryGain > 1e-4f) {
+            const float alpha = s.gainSmoothCoeff;
+            float dg = s.smoothDryGain;
             for (int i = 0; i < chunkN; ++i) {
+                dg += alpha * (targetDry - dg);
                 const float d = localBuf[i] * dg;
                 oL[i] = softLimitMaster(oL[i] + d);
                 oR[i] = softLimitMaster(oR[i] + d);
             }
+            s.smoothDryGain = (dg < 1e-6f && targetDry == 0.0f) ? 0.0f : dg;
         } else {
+            s.smoothDryGain = 0.0f;
             for (int i = 0; i < chunkN; ++i) {
                 oL[i] = softLimitMaster(oL[i]);
                 oR[i] = softLimitMaster(oR[i]);

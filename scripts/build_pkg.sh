@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export COPYFILE_DISABLE=1
 
 # FretMIDI v15 — Native macOS 1-Click .pkg Installer Builder (Apple Silicon)
 # Bundles BOTH:
@@ -28,12 +29,31 @@ mkdir -p "$STAGE_DIR/pkgs"
 mkdir -p "$STAGE_DIR/resources"
 mkdir -p "$DIST_DIR"
 
-ditto "$VST3_SRC" "$STAGE_DIR/vst3_root/Library/Audio/Plug-Ins/VST3/FretMIDI.vst3"
-ditto "$APP_SRC"  "$STAGE_DIR/app_root/Applications/FretMIDI.app"
+ditto --noextattr --norsrc "$VST3_SRC" "$STAGE_DIR/vst3_root/Library/Audio/Plug-Ins/VST3/FretMIDI.vst3"
+ditto --noextattr --norsrc "$APP_SRC"  "$STAGE_DIR/app_root/Applications/FretMIDI.app"
 
-# Ensure clean ad-hoc signature inside staged payloads
+cat > "$STAGE_DIR/entitlements.plist" << 'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+
+# Strip any AppleDouble / Finder metadata files before signing & packaging
+if command -v dot_clean >/dev/null 2>&1; then
+    dot_clean -m "$STAGE_DIR/vst3_root" "$STAGE_DIR/app_root" || true
+fi
+find "$STAGE_DIR/vst3_root" "$STAGE_DIR/app_root" \( -name '._*' -o -name '.DS_Store' \) -delete
+
+# Ensure clean ad-hoc signature (+ audio-input entitlement on Standalone) inside staged payloads
 codesign --force --deep --sign - "$STAGE_DIR/vst3_root/Library/Audio/Plug-Ins/VST3/FretMIDI.vst3"
-codesign --force --deep --sign - "$STAGE_DIR/app_root/Applications/FretMIDI.app"
+codesign --force --deep --entitlements "$STAGE_DIR/entitlements.plist" --sign - "$STAGE_DIR/app_root/Applications/FretMIDI.app"
+
+find "$STAGE_DIR/vst3_root" "$STAGE_DIR/app_root" \( -name '._*' -o -name '.DS_Store' \) -delete
 
 pkgbuild \
     --root "$STAGE_DIR/vst3_root" \
@@ -64,7 +84,8 @@ li { margin-bottom: 6px; }
 <ul>
   <li><strong>Felt Standalone &amp; VST3 Plugin</strong> — Installs <code>FretMIDI.vst3</code> to <code>/Library/Audio/Plug-Ins/VST3/</code> (any VST3 DAW) and <code>FretMIDI.app</code> to <code>/Applications/</code> with 64-sample low-latency auto-config &amp; CoreMIDI MPE output</li>
   <li><strong>Guitar + Vocal Engine (Zero Extra Latency)</strong> — Runs our 3-Brain Parallel Neural Guitar Engine alongside a dedicated low-latency Harmonic-YIN Vocal Mode for expressive singing and humming with sub-cent pitch tracking</li>
-  <li><strong>True 2-Axis Sound Sculpting Pads</strong> — Direct X/Y tactile control across Warp, Filter, Shimmer, Drive, Delay, and Reverb with zero idle clutter and real-time harmonic visuals</li>
+  <li><strong>Polyphonic Soft Pitch Quantize (Off | Soft | Lock)</strong> — Per-string magnetic semitone pitch wells gently pull slight chord drift into concert pitch while keeping vibrato and bends fluid</li>
+  <li><strong>Minimalist Effects &amp; Rhythmic Stereo Splicer</strong> — 1-click LED bypass toggles and precision faders across Warp, Filter, Shimmer, Drive, Delay, Reverb, and click-free Stereo Splicer (<em>1/8</em>, <em>1/16</em>, <em>sync</em>)</li>
   <li><strong>Multi-Layer Studio Synth Voices</strong> — Stack any combination of 5 24-voice MPE studio layers (<em>tape</em>, <em>bowed</em>, <em>organ</em>, <em>brass</em>, <em>glass</em>) with Warm Tape Saturation, Stereo Chorus, Delay, and Shimmer Space</li>
   <li><strong>Polyphonic In-Key Harmonizer (-12 to +14)</strong> — Zero-latency diatonic &amp; custom interval stacking (<em>Open Fifths</em>, <em>Velvet 9th</em>, <em>Triad</em>, <em>Oct Halo</em>) that follows per-string MPE bends automatically</li>
   <li><strong>Speaker-Safe Acoustic Bleed Cancellation</strong> — Built-in NLMS + spectral-gate bleed cancellation lets you play acoustic guitar or sing next to live speakers without howling or false triggers</li>
@@ -84,10 +105,10 @@ cat > "$STAGE_DIR/distribution.xml" << 'XML'
         <line choice="choice_vst3"/>
         <line choice="choice_app"/>
     </choices-outline>
-    <choice id="choice_vst3" title="Felt VST3 Plugin" description="VST3 plugin for macOS DAWs featuring the 3-Brain Parallel Neural Guitar Engine, Harmonic-YIN Vocal Mode, True 2-Axis Sound Sculpting Pads, Polyphonic In-Key Harmonizer, and Speaker-Safe Acoustic Bleed Cancellation." selected="true">
+    <choice id="choice_vst3" title="Felt VST3 Plugin" description="VST3 plugin for macOS DAWs featuring the 3-Brain Parallel Neural Guitar Engine, Harmonic-YIN Vocal Mode, Soft Pitch Quantize, Minimalist Effects + Stereo Splicer, Polyphonic In-Key Harmonizer, and Speaker-Safe Acoustic Bleed Cancellation." selected="true">
         <pkg-ref id="com.fretmidi.vst3"/>
     </choice>
-    <choice id="choice_app" title="Felt Standalone App" description="Standalone macOS app with 64-sample low-latency auto-config, 3-Brain Neural Guitar + Vocal Tracking, True 2-Axis FX Pads, 24-voice multi-layer studio synth voices, Polyphonic In-Key Harmonizer, Speaker-Safe Acoustic Bleed Cancellation, and CoreMIDI MPE output." selected="true">
+    <choice id="choice_app" title="Felt Standalone App" description="Standalone macOS app with 64-sample low-latency auto-config, 3-Brain Neural Guitar + Vocal Tracking, Soft Pitch Quantize, 24-voice multi-layer studio synth voices, Stereo Splicer, Polyphonic In-Key Harmonizer, Speaker-Safe Acoustic Bleed Cancellation, and CoreMIDI MPE output." selected="true">
         <pkg-ref id="com.fretmidi.standalone"/>
     </choice>
     <pkg-ref id="com.fretmidi.vst3" version="15.0.0" onConclusion="none">FretMIDI_VST3.pkg</pkg-ref>

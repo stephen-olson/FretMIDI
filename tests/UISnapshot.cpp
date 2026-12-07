@@ -106,34 +106,37 @@ int main(int argc, char** argv) {
 
     std::unique_ptr<FretMIDIEditor> editor(static_cast<FretMIDIEditor*>(proc.createEditor()));
 
-    // 1. IDLE Field Bone Light (clean default uncluttered face, preset "01 tape deck tone", dead-flat scope!)
+    // 1. IDLE Warm Alabaster Light (default minimalist pocket monolith, dead-flat scope)
     proc.applyPreset(0);
     editor->setSnapshotView(false, false, false, false);
     editor->syncForSnapshot(false);
     saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v15_idle_paper.png"));
 
-    // 2. HERO LIVE 6-Note Chord + Harmonies in Field Bone Light ("04 velvet ninth" = tape + glass + +7/+14!)
+    // 2. HERO LIVE 6-Note Chord + Harmonies in Flagship Warm Alabaster ("04 Velvet Ninth" + quantize soft + splicer)
     proc.prepareToPlay(static_cast<double>(wavSr), 128);
-    proc.applyPreset(3);  // "velvet ninth"
+    proc.applyPreset(3);  // "Velvet Ninth"
     setParam("hexStringMpe", 1.0f);
     setParam("emitTimbre", 1.0f);
+    setParam("pitchQuantize", 1.0f);   // Soft magnetic pitch wells
+    setParam("synthSplicer", 0.82f);   // Active complex stereo splicer
+    setParam("synthSplicerMode", 0.0f); // Trance gate
     feedAudio(proc, chordWav, static_cast<size_t>(wavSr * 0.62));
     editor->setSnapshotView(false, false, false, false);
     editor->syncForSnapshot(false);
     editor->syncForSnapshot(false);
     saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v15_simple_6chord.png"));
 
-    // 3. LIVE 6-Note Chord + Harmonies in Ink Dark mode (1-click theme toggle!)
+    // 3. LIVE 6-Note Chord + Harmonies in Carbon Dark mode (1-click half-moon toggle)
     editor->setSnapshotView(true, false, false, false);
     editor->syncForSnapshot(false);
     saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v15_ink_dark.png"));
 
-    // 4. LIVE 6-Note Chord in Paper Light with BOTH Piano Keys (fixed E2..E6!) & Gallery Fretboard open!
+    // 4. LIVE 6-Note Chord in Warm Alabaster with BOTH Piano Keys & Fretboard open
     editor->setSnapshotView(false, true, true, false);
     editor->syncForSnapshot(false);
     saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v15_fretboard.png"));
 
-    // 5. Clean 3-Column Architectural Settings Panel open in Paper Light
+    // 5. Clean 3-Column Studio Settings Panel open in Warm Alabaster
     setParam("bassOctave", 1.0f);
     setParam("scaleType", 2.0f);
     setParam("scaleRoot", 4.0f);
@@ -143,7 +146,7 @@ int main(int argc, char** argv) {
     editor->syncForSnapshot(true);
     saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v15_advanced_hex.png"));
 
-    // 6. Editorial Chromatic Tuner Overlay in Paper Light (A2 = 110.0 Hz locked!)
+    // 6. Editorial Chromatic Tuner Overlay in Warm Alabaster (A2 = 110.0 Hz locked)
     proc.setTunerMode(true);
     std::vector<float> a2(static_cast<size_t>(wavSr * 0.7), 0.0f);
     for (size_t i = 0; i < a2.size(); ++i) {
@@ -159,7 +162,7 @@ int main(int argc, char** argv) {
     saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v15_pro_tuner.png"));
     proc.setTunerMode(false);
 
-    // 7. Editorial 5-Second Learn My Guitar Wizard in Paper Light
+    // 7. 5-Second Pickup Calibrator Wizard in Warm Alabaster
     proc.startLearnGuitar();
     auto synthTone = [&](float freqHz, float durSec, float amp) {
         std::vector<float> buf(static_cast<size_t>(wavSr * durSec), 0.0f);
@@ -187,9 +190,9 @@ int main(int argc, char** argv) {
     saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v15_learn_guitar.png"));
     proc.cancelLearnGuitar();
 
-    // 8. Dedicated Vocal Mode Live Snapshot ("07 vocal choir" + sung E4 + Choir Below harmonies + C2..C6 axis!)
+    // 8. Dedicated Vocal Mode Live Snapshot in Carbon Dark ("07 Vocal Choir" + sung E4 + Choir Low harmonies)
     proc.prepareToPlay(static_cast<double>(wavSr), 128);
-    proc.applyPreset(6);  // "07 vocal choir" (automatically engages inputMode=Vocal + Choir Below!)
+    proc.applyPreset(6);  // "07 Vocal Choir" (automatically engages inputMode=Vocal + Choir Below!)
     std::vector<float> vocalE4(static_cast<size_t>(wavSr * 0.72), 0.0f);
     double ph = 0.0;
     for (size_t i = 0; i < vocalE4.size(); ++i) {
@@ -203,7 +206,7 @@ int main(int argc, char** argv) {
         vocalE4[i] = static_cast<float>(s) * 0.35f * env;
     }
     feedAudio(proc, vocalE4, vocalE4.size());
-    editor->setSnapshotView(false, false, false, false);
+    editor->setSnapshotView(true, false, false, false);
     editor->syncForSnapshot(false);
     editor->syncForSnapshot(false);
     saveRetinaPng(*editor, juce::File(outDir).getChildFile("fretmidi_v17_vocal_choir.png"));

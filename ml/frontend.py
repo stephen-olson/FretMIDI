@@ -1454,15 +1454,18 @@ def causal_auto_level(
             env = (1.0 - alpha) * env + alpha * raw_rms
             tgt_g = min(max(target_rms / max(env, 1e-4), min_gain), max_gain)
             gain = 0.94 * gain + 0.06 * tgt_g
-        elif raw_rms < relax_rms:
+        else:
+            relax_rate = 1.0 if raw_rms < relax_rms else 0.35
             if gain > 1.8:
-                gain = 0.996 * gain + 0.004 * 1.8
+                a = 0.004 * relax_rate
+                gain = (1.0 - a) * gain + a * 1.8
                 target_env = target_rms / max(gain, 1e-3)
-                env = 0.996 * env + 0.004 * target_env
+                env = (1.0 - a) * env + a * target_env
             elif gain < 0.98:
-                gain = 0.992 * gain + 0.008 * 1.0
+                a = 0.008 * relax_rate
+                gain = (1.0 - a) * gain + a * 1.0
                 target_env = target_rms / max(gain, 1e-3)
-                env = 0.992 * env + 0.008 * target_env
+                env = (1.0 - a) * env + a * target_env
         scaled = blk * np.float32(gain)
         ax = np.abs(scaled)
         over = ax > knee

@@ -36,11 +36,19 @@ public:
     static constexpr int kRingMask       = kRingSize - 1;
     static constexpr int kMaxFilterLen   = 768;   // Stage A max taps (~9.5 ms @ 48..96 kHz -> handles 4+ ms L/R skew!)
     static constexpr int kMaxPreCursor   = 384;   // ~4.0 ms pre-cursor margin @ up to 96 kHz
+    static constexpr int kMaxNlFilterLen = 256;   // Hammerstein nonlinear speaker THD cone+port window (~4.0 ms)
 
     static constexpr int kTailDecim      = 4;     // Stage B: 4x-decimated room reflection tail
-    static constexpr int kTailRingSize   = 8192;  // 32768 / 4 (power of 2)
+    static constexpr int kTailRingSize   = 16384; // ~682 ms @ 96 kHz / ~1.36 s @ 48 kHz (power of 2)
     static constexpr int kTailRingMask   = kTailRingSize - 1;
     static constexpr int kMaxTailLen     = 384;   // 384 * 4 = 1536 samples (+68 ms @ 48..96 kHz!)
+
+    // Stage C: Zero-Latency Partitioned Overlap-Save Frequency-Domain Room Canceller (SpeexDSP MDF architecture)
+    // Covers late reverberant room tails (+74 ms .. +250+ ms) at ~0.14% CPU with 0 samples of block delay!
+    static constexpr int kMdfBlock       = 128;   // 128 decimated samples (~10.7 ms @ 48 kHz)
+    static constexpr int kMdfFft         = 256;   // 2 * kMdfBlock Overlap-Save FFT
+    static constexpr int kMdfBins        = 129;   // Hermitian half-spectrum (kMdfFft / 2 + 1)
+    static constexpr int kMaxMdfParts    = 20;    // Up to 20 * 128 * 4 = 10,240 taps (+213 ms @ 48k!)
 
     static constexpr int kDecimFactor    = 8;     // Coarse delay finder decimation
     static constexpr int kDecRingSize    = 4096;  // ~341 ms @ 96 kHz / ~682 ms @ 48 kHz
@@ -79,12 +87,17 @@ public:
         activeFilterLen = std::clamp(static_cast<int>(std::lround(0.0095 * sr)), 384, kMaxFilterLen);
         activeFilterLen = (activeFilterLen + 3) & ~3;
         activeFilterLen = std::min(activeFilterLen, kMaxFilterLen);
+        activeNlLen = std::clamp(static_cast<int>(std::lround(0.0040 * sr)), 96, std::min(kMaxNlFilterLen, activeFilterLen));
         activeTailLen = std::clamp(
             static_cast<int>(std::lround(0.068 * sr / static_cast<double>(kTailDecim))),
             192, kMaxTailLen);
+        activeMdfParts = std::clamp(
+            static_cast<int>(std::lround(0.175 * sr / static_cast<double>(kTailDecim * kMdfBlock))),
+            8, kMaxMdfParts);
+        initMdfFftTables();
 
-        // Anti-aliasing 2-pole cascaded LPF before 4x Stage B decimation
-        const double tailFc = std::min(sr * 0.085, 5200.0);
+        // Anti-aliasing 2-pole cascaded LPF before 4x Stage B decimation (extended to 7.2 kHz @ 48/96k for shimmer!)
+        const double tailFc = std::min(sr * 0.105, 7200.0);
         tailAaAlpha = static_cast<float>(1.0 - std::exp(-2.0 * kPi * tailFc / sr));
 
         // 4-band exact-sum crossover alphas (320 Hz, 1200 Hz, 3500 Hz)
@@ -130,6 +143,9 @@ public:
 
         refRingM.fill(0.0f);
         refRingS.fill(0.0f);
+        refRingOdd.fill(0.0f);
+        refRingEven.fill(0.0f);
+        nlEvenDc = 0.0f;
         refWritePos = 0;
         totalRefSamples = 0;
         totalMicSamples = 0;
@@ -142,9 +158,12 @@ public:
         prevTailPred = 0.0f;
         wTailM.fill(0.0f);
         wTailS.fill(0.0f);
+        resetMdfState();
 
         wRevM.fill(0.0f);
         wRevS.fill(0.0f);
+        wNlOdd.fill(0.0f);
+        wNlEven.fill(0.0f);
         xWindowEnergyM = 0.0f;
         xWindowEnergyS = 0.0f;
         energyRefreshCtr = 0;
@@ -191,7 +210,10 @@ public:
         echoLpState.fill(0.0f);
         errBandFastSq.fill(0.0f);
         echoBandSlowSq.fill(0.0f);
+        echoBandRoomSq.fill(0.0f);
         bandResGain.fill(1.0f);
+        postResOutSq = 0.0f;
+        bleedOnlyHoldSamples = 0;
 
         estCoupling = 0.0f;
         couplingLearned = false;
@@ -305,11 +327,20 @@ public:
                                ? (vocalMode ? 0.28f : 0.34f)
                                : (vocalMode ? 0.10f : 0.16f);
         const float floorVal = predictedBleedRms * mult;
+        float capped = 0.0f;
         if (vocalMode) {
-            return likelyBleedOnly ? std::min(floorVal, 0.024f) : std::min(floorVal, 0.016f);
+            capped = likelyBleedOnly ? std::min(floorVal, 0.024f) : std::min(floorVal, 0.016f);
+        } else {
+            // Guitar mode cap prevents residual floor from ever choking quiet fingerpicking on DI/mild bleed!
+            capped = likelyBleedOnly ? std::min(floorVal, 0.018f) : std::min(floorVal, 0.012f);
         }
-        // Guitar mode cap prevents residual floor from ever choking quiet fingerpicking on DI/mild bleed!
-        return likelyBleedOnly ? std::min(floorVal, 0.018f) : std::min(floorVal, 0.012f);
+        if (likelyBleedOnly && bleedOnlyHoldSamples >= static_cast<int>(0.14f * static_cast<float>(sr))) {
+            // Closed-loop feedback latch breaker: Hammerstein NLMS cancels 2f0/3f0 speaker THD directly,
+            // allowing a gentler 0.052f ceiling so soft fingerpicking stays responsive over sustained pads!
+            const float postResRms = std::sqrt(postResOutSq);
+            capped = std::max(capped, std::min(0.052f, postResRms * 1.45f));
+        }
+        return capped;
     }
 
     float getEstimatedDelayMs() const {
@@ -338,6 +369,16 @@ private:
         refRingM[static_cast<size_t>(wIdx + kRingSize)] = rM;
         refRingS[static_cast<size_t>(wIdx)] = rS;
         refRingS[static_cast<size_t>(wIdx + kRingSize)] = rS;
+
+        // Gram-Schmidt orthogonalized Hammerstein nonlinear micro-speaker basis (odd 3f0/5f0 + even 2f0/cone excursion)
+        const float bOdd = std::tanh(2.2f * rM) - 1.92f * rM;
+        const float rawEv = rM * rM + 0.65f * rM * std::abs(rM);
+        nlEvenDc += 0.004f * (rawEv - nlEvenDc);
+        const float bEven = rawEv - nlEvenDc - 0.16f * rM;
+        refRingOdd[static_cast<size_t>(wIdx)] = bOdd;
+        refRingOdd[static_cast<size_t>(wIdx + kRingSize)] = bOdd;
+        refRingEven[static_cast<size_t>(wIdx)] = bEven;
+        refRingEven[static_cast<size_t>(wIdx + kRingSize)] = bEven;
 
         // Track reference slow energy directly in pushRefSampleStereo (works identically in Pattern A & B!)
         const float ref2 = rM * rM + rS * rS;
@@ -392,8 +433,11 @@ private:
         if (std::abs(deltaSamples) >= activeFilterLen) {
             wRevM.fill(0.0f);
             wRevS.fill(0.0f);
+            wNlOdd.fill(0.0f);
+            wNlEven.fill(0.0f);
             wTailM.fill(0.0f);
             wTailS.fill(0.0f);
+            resetMdfState();
             couplingLearned = false;
             estCoupling = 0.0f;
             dtdHangover = 0;
@@ -418,10 +462,228 @@ private:
         };
         shiftArr(wRevM);
         shiftArr(wRevS);
+        wNlOdd.fill(0.0f);
+        wNlEven.fill(0.0f);
         for (int j = 0; j < activeTailLen; ++j) {
             wTailM[static_cast<size_t>(j)] *= 0.5f;
             wTailS[static_cast<size_t>(j)] *= 0.5f;
         }
+        if (std::abs(deltaSamples) >= 32) {
+            resetMdfState();
+        }
+    }
+
+    void initMdfFftTables() {
+        constexpr double kTwoPi = 6.28318530717958647692;
+        for (int i = 0; i < kMdfFft; ++i) {
+            int rev = 0;
+            for (int b = 0; b < 8; ++b) {
+                rev = (rev << 1) | ((i >> b) & 1);
+            }
+            mdfBitRev[static_cast<size_t>(i)] = static_cast<uint8_t>(rev);
+        }
+        for (int k = 0; k < kMdfBlock; ++k) {
+            const double ang = -kTwoPi * static_cast<double>(k) / static_cast<double>(kMdfFft);
+            mdfTwidCos[static_cast<size_t>(k)] = static_cast<float>(std::cos(ang));
+            mdfTwidSin[static_cast<size_t>(k)] = static_cast<float>(std::sin(ang));
+        }
+    }
+
+    void resetMdfState() {
+        mdfXRe.fill(0.0f);
+        mdfXIm.fill(0.0f);
+        mdfWRe.fill(0.0f);
+        mdfWIm.fill(0.0f);
+        mdfPow.fill(8.0e-3f);
+        mdfPartRms.fill(0.0f);
+        mdfWindowRefRms = 0.0f;
+        mdfOutBuf.fill(0.0f);
+        mdfErrBuf.fill(0.0f);
+        mdfPos = 0;
+        mdfHead = 0;
+        mdfConstrainIdx = 0;
+        mdfPrimed = false;
+    }
+
+    inline void scaleMdfWeights(float g) {
+        for (size_t i = 0; i < mdfWRe.size(); ++i) {
+            mdfWRe[i] *= g;
+            mdfWIm[i] *= g;
+        }
+        for (float& v : mdfOutBuf) v *= g;
+    }
+
+    inline void fft256(float* re, float* im, bool inverse) const {
+        for (int i = 0; i < kMdfFft; ++i) {
+            const int j = static_cast<int>(mdfBitRev[static_cast<size_t>(i)]);
+            if (i < j) {
+                std::swap(re[i], re[j]);
+                std::swap(im[i], im[j]);
+            }
+        }
+        const float sign = inverse ? -1.0f : 1.0f;
+        for (int half = 1, step = kMdfBlock; half < kMdfFft; half <<= 1, step >>= 1) {
+            const int len = half << 1;
+            for (int base = 0; base < kMdfFft; base += len) {
+                for (int k = 0, tw = 0; k < half; ++k, tw += step) {
+                    const float wr = mdfTwidCos[static_cast<size_t>(tw)];
+                    const float wi = sign * mdfTwidSin[static_cast<size_t>(tw)];
+                    const int i0 = base + k;
+                    const int i1 = i0 + half;
+                    const float tr = wr * re[i1] - wi * im[i1];
+                    const float ti = wr * im[i1] + wi * re[i1];
+                    re[i1] = re[i0] - tr;
+                    im[i1] = im[i0] - ti;
+                    re[i0] += tr;
+                    im[i0] += ti;
+                }
+            }
+        }
+        if (inverse) {
+            constexpr float kInvN = 1.0f / static_cast<float>(kMdfFft);
+            for (int i = 0; i < kMdfFft; ++i) {
+                re[i] *= kInvN;
+                im[i] *= kInvN;
+            }
+        }
+    }
+
+    /**
+     * SpeexDSP-style Zero-Latency Partitioned Overlap-Save Frequency-Domain Room Canceller (`+74..+280 ms`).
+     * Because Stage A+B already cover `0..74 ms` sample-by-sample, all 128 delayed reference samples for the
+     * upcoming 128-tick decimated frame are already written in `tailRefRingM`, yielding 0.0 ms latency!
+     */
+    void stepMdfBlock(int tailBase0, int unreadAhead, bool canAdapt) {
+        const int K = activeMdfParts;
+        float re[kMdfFft];
+        float im[kMdfFft];
+
+        // 1. Adapt frequency-domain partitions W_p[k] using completed frame error `mdfErrBuf[0..127]`
+        if (mdfPrimed && canAdapt) {
+            for (int i = 0; i < kMdfBlock; ++i) {
+                re[i] = 0.0f;
+                im[i] = 0.0f;
+                re[kMdfBlock + i] = mdfErrBuf[static_cast<size_t>(i)];
+                im[kMdfBlock + i] = 0.0f;
+            }
+            fft256(re, im, false);
+
+            // Normalized Overlap-Save MDF step (2.0 * mu, mu = 0.22 -> 0.44 numerator, unconditionally stable for any K)
+            constexpr float kTwoMu = 0.44f;
+            constexpr float kMdfLeak = 0.9992f;
+            constexpr float kMdfReg = 8.0e-3f;
+            for (int p = 0; p < K; ++p) {
+                const float distTapScale = std::max(0.35f, 1.0f - 0.03f * static_cast<float>(p));
+                const float muNum = kTwoMu * distTapScale;
+                const int xSlot = (mdfHead - p + kMaxMdfParts) % kMaxMdfParts;
+                const size_t xOff = static_cast<size_t>(xSlot * kMdfBins);
+                const size_t wOff = static_cast<size_t>(p * kMdfBins);
+                for (int k = 0; k < kMdfBins; ++k) {
+                    const float step = muNum / (mdfPow[static_cast<size_t>(k)] + kMdfReg);
+                    const float er = re[k];
+                    const float ei = im[k];
+                    const float xr = mdfXRe[xOff + static_cast<size_t>(k)];
+                    const float xi = mdfXIm[xOff + static_cast<size_t>(k)];
+                    // E[k] * conj(X_p[k]) = (er + j*ei)*(xr - j*xi)
+                    const float gr = er * xr + ei * xi;
+                    const float gi = ei * xr - er * xi;
+                    float wr = kMdfLeak * mdfWRe[wOff + static_cast<size_t>(k)] + step * gr;
+                    float wi = kMdfLeak * mdfWIm[wOff + static_cast<size_t>(k)] + step * gi;
+                    if (std::abs(wr) < 1e-18f) wr = 0.0f;
+                    if (std::abs(wi) < 1e-18f) wi = 0.0f;
+                    mdfWRe[wOff + static_cast<size_t>(k)] = wr;
+                    mdfWIm[wOff + static_cast<size_t>(k)] = wi;
+                }
+            }
+
+            // Round-robin SpeexDSP WOLA half-window constraint (zeros wrap-around taps [128..255] 1 partition/block!)
+            const int cp = mdfConstrainIdx % K;
+            mdfConstrainIdx = (cp + 1) % K;
+            const size_t cwOff = static_cast<size_t>(cp * kMdfBins);
+            re[0] = mdfWRe[cwOff];
+            im[0] = 0.0f;
+            re[kMdfBlock] = mdfWRe[cwOff + kMdfBlock];
+            im[kMdfBlock] = 0.0f;
+            for (int k = 1; k < kMdfBlock; ++k) {
+                const float wr = mdfWRe[cwOff + static_cast<size_t>(k)];
+                const float wi = mdfWIm[cwOff + static_cast<size_t>(k)];
+                re[k] = wr;
+                im[k] = wi;
+                re[kMdfFft - k] = wr;
+                im[kMdfFft - k] = -wi;
+            }
+            fft256(re, im, true);
+            for (int i = 0; i < kMdfBlock; ++i) {
+                re[i] = std::clamp(re[i], -1.20f, 1.20f);
+                im[i] = 0.0f;
+                re[kMdfBlock + i] = 0.0f;
+                im[kMdfBlock + i] = 0.0f;
+            }
+            fft256(re, im, false);
+            for (int k = 0; k < kMdfBins; ++k) {
+                mdfWRe[cwOff + static_cast<size_t>(k)] = re[k];
+                mdfWIm[cwOff + static_cast<size_t>(k)] = (k == 0 || k == kMdfBlock) ? 0.0f : im[k];
+            }
+        }
+
+        // 2. Push new 256-sample Overlap-Save reference block starting right after Stage B (`D_mdf = tailLag + activeTailLen`)
+        const int dMdf = ((coarseDelay + activeFilterLen) >> 2) + activeTailLen;
+        const int unreadDec = (unreadAhead + 3) >> 2;
+        const int maxValidIdx = tailBase0 - unreadDec;
+        mdfHead = (mdfHead + 1) % kMaxMdfParts;
+        const size_t newOff = static_cast<size_t>(mdfHead * kMdfBins);
+        float blkSq = 0.0f;
+        for (int m = 0; m < kMdfFft; ++m) {
+            const int absIdx = tailBase0 - dMdf - kMdfBlock + m;
+            const float sv = (absIdx <= maxValidIdx) ? tailRefRingM[static_cast<size_t>(absIdx & kTailRingMask)] : 0.0f;
+            re[m] = sv;
+            im[m] = 0.0f;
+            if (m >= kMdfBlock) blkSq += sv * sv;
+        }
+        mdfPartRms[static_cast<size_t>(mdfHead)] = std::sqrt(blkSq * (1.0f / static_cast<float>(kMdfBlock)));
+        float winMax = 0.0f;
+        for (int p = 0; p < K; ++p) {
+            const int xSlot = (mdfHead - p + kMaxMdfParts) % kMaxMdfParts;
+            const float decayW = std::max(0.28f, 1.0f - 0.038f * static_cast<float>(p));
+            winMax = std::max(winMax, mdfPartRms[static_cast<size_t>(xSlot)] * decayW);
+        }
+        mdfWindowRefRms = winMax;
+        fft256(re, im, false);
+        for (int k = 0; k < kMdfBins; ++k) {
+            mdfXRe[newOff + static_cast<size_t>(k)] = re[k];
+            mdfXIm[newOff + static_cast<size_t>(k)] = im[k];
+        }
+
+        // 3. Update per-bin power spectrum P[k] & accumulate Y[k] = sum_p W_p[k] * X_{m-p}[k]
+        for (int k = 0; k < kMdfBins; ++k) {
+            float pSum = 0.0f;
+            float yr = 0.0f;
+            float yi = 0.0f;
+            for (int p = 0; p < K; ++p) {
+                const int xSlot = (mdfHead - p + kMaxMdfParts) % kMaxMdfParts;
+                const size_t xOff = static_cast<size_t>(xSlot * kMdfBins) + static_cast<size_t>(k);
+                const size_t wOff = static_cast<size_t>(p * kMdfBins) + static_cast<size_t>(k);
+                const float xr = mdfXRe[xOff];
+                const float xi = mdfXIm[xOff];
+                const float wr = mdfWRe[wOff];
+                const float wi = mdfWIm[wOff];
+                pSum += xr * xr + xi * xi;
+                yr += wr * xr - wi * xi;
+                yi += wr * xi + wi * xr;
+            }
+            mdfPow[static_cast<size_t>(k)] = 0.82f * mdfPow[static_cast<size_t>(k)] + 0.18f * pSum;
+            re[k] = yr;
+            im[k] = (k == 0 || k == kMdfBlock) ? 0.0f : yi;
+        }
+        for (int k = 1; k < kMdfBlock; ++k) {
+            re[kMdfFft - k] = re[k];
+            im[kMdfFft - k] = -im[k];
+        }
+        fft256(re, im, true);
+        for (int r = 0; r < kMdfBlock; ++r) {
+            mdfOutBuf[static_cast<size_t>(r)] = delayLocked ? std::clamp(re[kMdfBlock + r], -2.5f, 2.5f) : 0.0f;
+        }
+        mdfPrimed = delayLocked;
     }
 
     /**
@@ -743,7 +1005,16 @@ private:
              (bestFineWNcc >= 0.60f && bestFineENcc >= 0.88f)) &&
             (bestFineWNcc >= revWNcc) &&
             (bestFineENcc >= revENcc);
-        if (!causalDominant && !strongWaveCausal && !tonalFeedbackLock) {
+        // Clause (d): Multi-tap reverberant + nonlinear-clipped speaker rooms (e.g. 55-80ms decay + laptop THD),
+        // where energy spread across reflections lowers single-tap wNcc (~0.28..0.50) while causal envelope
+        // correlation stays strong and strictly leads reverse lags!
+        const bool reverberantEnvCausal =
+            (bestFineENcc >= (delayLocked ? 0.48f : 0.58f)) &&
+            (bestFineWNcc >= (delayLocked ? 0.22f : 0.28f)) &&
+            (bestFineJoint >= (delayLocked ? 0.38f : 0.45f)) &&
+            (bestFineWNcc > revWNcc + (delayLocked ? 0.00f : 0.02f)) &&
+            (bestFineENcc > revENcc + (delayLocked ? 0.01f : 0.04f));
+        if (!causalDominant && !strongWaveCausal && !tonalFeedbackLock && !reverberantEnvCausal) {
             if (!delayLocked) {
                 pendingLagSamples = -1;
                 pendingLagStreak = 0;
@@ -753,11 +1024,11 @@ private:
 
         const int targetDelay = std::clamp(bestLagDec * kDecimFactor - activePreCursor, 0, maxDelaySamples);
         if (!delayLocked) {
-            // Require 2 consistent ticks (~5.3 ms apart, within 1.0 ms) for moderate causal locks so random
-            // single-frame Clean-DI coincidences (which jump lags tick-to-tick) are rejected 100%, while
-            // high-coherence closed-loop tonal feedback (fW>=0.74 & fE>=0.72 & causal) locks immediately!
+            // Require >=2 consistent ticks (3 for reverberant-only lock) within 1.0 ms EVEN on tonalFeedbackLock
+            // so random single-tick Clean-DI unison coincidences are rejected 100%!
+            const int reqInitStreak = (causalDominant || strongWaveCausal || tonalFeedbackLock) ? 2 : 3;
             const bool consistent = (pendingLagSamples >= 0 && std::abs(targetDelay - pendingLagSamples) <= 48);
-            if (tonalFeedbackLock || (consistent && ++pendingLagStreak >= 2)) {
+            if (consistent && ++pendingLagStreak >= reqInitStreak) {
                 const int delta = targetDelay - coarseDelay;
                 shiftWeights(delta);
                 coarseDelay = targetDelay;
@@ -769,10 +1040,15 @@ private:
                 pendingLagSamples = targetDelay;
                 pendingLagStreak = 1;
             }
-        } else if (std::abs(targetDelay - coarseDelay) >= 24) {
-            if (pendingLagSamples >= 0 && std::abs(targetDelay - pendingLagSamples) <= 24) {
+        } else if (std::abs(targetDelay - coarseDelay) >= kDecimFactor) {
+            // Supports both fast acoustic path jumps (>=24 samples, 5 ticks) AND smooth 1-bin (8-sample = 0.17ms)
+            // crystal clock-drift tracking across separate USB-mic + built-in speaker devices (8 ticks)!
+            const bool bigJump = (std::abs(targetDelay - coarseDelay) >= 24);
+            const int tol = bigJump ? 24 : kDecimFactor;
+            const int reqStreak = bigJump ? 5 : 8;
+            if (pendingLagSamples >= 0 && std::abs(targetDelay - pendingLagSamples) <= tol) {
                 ++pendingLagStreak;
-                if (pendingLagStreak >= 5) {
+                if (pendingLagStreak >= reqStreak) {
                     const int delta = targetDelay - coarseDelay;
                     shiftWeights(delta);
                     coarseDelay = targetDelay;
@@ -852,11 +1128,30 @@ private:
             xWindowEnergyS = std::max(0.0f, xWindowEnergyS + newS * newS - oldS * oldS);
         }
 
+        // Stage 3b-NL: 3-Basis Orthogonal Hammerstein Nonlinear Speaker Transducer Cancellation (odd 3f0 + even 2f0)
+        const int nllen = activeNlLen;
+        const int nlPre = std::min(activePreCursor, nllen / 3);
+        const int nlMasked = std::max(0, unreadAhead - coarseDelay - (activePreCursor - nlPre));
+        const int validNlLen = std::clamp(nllen - nlMasked, 0, nllen);
+        const int nlStartIdx = (virtualRefBase - coarseDelay - (activePreCursor - nlPre) - (nllen - 1)) & kRingMask;
+        const float* xOdd  = refRingOdd.data() + nlStartIdx;
+        const float* xEven = refRingEven.data() + nlStartIdx;
+        float yNonlin = 0.0f;
+        float nlEnergy = 2.5e-4f;
+        if (delayLocked && validNlLen > 0) {
+            for (int j = 0; j < validNlLen; ++j) {
+                const float bo = xOdd[j];
+                const float be = xEven[j];
+                yNonlin += wNlOdd[static_cast<size_t>(j)] * bo + wNlEven[static_cast<size_t>(j)] * be;
+                nlEnergy += bo * bo + be * be;
+            }
+        }
+
         // Stage 3b: Phase-Locked 4x-Decimated Mid/Side Room Reflection Tail (+6 ms .. +74 ms @ ALL SRs!)
         const int tailSubPhase = virtualRefBase & (kTailDecim - 1);
         const float fracTail = static_cast<float>(tailSubPhase) * (1.0f / static_cast<float>(kTailDecim));
         const float yTail = prevTailPred + fracTail * (lastTailPred - prevTailPred);
-        const float yEcho = yDirect + yTail;
+        const float yEcho = yDirect + yNonlin + yTail;
         const float errLinear = micHp - yEcho;
 
         // Track fast, slow & 220 ms acoustic room-reverb envelopes!
@@ -897,7 +1192,7 @@ private:
 
         const float totalWinE     = xWindowEnergyM + xWindowEnergyS;
         const float refWinRms     = std::sqrt(totalWinE / static_cast<float>(flen));
-        const float refRoomRms    = std::sqrt(refRoomSq);
+        const float refRoomRms    = std::max(std::sqrt(refRoomSq), delayLocked ? (mdfWindowRefRms * 0.52f) : 0.0f);
         const float refDelFastRms = std::max({std::sqrt(refDelFastSq), refWinRms, refRoomRms * 0.82f});
         const float micFastRms    = std::sqrt(micFastSq);
         const float micSlowRms    = std::sqrt(micSlowSq);
@@ -981,9 +1276,10 @@ private:
                             wRevS[static_cast<size_t>(j)] = std::clamp(wRevS[static_cast<size_t>(j)] * gScale, -4.0f, 4.0f);
                         }
                         for (int j = 0; j < activeTailLen; ++j) {
-                            wTailM[static_cast<size_t>(j)] = std::clamp(wTailM[static_cast<size_t>(j)] * gScale, -0.45f, 0.45f);
-                            wTailS[static_cast<size_t>(j)] = std::clamp(wTailS[static_cast<size_t>(j)] * gScale, -0.45f, 0.45f);
+                            wTailM[static_cast<size_t>(j)] = std::clamp(wTailM[static_cast<size_t>(j)] * gScale, -1.80f, 1.80f);
+                            wTailS[static_cast<size_t>(j)] = std::clamp(wTailS[static_cast<size_t>(j)] * gScale, -1.80f, 1.80f);
                         }
+                        scaleMdfWeights(gScale);
                         estCoupling = std::clamp(estCoupling * gScale, 0.02f, 4.0f);
                     } else {
                         const float denomRef = std::max(refWinRms, refRoomRms * 0.85f) + 1e-6f;
@@ -1006,7 +1302,7 @@ private:
 
         // Update learned speaker-to-mic acoustic coupling after delay lock & verified echo cancellation
         if (delayLocked && refActive && !dtdActive &&
-            errSlowSq < 0.62f * micSlowSq && echoSlowSq > 0.18f * micSlowSq) {
+            errSlowSq < 0.78f * micSlowSq && echoSlowSq > 0.14f * micSlowSq) {
             const float denomRef = std::max(refWinRms, refRoomRms * 0.85f) + 1e-6f;
             const float instCoupling = std::clamp(micSlowRms / denomRef, 0.015f, 4.0f);
             if (!couplingLearned) {
@@ -1035,6 +1331,18 @@ private:
                 wRevM[static_cast<size_t>(j)] = wm;
                 wRevS[static_cast<size_t>(j)] = ws;
             }
+            if (validNlLen > 0) {
+                const float stepNl = (muM * 0.40f * errLinear) / (nlEnergy + 0.12f * xWindowEnergyM + 3.0e-4f);
+                constexpr float kNlLeak = 0.99988f;
+                for (int j = 0; j < validNlLen; ++j) {
+                    float wo = std::clamp(kNlLeak * wNlOdd[static_cast<size_t>(j)] + stepNl * xOdd[j], -2.5f, 2.5f);
+                    float we = std::clamp(kNlLeak * wNlEven[static_cast<size_t>(j)] + stepNl * xEven[j], -2.5f, 2.5f);
+                    if (std::abs(wo) < 1e-18f) wo = 0.0f;
+                    if (std::abs(we) < 1e-18f) we = 0.0f;
+                    wNlOdd[static_cast<size_t>(j)] = wo;
+                    wNlEven[static_cast<size_t>(j)] = we;
+                }
+            }
         }
 
         // Stage 3d: Anti-Aliased Phase-Locked 4x-Decimated Mid/Side Room Tail NLMS!
@@ -1048,19 +1356,27 @@ private:
             const float* txM   = tailRefRingM.data() + tStart;
             const float* txS   = tailRefRingS.data() + tStart;
 
-            if (delayLocked && refActive && !dtdActive && !nlmsSoftFreeze && (coarseDelay + flen) > unreadAhead) {
+            const bool canAdaptTail = delayLocked && refActive && !dtdActive && !nlmsSoftFreeze && (coarseDelay + flen) > unreadAhead;
+            const bool canAdaptMdf  = delayLocked && (refActive || mdfWindowRefRms > 1.2e-3f) && !dtdActive && (coarseDelay + flen) > unreadAhead;
+            mdfErrBuf[static_cast<size_t>(mdfPos)] = tailErrAa2;
+            if (++mdfPos >= kMdfBlock) {
+                mdfPos = 0;
+                stepMdfBlock(tailBase, unreadAhead, canAdaptMdf);
+            }
+
+            if (canAdaptTail) {
                 float tailEM = 6.0e-4f;
                 float tailES = 6.0e-4f;
                 for (int j = 0; j < tlen; ++j) {
                     tailEM += txM[j] * txM[j];
                     tailES += txS[j] * txS[j];
                 }
-                const float tStepM = (0.09f * tailErrAa2) / (tailEM + 0.20f * tailES);
-                const float tStepS = (0.07f * tailErrAa2) / (tailES + 0.35f * tailEM);
+                const float tStepM = (0.13f * tailErrAa2) / (tailEM + 0.20f * tailES);
+                const float tStepS = (0.10f * tailErrAa2) / (tailES + 0.35f * tailEM);
                 const float tLeak = wLeakTail;
                 for (int j = 0; j < tlen; ++j) {
-                    float wm = std::clamp(tLeak * wTailM[static_cast<size_t>(j)] + tStepM * txM[j], -0.45f, 0.45f);
-                    float ws = std::clamp(tLeak * wTailS[static_cast<size_t>(j)] + tStepS * txS[j], -0.45f, 0.45f);
+                    float wm = std::clamp(tLeak * wTailM[static_cast<size_t>(j)] + tStepM * txM[j], -1.80f, 1.80f);
+                    float ws = std::clamp(tLeak * wTailS[static_cast<size_t>(j)] + tStepS * txS[j], -1.80f, 1.80f);
                     if (std::abs(wm) < 1e-18f) wm = 0.0f;
                     if (std::abs(ws) < 1e-18f) ws = 0.0f;
                     wTailM[static_cast<size_t>(j)] = wm;
@@ -1074,8 +1390,9 @@ private:
                 for (int j = 0; j < tlen; ++j) {
                     nxtTail += wTailM[static_cast<size_t>(j)] * txM[j] + wTailS[static_cast<size_t>(j)] * txS[j];
                 }
+                nxtTail += mdfOutBuf[static_cast<size_t>(mdfPos)];
             }
-            lastTailPred = std::clamp(nxtTail, -2.0f, 2.0f);
+            lastTailPred = std::clamp(nxtTail, -3.5f, 3.5f);
         }
 
         // Divergence safety + Zero-Loss Clean DI: never apply 70 Hz HPF or subtraction unless speaker coupling is real!
@@ -1096,6 +1413,7 @@ private:
                     wTailM[static_cast<size_t>(j)] *= 0.35f;
                     wTailS[static_cast<size_t>(j)] *= 0.35f;
                 }
+                scaleMdfWeights(0.35f);
                 couplingLearned = false;
                 divGuardCtr = 0;
             }
@@ -1112,10 +1430,16 @@ private:
                                             : (delayLocked ? echoSlowRms : 0.0f);
 
         const float expectedEchoRms = std::max(echoSlowRms, couplingLearned ? (estCoupling * refRoomRms) : 0.0f);
-        const float residFloorRms   = (0.36f * aggressiveness) * expectedEchoRms + 1.2e-3f;
+        const float nlCouplingScale = couplingLearned ? std::clamp(estCoupling, 0.85f, 2.4f) : 1.0f;
+        const float residFloorRms   = (0.38f * aggressiveness * nlCouplingScale) * expectedEchoRms + 1.2e-3f;
         const bool provenAcoustic   = delayLocked && refActive &&
-                                      (couplingLearned || (errSlowSq < 0.65f * micSlowSq && echoSlowSq > 0.18f * micSlowSq));
-        likelyBleedOnly = provenAcoustic && !dtdActive && (errFastRms <= 1.20f * residFloorRms);
+                                      (couplingLearned || (errSlowSq < 0.78f * micSlowSq && echoSlowSq > 0.14f * micSlowSq));
+        likelyBleedOnly = provenAcoustic && !dtdActive && (errFastRms <= 1.28f * residFloorRms);
+        if (likelyBleedOnly) {
+            if (bleedOnlyHoldSamples < 1000000) ++bleedOnlyHoldSamples;
+        } else {
+            bleedOnlyHoldSamples = 0;
+        }
 
         // Exact-sum 4-band split on `outLin` and `yEcho`
         errLpState[0]  += bandAlpha[0] * (outLin - errLpState[0]);
@@ -1140,27 +1464,28 @@ private:
 
         static constexpr float kBandFloorScale[kNumBands] = {0.42f, 0.36f, 0.44f, 0.56f};
         static constexpr float kBandRoomShare[kNumBands]  = {0.26f, 0.30f, 0.24f, 0.20f};
-        const float minGain = std::max(0.018f, 1.0f - 1.08f * aggressiveness);
-        const float roomEchoSq = couplingLearned ? (estCoupling * estCoupling * refRoomSq) : 0.0f;
+        const float minGain = std::max(0.015f, 1.0f - 1.08f * aggressiveness);
+        const float roomEchoSq = couplingLearned ? (estCoupling * estCoupling * refRoomSq) : (echoSlowSq * 1.15f);
 
         float outS = 0.0f;
         float gainSum = 0.0f;
         for (int b = 0; b < kNumBands; ++b) {
+            const float yb2 = yb[b] * yb[b];
             errBandFastSq[static_cast<size_t>(b)]  += fastEnvAlpha * (eb[b] * eb[b] - errBandFastSq[static_cast<size_t>(b)]);
-            echoBandSlowSq[static_cast<size_t>(b)] += slowEnvAlpha * (yb[b] * yb[b] - echoBandSlowSq[static_cast<size_t>(b)]);
+            echoBandSlowSq[static_cast<size_t>(b)] += slowEnvAlpha * (yb2 - echoBandSlowSq[static_cast<size_t>(b)]);
+            const float bRoomAlpha = (yb2 > echoBandRoomSq[static_cast<size_t>(b)]) ? roomEnvAtt : roomEnvRel;
+            echoBandRoomSq[static_cast<size_t>(b)] += bRoomAlpha * (yb2 - echoBandRoomSq[static_cast<size_t>(b)]);
 
             float targetG = 1.0f;
-            // Subband Wiener RES runs continuously once acoustic coupling is proven (including across DTD hangover!):
-            //   - Active vocal/guitar bands have `eSq >> bandResidSq` -> Wiener gain auto-opens to ~0.98..1.00!
-            //   - The instant a sung note ends, nonlinear speaker harmonics collapse below `bandResidSq`
-            //     and are crushed immediately instead of leaking through 45 ms of DTD hangover!
             if (aggressiveness > 0.001f && provenAcoustic) {
                 // Nonlinear speaker distortion spills BOTH upward (2nd/3rd harmonics in bands 2-3)
-                // AND downward (quadratic f2-f1 intermodulation difference tones in band 0)!
-                const float nlSpillSq = (b == 0) ? (0.065f * echoSlowSq)
-                                                 : ((b >= 2) ? (0.050f * echoSlowSq) : (0.025f * echoSlowSq));
-                const float expBandSq = std::max(echoBandSlowSq[static_cast<size_t>(b)],
-                                                 roomEchoSq * kBandRoomShare[b]) + nlSpillSq;
+                // AND downward (quadratic f2-f1 intermodulation difference tones in band 0), scaling superlinearly at high coupling!
+                const float nlBoost = nlCouplingScale * nlCouplingScale;
+                const float nlSpillSq = ((b == 0) ? (0.065f * echoSlowSq)
+                                                  : ((b >= 2) ? (0.055f * echoSlowSq) : (0.028f * echoSlowSq))) * nlBoost;
+                const float expBandSq = std::max({echoBandSlowSq[static_cast<size_t>(b)],
+                                                  echoBandRoomSq[static_cast<size_t>(b)] * 0.72f,
+                                                  roomEchoSq * kBandRoomShare[b]}) + nlSpillSq;
                 const float bandResid = (kBandFloorScale[b] * aggressiveness) * std::sqrt(expBandSq) + 6.0e-4f;
                 const float bandResidSq = bandResid * bandResid;
                 const float eSq = errBandFastSq[static_cast<size_t>(b)];
@@ -1174,6 +1499,7 @@ private:
             gainSum += curG;
         }
         resGain = 0.25f * gainSum;
+        postResOutSq += slowEnvAlpha * (outS * outS - postResOutSq);
 
         // Telemetry: smoothed Echo Return Loss Enhancement (dB)
         if (delayLocked && refActive && !dtdActive && micSlowRms > 1e-4f) {
@@ -1202,19 +1528,25 @@ private:
     // Dynamic SR-scaled spans
     int activePreCursor{58};
     int activeFilterLen{288};
+    int activeNlLen{192};
     int activeTailLen{192};
     float tailAaAlpha{0.42f};
     float wLeakDirect{0.999990f};
     float wLeakTail{0.9995f};
 
-    // Mirrored Mid/Side reference ring buffers & monotonic sample clocks + Stage A direct NLMS
+    // Mirrored Mid/Side + 3-Basis Orthogonal Hammerstein Nonlinear reference ring buffers & Stage A NLMS
     std::array<float, 2 * kRingSize> refRingM{};
     std::array<float, 2 * kRingSize> refRingS{};
+    std::array<float, 2 * kRingSize> refRingOdd{};
+    std::array<float, 2 * kRingSize> refRingEven{};
+    float nlEvenDc{0.0f};
     int refWritePos{0};
     int64_t totalRefSamples{0};
     int64_t totalMicSamples{0};
     std::array<float, kMaxFilterLen> wRevM{};
     std::array<float, kMaxFilterLen> wRevS{};
+    std::array<float, kMaxNlFilterLen> wNlOdd{};
+    std::array<float, kMaxNlFilterLen> wNlEven{};
     float xWindowEnergyM{0.0f};
     float xWindowEnergyS{0.0f};
     uint32_t energyRefreshCtr{0};
@@ -1228,6 +1560,25 @@ private:
     float prevTailPred{0.0f};
     std::array<float, kMaxTailLen> wTailM{};
     std::array<float, kMaxTailLen> wTailS{};
+
+    // Stage C: Zero-Latency Partitioned Overlap-Save Frequency-Domain Room Canceller (MDF)
+    int activeMdfParts{16};
+    int mdfPos{0};
+    int mdfHead{0};
+    int mdfConstrainIdx{0};
+    bool mdfPrimed{false};
+    std::array<uint8_t, kMdfFft> mdfBitRev{};
+    std::array<float, kMdfBlock> mdfTwidCos{};
+    std::array<float, kMdfBlock> mdfTwidSin{};
+    std::array<float, kMaxMdfParts * kMdfBins> mdfXRe{};
+    std::array<float, kMaxMdfParts * kMdfBins> mdfXIm{};
+    std::array<float, kMaxMdfParts * kMdfBins> mdfWRe{};
+    std::array<float, kMaxMdfParts * kMdfBins> mdfWIm{};
+    std::array<float, kMdfBins> mdfPow{};
+    std::array<float, kMaxMdfParts> mdfPartRms{};
+    float mdfWindowRefRms{0.0f};
+    std::array<float, kMdfBlock> mdfOutBuf{};
+    std::array<float, kMdfBlock> mdfErrBuf{};
 
     // 8x-decimated whitened + envelope stereo coarse acoustic delay tracker (2..200 ms @ 44.1..96 kHz)
     std::array<float, kDecRingSize> decMicRing{};
@@ -1286,7 +1637,10 @@ private:
     std::array<float, kNumBands - 1> echoLpState{};
     std::array<float, kNumBands> errBandFastSq{};
     std::array<float, kNumBands> echoBandSlowSq{};
+    std::array<float, kNumBands> echoBandRoomSq{};
     std::array<float, kNumBands> bandResGain{1.0f, 1.0f, 1.0f, 1.0f};
+    float postResOutSq{0.0f};
+    int bleedOnlyHoldSamples{0};
 
     float estCoupling{0.0f};
     bool couplingLearned{false};

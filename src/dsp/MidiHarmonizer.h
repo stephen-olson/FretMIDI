@@ -93,9 +93,18 @@ public:
         for (auto& v : srcVoices) v = SrcVoice{};
         for (auto& row : srcRef) row.fill(0);
         for (auto& row : harmRef) row.fill(0);
+        chLastPitchWheel.fill(8192);
+        chLastPressure.fill(0);
+        chLastTimbre.fill(64);
+        lastVocalOctShift = 0;
         birthCounter = 0;
         reconcilePending = false;
     }
+
+    void setPitchBendRange(int semitones) {
+        bendRangeSemis = static_cast<float>(std::clamp(semitones, 1, 96));
+    }
+    int getPitchBendRange() const { return static_cast<int>(std::lround(bendRangeSemis)); }
 
     void setMode(Mode m) {
         if (m != mode) {
@@ -155,6 +164,15 @@ public:
 
     void setSendToMidiOut(bool enable) { sendToMidiOut = enable; }
     bool getSendToMidiOut() const { return sendToMidiOut; }
+
+    /** In Bass-Split mode, keep low E & A strings (0, 1) monophonic sub-bass without harmony mud. */
+    void setBassSplitSkipLowStrings(bool enable) {
+        if (enable != bassSplitSkipLow) {
+            bassSplitSkipLow = enable;
+            if (mode != Mode::Off) reconcilePending = true;
+        }
+    }
+    bool getBassSplitSkipLowStrings() const { return bassSplitSkipLow; }
 
     bool isActive() const {
         return (mode != Mode::Off) && (mode != Mode::Custom || customIntervals != 0u);
@@ -320,99 +338,121 @@ public:
     /** Compute exact harmony pitches for a single source MIDI note under current mode/key/scale/custom config. */
     int computeHarmonyPitches(int srcMidiNote, int* outPitches, int maxPitches) const {
         if (!outPitches || maxPitches <= 0 || mode == Mode::Off) return 0;
+        std::array<HarmSpec, MAX_HARMONY_PER_NOTE> specs{};
+        const int n = computeHarmonySpecs(srcMidiNote, specs.data(), std::min(maxPitches, MAX_HARMONY_PER_NOTE));
+        for (int k = 0; k < n; ++k) outPitches[k] = specs[static_cast<size_t>(k)].note;
+        return n;
+    }
+
+private:
+    struct HarmSpec {
+        int note{60};
+        int stepDeg7{0};
+        int octWrapOffset{0};
+    };
+
+    int computeHarmonySpecs(int srcMidiNote, HarmSpec* outSpecs, int maxSpecs) const {
+        if (!outSpecs || maxSpecs <= 0 || mode == Mode::Off) return 0;
+        const bool is7NoteScale = (getScaleDef(scale).len == 7);
 
         int n = 0;
-        auto tryAdd = [&](int candidate) {
-            if (n >= maxPitches || n >= MAX_HARMONY_PER_NOTE) return;
+        auto tryAddSpec = [&](int rawCandidate, int stepDeg7) {
+            if (n >= maxSpecs || n >= MAX_HARMONY_PER_NOTE) return;
+            int candidate = rawCandidate;
+            int octOff = 0;
             if (vocalRangeClamp) {
-                while (candidate > 81) candidate -= 12;  // keep choir warm below A5
-                while (candidate < 40) candidate += 12;  // keep choir clear above E2
+                // Hysteretic vocal choir register voice-leading (3-semitone deadband eliminates -10st cliffs near A5!)
+                int wrapped = candidate + lastVocalOctShift;
+                while (wrapped > 83) { wrapped -= 12; lastVocalOctShift -= 12; }
+                while (wrapped < 38) { wrapped += 12; lastVocalOctShift += 12; }
+                if (lastVocalOctShift < 0 && candidate <= 78) { wrapped += 12; lastVocalOctShift += 12; }
+                else if (lastVocalOctShift > 0 && candidate >= 43) { wrapped -= 12; lastVocalOctShift -= 12; }
+                octOff = wrapped - candidate;
+                candidate = wrapped;
             }
             if (candidate < 24 || candidate > 115) return;
             if (candidate == srcMidiNote) return;
             for (int k = 0; k < n; ++k) {
-                if (outPitches[k] == candidate) return;
+                if (outSpecs[k].note == candidate) return;
             }
-            outPitches[n++] = candidate;
+            outSpecs[n++] = {candidate, is7NoteScale ? stepDeg7 : 0, octOff};
         };
 
         switch (mode) {
             case Mode::Off:
                 break;
             case Mode::DiatonicThird:
-                tryAdd(diatonicInterval(srcMidiNote, 2, 3.5f));
+                tryAddSpec(diatonicInterval(srcMidiNote, 2, 3.5f), 2);
                 break;
             case Mode::DiatonicFifth:
-                tryAdd(diatonicInterval(srcMidiNote, 4, 7.0f));
+                tryAddSpec(diatonicInterval(srcMidiNote, 4, 7.0f), 4);
                 break;
             case Mode::OctaveHalo:
-                tryAdd(srcMidiNote + 12);
+                tryAddSpec(srcMidiNote + 12, 0);
                 break;
             case Mode::PowerFifth:
-                tryAdd(srcMidiNote + 7);
-                tryAdd(srcMidiNote + 12);
+                tryAddSpec(srcMidiNote + 7, 0);
+                tryAddSpec(srcMidiNote + 12, 0);
                 break;
             case Mode::ShimmerTriad:
-                tryAdd(diatonicInterval(srcMidiNote, 2, 3.5f));
-                tryAdd(diatonicInterval(srcMidiNote, 4, 7.0f));
+                tryAddSpec(diatonicInterval(srcMidiNote, 2, 3.5f), 2);
+                tryAddSpec(diatonicInterval(srcMidiNote, 4, 7.0f), 4);
                 break;
             case Mode::SigurOpen:
-                tryAdd(srcMidiNote - 12);
-                tryAdd(srcMidiNote + 7);
-                tryAdd(srcMidiNote + 12);
+                tryAddSpec(srcMidiNote - 12, 0);
+                tryAddSpec(srcMidiNote + 7, 0);
+                tryAddSpec(srcMidiNote + 12, 0);
                 break;
             case Mode::MkgeeDream:
-                tryAdd(diatonicInterval(srcMidiNote, 4, 7.0f));
-                tryAdd(diatonicInterval(srcMidiNote, 8, 14.0f));
+                tryAddSpec(diatonicInterval(srcMidiNote, 4, 7.0f), 4);
+                tryAddSpec(diatonicInterval(srcMidiNote, 8, 14.0f), 8);
                 break;
             case Mode::ChoirBelow:
-                tryAdd(diatonicInterval(srcMidiNote, -2, -3.5f));
-                tryAdd(diatonicInterval(srcMidiNote, -3, -5.0f));
-                tryAdd(srcMidiNote - 12);
+                tryAddSpec(diatonicInterval(srcMidiNote, -2, -3.5f), -2);
+                tryAddSpec(diatonicInterval(srcMidiNote, -3, -5.0f), -3);
+                tryAddSpec(srcMidiNote - 12, 0);
                 break;
             case Mode::CloseChoir:
-                tryAdd(diatonicInterval(srcMidiNote, -2, -3.5f));
-                tryAdd(diatonicInterval(srcMidiNote, -5, -8.5f));
-                tryAdd(diatonicInterval(srcMidiNote, 2, 3.5f));
+                tryAddSpec(diatonicInterval(srcMidiNote, -2, -3.5f), -2);
+                tryAddSpec(diatonicInterval(srcMidiNote, -5, -8.5f), -5);
+                tryAddSpec(diatonicInterval(srcMidiNote, 2, 3.5f), 2);
                 break;
             case Mode::Custom: {
                 if (customIntervals & IntervalSubOct) {
-                    tryAdd(srcMidiNote - 12);
+                    tryAddSpec(srcMidiNote - 12, 0);
                 }
                 if (customIntervals & IntervalSub6th) {
-                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, -5, -8.5f) : (srcMidiNote - 9));
+                    tryAddSpec(snapToScale ? diatonicInterval(srcMidiNote, -5, -8.5f) : (srcMidiNote - 9), snapToScale ? -5 : 0);
                 }
                 if (customIntervals & IntervalSub5th) {
-                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, -4, -7.0f) : (srcMidiNote - 7));
+                    tryAddSpec(snapToScale ? diatonicInterval(srcMidiNote, -4, -7.0f) : (srcMidiNote - 7), snapToScale ? -4 : 0);
                 }
                 if (customIntervals & IntervalSub4th) {
-                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, -3, -5.0f) : (srcMidiNote - 5));
+                    tryAddSpec(snapToScale ? diatonicInterval(srcMidiNote, -3, -5.0f) : (srcMidiNote - 5), snapToScale ? -3 : 0);
                 }
                 if (customIntervals & IntervalSub3rd) {
-                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, -2, -3.5f) : (srcMidiNote - 3));
+                    tryAddSpec(snapToScale ? diatonicInterval(srcMidiNote, -2, -3.5f) : (srcMidiNote - 3), snapToScale ? -2 : 0);
                 }
                 if (customIntervals & IntervalThird) {
-                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, 2, 3.5f) : (srcMidiNote + 3));
+                    tryAddSpec(snapToScale ? diatonicInterval(srcMidiNote, 2, 3.5f) : (srcMidiNote + 3), snapToScale ? 2 : 0);
                 }
                 if (customIntervals & IntervalFourth) {
-                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, 3, 5.0f) : (srcMidiNote + 5));
+                    tryAddSpec(snapToScale ? diatonicInterval(srcMidiNote, 3, 5.0f) : (srcMidiNote + 5), snapToScale ? 3 : 0);
                 }
                 if (customIntervals & IntervalFifth) {
-                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, 4, 7.0f) : (srcMidiNote + 7));
+                    tryAddSpec(snapToScale ? diatonicInterval(srcMidiNote, 4, 7.0f) : (srcMidiNote + 7), snapToScale ? 4 : 0);
                 }
                 if (customIntervals & IntervalOctUp) {
-                    tryAdd(srcMidiNote + 12);
+                    tryAddSpec(srcMidiNote + 12, 0);
                 }
                 if (customIntervals & IntervalNinth) {
-                    tryAdd(snapToScale ? diatonicInterval(srcMidiNote, 8, 14.0f) : (srcMidiNote + 14));
+                    tryAddSpec(snapToScale ? diatonicInterval(srcMidiNote, 8, 14.0f) : (srcMidiNote + 14), snapToScale ? 8 : 0);
                 }
                 break;
             }
         }
         return n;
     }
-
-private:
     struct ScaleDef {
         int len;
         int pcs[7];
@@ -505,8 +545,88 @@ private:
         int stringIndex{-1};
         int numHarm{0};
         std::array<int, MAX_HARMONY_PER_NOTE> harmNotes{};
+        std::array<int, MAX_HARMONY_PER_NOTE> harmChs{};
+        std::array<HarmSpec, MAX_HARMONY_PER_NOTE> harmSpecs{};
         uint64_t birthOrder{0};
     };
+
+    int totalActiveOnChannel(int ch) const {
+        const size_t cu = static_cast<size_t>(std::clamp(ch, 1, 16));
+        int tot = 0;
+        for (int n = 0; n < 128; ++n) {
+            tot += static_cast<int>(srcRef[cu][static_cast<size_t>(n)]) + static_cast<int>(harmRef[cu][static_cast<size_t>(n)]);
+        }
+        return tot;
+    }
+
+    int allocateHarmonyMpeChannel(int srcCh, int stepDeg7, const int* batchUsed, int nBatchUsed) const {
+        // Only allocate dedicated MPE member channels (Ch 9..16) when source arrives on MPE Ch 2..8
+        // and the harmony is a 7-note scale-degree interval whose bend slope differs from 1:1!
+        if (srcCh < 2 || srcCh > 8 || stepDeg7 == 0) return srcCh;
+        for (int c = 9; c <= 16; ++c) {
+            bool inBatch = false;
+            for (int b = 0; b < nBatchUsed; ++b) {
+                if (batchUsed[b] == c) { inBatch = true; break; }
+            }
+            if (!inBatch && totalActiveOnChannel(c) == 0) return c;
+        }
+        // Graceful fallback if all 8 MPE harmony channels (9..16) are saturated simultaneously
+        int bestC = 9;
+        int minLoad = 999999;
+        for (int c = 9; c <= 16; ++c) {
+            const int ld = totalActiveOnChannel(c);
+            if (ld < minLoad) { minLoad = ld; bestC = c; }
+        }
+        return bestC;
+    }
+
+    double pitchWheelToSemis(int pb) const {
+        const double norm = (pb >= 8192)
+            ? (static_cast<double>(pb - 8192) / 8191.0)
+            : (static_cast<double>(pb - 8192) / 8192.0);
+        return norm * static_cast<double>(bendRangeSemis);
+    }
+
+    int semisToPitchWheel(double semis) const {
+        const double norm = std::clamp(semis / std::max(1.0, static_cast<double>(bendRangeSemis)), -1.0, 1.0);
+        const int pb = (norm >= 0.0)
+            ? static_cast<int>(std::lround(8192.0 + norm * 8191.0))
+            : static_cast<int>(std::lround(8192.0 + norm * 8192.0));
+        return std::clamp(pb, 0, 16383);
+    }
+
+    double continuousDiatonicTarget(double contSrcMidi, const HarmSpec& sp) const {
+        const ScaleDef sd = getScaleDef(scale);
+        if (sd.len != 7 || sp.stepDeg7 == 0) {
+            return contSrcMidi + static_cast<double>(sp.note); // unused fallback
+        }
+        // Stack-allocated 7-note monotonic scale ladder spanning MIDI -12..140 (0 heap allocs!)
+        std::array<double, 84> ladder{};
+        int nL = 0;
+        for (int oct = -1; oct <= 10; ++oct) {
+            for (int d = 0; d < 7; ++d) {
+                ladder[static_cast<size_t>(nL++)] = static_cast<double>(oct * 12 + keyRoot + sd.pcs[d]);
+            }
+        }
+        auto it = std::upper_bound(ladder.begin(), ladder.begin() + nL, contSrcMidi);
+        const int idx1 = std::clamp(static_cast<int>(it - ladder.begin()), 1, nL - 1);
+        const int idx0 = idx1 - 1;
+        const double span = std::max(1e-6, ladder[static_cast<size_t>(idx1)] - ladder[static_cast<size_t>(idx0)]);
+        const double frac = std::clamp((contSrcMidi - ladder[static_cast<size_t>(idx0)]) / span, 0.0, 1.0);
+        const int h0 = std::clamp(idx0 + sp.stepDeg7, 0, nL - 1);
+        const int h1 = std::clamp(idx1 + sp.stepDeg7, 0, nL - 1);
+        return ladder[static_cast<size_t>(h0)] + frac * (ladder[static_cast<size_t>(h1)] - ladder[static_cast<size_t>(h0)])
+             + static_cast<double>(sp.octWrapOffset);
+    }
+
+    int computeMappedHarmonyPitchWheel(int srcNote, int srcPitchWheel, const HarmSpec& sp) const {
+        const double srcBend = pitchWheelToSemis(srcPitchWheel);
+        if (sp.stepDeg7 == 0 || getScaleDef(scale).len != 7) {
+            return srcPitchWheel;
+        }
+        const double contHarm = continuousDiatonicTarget(static_cast<double>(srcNote) + srcBend, sp);
+        return semisToPitchWheel(contHarm - static_cast<double>(sp.note));
+    }
 
     int harmonyVelocity(int srcVel) const {
         const float scaled = static_cast<float>(srcVel) * harmonyVelScale;
@@ -572,7 +692,14 @@ private:
     void closeSrcVoice(SrcVoice& v, float pullbackSec, int sampleOffset, EmitFn&& emit) {
         if (!v.active) return;
         for (int k = 0; k < v.numHarm; ++k) {
-            releaseNote(v.channel, v.harmNotes[static_cast<size_t>(k)], -1, pullbackSec, sampleOffset, false, emit);
+            const int hCh = (v.harmChs[static_cast<size_t>(k)] >= 1) ? v.harmChs[static_cast<size_t>(k)] : v.channel;
+            releaseNote(hCh, v.harmNotes[static_cast<size_t>(k)], -1, pullbackSec, sampleOffset, false, emit);
+            if (hCh != v.channel && totalActiveOnChannel(hCh) == 0 && chLastPitchWheel[static_cast<size_t>(hCh)] != 8192) {
+                chLastPitchWheel[static_cast<size_t>(hCh)] = 8192;
+                emit(MidiStateMachine::MidiEvent{
+                    MidiStateMachine::EventType::PitchBend, hCh, 8192, 0, -1, pullbackSec
+                }, sampleOffset, true);
+            }
         }
         releaseNote(v.channel, v.srcNote, v.stringIndex, pullbackSec, sampleOffset, true, emit);
         v = SrcVoice{};
@@ -583,36 +710,69 @@ private:
         for (auto& v : srcVoices) {
             if (!v.active) continue;
 
-            std::array<int, MAX_HARMONY_PER_NOTE> nextHarm{};
-            const int nextN = computeHarmonyPitches(v.srcNote, nextHarm.data(), MAX_HARMONY_PER_NOTE);
+            std::array<HarmSpec, MAX_HARMONY_PER_NOTE> nextSpecs{};
+            const bool skipLow = bassSplitSkipLow && (v.stringIndex == 0 || v.stringIndex == 1);
+            const int nextN = skipLow ? 0 : computeHarmonySpecs(v.srcNote, nextSpecs.data(), MAX_HARMONY_PER_NOTE);
 
             // 1. Release old harmonies that are no longer in the new voicing
             for (int k = 0; k < v.numHarm; ++k) {
                 const int oldP = v.harmNotes[static_cast<size_t>(k)];
+                const int oldCh = (v.harmChs[static_cast<size_t>(k)] >= 1) ? v.harmChs[static_cast<size_t>(k)] : v.channel;
                 bool keep = false;
                 for (int j = 0; j < nextN; ++j) {
-                    if (nextHarm[static_cast<size_t>(j)] == oldP) { keep = true; break; }
+                    if (nextSpecs[static_cast<size_t>(j)].note == oldP &&
+                        nextSpecs[static_cast<size_t>(j)].stepDeg7 == v.harmSpecs[static_cast<size_t>(k)].stepDeg7) {
+                        keep = true;
+                        break;
+                    }
                 }
                 if (!keep) {
-                    releaseNote(v.channel, oldP, -1, 0.0f, sampleOffset, false, emit);
+                    releaseNote(oldCh, oldP, -1, 0.0f, sampleOffset, false, emit);
+                    if (oldCh != v.channel && totalActiveOnChannel(oldCh) == 0 && chLastPitchWheel[static_cast<size_t>(oldCh)] != 8192) {
+                        chLastPitchWheel[static_cast<size_t>(oldCh)] = 8192;
+                        emit(MidiStateMachine::MidiEvent{
+                            MidiStateMachine::EventType::PitchBend, oldCh, 8192, 0, -1, 0.0f
+                        }, sampleOffset, true);
+                    }
                 }
             }
 
             // 2. Acquire new harmonies that weren't previously active on this source voice
             const int hVel = harmonyVelocity(v.srcVel);
+            std::array<int, MAX_HARMONY_PER_NOTE> nextNotes{};
+            std::array<int, MAX_HARMONY_PER_NOTE> nextChs{};
             for (int j = 0; j < nextN; ++j) {
-                const int newP = nextHarm[static_cast<size_t>(j)];
-                bool existed = false;
+                const auto& sp = nextSpecs[static_cast<size_t>(j)];
+                nextNotes[static_cast<size_t>(j)] = sp.note;
+                int existingCh = -1;
                 for (int k = 0; k < v.numHarm; ++k) {
-                    if (v.harmNotes[static_cast<size_t>(k)] == newP) { existed = true; break; }
+                    if (v.harmNotes[static_cast<size_t>(k)] == sp.note &&
+                        v.harmSpecs[static_cast<size_t>(k)].stepDeg7 == sp.stepDeg7) {
+                        existingCh = v.harmChs[static_cast<size_t>(k)];
+                        break;
+                    }
                 }
-                if (!existed) {
-                    acquireNote(v.channel, newP, hVel, -1, 0.0f, sampleOffset, false, emit);
+                if (existingCh >= 1) {
+                    nextChs[static_cast<size_t>(j)] = existingCh;
+                } else {
+                    const int hCh = allocateHarmonyMpeChannel(v.channel, sp.stepDeg7, nextChs.data(), j);
+                    nextChs[static_cast<size_t>(j)] = hCh;
+                    if (hCh != v.channel) {
+                        const int pbInit = computeMappedHarmonyPitchWheel(
+                            v.srcNote, chLastPitchWheel[static_cast<size_t>(v.channel)], sp);
+                        chLastPitchWheel[static_cast<size_t>(hCh)] = pbInit;
+                        emit(MidiStateMachine::MidiEvent{
+                            MidiStateMachine::EventType::PitchBend, hCh, pbInit, 0, -1, 0.0f
+                        }, sampleOffset, true);
+                    }
+                    acquireNote(hCh, sp.note, hVel, -1, 0.0f, sampleOffset, false, emit);
                 }
             }
 
             v.numHarm = nextN;
-            v.harmNotes = nextHarm;
+            v.harmNotes = nextNotes;
+            v.harmChs = nextChs;
+            v.harmSpecs = nextSpecs;
         }
     }
 
@@ -670,12 +830,39 @@ private:
                 // Emit original source note
                 acquireNote(ch, note, dst.srcVel, ev.stringIndex, ev.pullbackSec, sampleOffset, true, emit);
 
-                // Compute and emit harmonized notes on the SAME MPE channel (auto pitch-bend/pressure/slide sync!)
-                dst.numHarm = computeHarmonyPitches(note, dst.harmNotes.data(), MAX_HARMONY_PER_NOTE);
+                // Compute and emit harmonized notes: diatonic voices on MPE Ch 2..8 get dedicated MPE Ch 9..16
+                // so pedal-steel continuous scale-degree bends stay 100% in key!
+                const bool skipLow = bassSplitSkipLow && (ev.stringIndex == 0 || ev.stringIndex == 1);
+                dst.numHarm = skipLow ? 0 : computeHarmonySpecs(note, dst.harmSpecs.data(), MAX_HARMONY_PER_NOTE);
                 const int hVel = harmonyVelocity(dst.srcVel);
                 for (int k = 0; k < dst.numHarm; ++k) {
-                    acquireNote(ch, dst.harmNotes[static_cast<size_t>(k)], hVel, -1,
-                                ev.pullbackSec, sampleOffset, false, emit);
+                    const auto& sp = dst.harmSpecs[static_cast<size_t>(k)];
+                    dst.harmNotes[static_cast<size_t>(k)] = sp.note;
+                    const int hCh = allocateHarmonyMpeChannel(ch, sp.stepDeg7, dst.harmChs.data(), k);
+                    dst.harmChs[static_cast<size_t>(k)] = hCh;
+                    if (hCh != ch) {
+                        const int pbInit = computeMappedHarmonyPitchWheel(
+                            note, chLastPitchWheel[static_cast<size_t>(ch)], sp);
+                        chLastPitchWheel[static_cast<size_t>(hCh)] = pbInit;
+                        emit(MidiStateMachine::MidiEvent{
+                            MidiStateMachine::EventType::PitchBend, hCh, pbInit, 0, -1, ev.pullbackSec
+                        }, sampleOffset, true);
+                        const int timb = chLastTimbre[static_cast<size_t>(ch)];
+                        if (chLastTimbre[static_cast<size_t>(hCh)] != timb) {
+                            chLastTimbre[static_cast<size_t>(hCh)] = timb;
+                            emit(MidiStateMachine::MidiEvent{
+                                MidiStateMachine::EventType::TimbreCC74, hCh, 74, timb, -1, ev.pullbackSec
+                            }, sampleOffset, true);
+                        }
+                        const int pres = chLastPressure[static_cast<size_t>(ch)];
+                        if (chLastPressure[static_cast<size_t>(hCh)] != pres) {
+                            chLastPressure[static_cast<size_t>(hCh)] = pres;
+                            emit(MidiStateMachine::MidiEvent{
+                                MidiStateMachine::EventType::ChannelPressure, hCh, 0, pres, -1, ev.pullbackSec
+                            }, sampleOffset, true);
+                        }
+                    }
+                    acquireNote(hCh, sp.note, hVel, -1, ev.pullbackSec, sampleOffset, false, emit);
                 }
                 break;
             }
@@ -701,12 +888,67 @@ private:
                 break;
             }
 
-            case MidiStateMachine::EventType::PitchBend:
-            case MidiStateMachine::EventType::ChannelPressure:
-            case MidiStateMachine::EventType::TimbreCC74:
-                // MPE expression on source channel automatically drives BOTH original & harmonized notes!
+            case MidiStateMachine::EventType::PitchBend: {
+                const int pb = std::clamp(ev.note, 0, 16383);
+                chLastPitchWheel[static_cast<size_t>(ch)] = pb;
                 emit(ev, sampleOffset, false);
+                // Drive dedicated diatonic MPE harmony channels with continuous in-key scale-degree pitch-bend!
+                for (const auto& v : srcVoices) {
+                    if (!v.active || v.channel != ch) continue;
+                    for (int k = 0; k < v.numHarm; ++k) {
+                        const int hCh = v.harmChs[static_cast<size_t>(k)];
+                        if (hCh >= 1 && hCh != ch) {
+                            const int pbHarm = computeMappedHarmonyPitchWheel(
+                                v.srcNote, pb, v.harmSpecs[static_cast<size_t>(k)]);
+                            if (std::abs(pbHarm - chLastPitchWheel[static_cast<size_t>(hCh)]) >= 1) {
+                                chLastPitchWheel[static_cast<size_t>(hCh)] = pbHarm;
+                                emit(MidiStateMachine::MidiEvent{
+                                    MidiStateMachine::EventType::PitchBend, hCh, pbHarm, 0, -1, ev.pullbackSec
+                                }, sampleOffset, true);
+                            }
+                        }
+                    }
+                }
                 break;
+            }
+
+            case MidiStateMachine::EventType::ChannelPressure: {
+                const int pres = std::clamp(ev.value, 0, 127);
+                chLastPressure[static_cast<size_t>(ch)] = pres;
+                emit(ev, sampleOffset, false);
+                for (const auto& v : srcVoices) {
+                    if (!v.active || v.channel != ch) continue;
+                    for (int k = 0; k < v.numHarm; ++k) {
+                        const int hCh = v.harmChs[static_cast<size_t>(k)];
+                        if (hCh >= 1 && hCh != ch && chLastPressure[static_cast<size_t>(hCh)] != pres) {
+                            chLastPressure[static_cast<size_t>(hCh)] = pres;
+                            emit(MidiStateMachine::MidiEvent{
+                                MidiStateMachine::EventType::ChannelPressure, hCh, 0, pres, -1, ev.pullbackSec
+                            }, sampleOffset, true);
+                        }
+                    }
+                }
+                break;
+            }
+
+            case MidiStateMachine::EventType::TimbreCC74: {
+                const int timb = std::clamp(ev.value, 0, 127);
+                chLastTimbre[static_cast<size_t>(ch)] = timb;
+                emit(ev, sampleOffset, false);
+                for (const auto& v : srcVoices) {
+                    if (!v.active || v.channel != ch) continue;
+                    for (int k = 0; k < v.numHarm; ++k) {
+                        const int hCh = v.harmChs[static_cast<size_t>(k)];
+                        if (hCh >= 1 && hCh != ch && chLastTimbre[static_cast<size_t>(hCh)] != timb) {
+                            chLastTimbre[static_cast<size_t>(hCh)] = timb;
+                            emit(MidiStateMachine::MidiEvent{
+                                MidiStateMachine::EventType::TimbreCC74, hCh, 74, timb, -1, ev.pullbackSec
+                            }, sampleOffset, true);
+                        }
+                    }
+                }
+                break;
+            }
         }
     }
 
@@ -743,12 +985,18 @@ private:
     float harmonyVelScale{0.76f};
     bool sendToMidiOut{true};
     bool vocalRangeClamp{false};
+    bool bassSplitSkipLow{false};
+    float bendRangeSemis{48.0f};
+    mutable int lastVocalOctShift{0};
     bool reconcilePending{false};
 
     uint64_t birthCounter{0};
     std::array<SrcVoice, MAX_SRC_VOICES> srcVoices{};
     std::array<std::array<uint8_t, 128>, 17> srcRef{};
     std::array<std::array<uint8_t, 128>, 17> harmRef{};
+    std::array<int, 17> chLastPitchWheel{};
+    std::array<int, 17> chLastPressure{};
+    std::array<int, 17> chLastTimbre{};
 };
 
 }  // namespace fretmidi

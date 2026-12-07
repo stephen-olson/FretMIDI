@@ -124,11 +124,19 @@ int main(int argc, char** argv) {
     float studioVetoOverride = -1.0f;
     bool asyncTest = false;
     bool studioMode = false;
+    bool inlineAux = false;
+    float ensW0 = -1.0f, ensW1 = -1.0f, ensW2 = -1.0f;
 
     for (int i = 2; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--mono") monoMode = true;
         else if (arg == "--studio") studioMode = true;
+        else if (arg == "--inline-aux") inlineAux = true;
+        else if (arg == "--ens-weights" && i + 3 < argc) {
+            ensW0 = std::stof(argv[++i]);
+            ensW1 = std::stof(argv[++i]);
+            ensW2 = std::stof(argv[++i]);
+        }
         else if (arg == "--web-preset") webPreset = true;
         else if (arg == "--async-test") asyncTest = true;
         else if (arg == "--no-aux") useEmbeddedAux = false;
@@ -172,6 +180,9 @@ int main(int argc, char** argv) {
     }
 
     GuitarMidiEngine engine;
+    if (inlineAux) {
+        engine.setParallelEnsemble(false);
+    }
     auto loadBin = [](const std::string& p, std::vector<uint8_t>& out) -> bool {
         std::ifstream wf(p, std::ios::binary | std::ios::ate);
         if (!wf) return false;
@@ -210,6 +221,12 @@ int main(int argc, char** argv) {
         if (!loadBin(aux1Path, wb) || !engine.loadAuxBrain(1, wb.data(), wb.size(), aux1W)) {
             std::cerr << "Failed to load aux1 weights: " << aux1Path << "\n"; return 1;
         }
+    }
+    if (ensW0 >= 0.0f) {
+        engine.setEnsembleWeights(ensW0, ensW1, ensW2);
+    }
+    if (inlineAux) {
+        engine.setParallelEnsemble(false);
     }
 
     constexpr int kBlockSize = 128;

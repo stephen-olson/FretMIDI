@@ -8,6 +8,7 @@
 struct EditorialTheme {
     bool dark{false};
 
+    // Chassis & Console Surfaces (Warm Alabaster default / Carbon Dark alternate)
     juce::Colour bg;
     juce::Colour bay;
     juce::Colour panel;
@@ -18,6 +19,15 @@ struct EditorialTheme {
     juce::Colour grid;
     juce::Colour gridLight;
 
+    // Stage, Scope & Meter Paper/Carbon Surfaces
+    juce::Colour oledBg;
+    juce::Colour oledWell;
+    juce::Colour oledBorder;
+    juce::Colour oledGrid;
+    juce::Colour oledInk;
+    juce::Colour oledMuted;
+
+    // Restrained 2-Accent Palette (Persimmon + Deep Pine)
     juce::Colour sage;
     juce::Colour sageWash;
     juce::Colour cobalt;
@@ -52,6 +62,7 @@ public:
     void drawComboBox(juce::Graphics& g, int width, int height, bool isButtonDown,
                       int buttonX, int buttonY, int buttonW, int buttonH,
                       juce::ComboBox& box) override;
+    void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override;
 
     void drawPopupMenuBackground(juce::Graphics& g, int width, int height) override;
     void drawPopupMenuItem(juce::Graphics& g, const juce::Rectangle<int>& area,
@@ -80,86 +91,50 @@ private:
     EditorialTheme theme;
 };
 
-// Minimalist circular 1px ink hairline rotary dial with serif center readout
-class HairlineRotaryDial : public juce::Slider {
+// Minimalist Precision Line Slider (Levels & 2-Column Effects Bank)
+class StudioRibbonFader : public juce::Slider {
 public:
-    HairlineRotaryDial(const EditorialTheme& themeRef,
-                       juce::Colour EditorialTheme::* accentMember,
-                       std::function<juce::String(double)> formatter);
-
-    void paint(juce::Graphics& g) override;
-    void setShowTicks(bool show) { showTicks = show; repaint(); }
-
-private:
-    const EditorialTheme& theme;
-    juce::Colour EditorialTheme::* accentField;
-    std::function<juce::String(double)> valueFmt;
-    bool showTicks{true};
-};
-
-// Interactive 2D XY square generative graphic-art FX pad bound directly to APVTS (100% still at rest)
-class GraphicArtPad : public juce::Slider {
-public:
-    enum class ArtKind {
-        Warp,
-        Filter,
-        Shimmer,
-        Drive,
-        Delay,
-        Reverb
-    };
-
-    GraphicArtPad(const EditorialTheme& themeRef,
-                  ArtKind kind,
-                  const juce::String& titleText,
-                  std::function<juce::String(double)> formatter);
+    StudioRibbonFader(const EditorialTheme& themeRef,
+                      const juce::String& labelTitle,
+                      juce::Colour EditorialTheme::* accentMember,
+                      std::function<juce::String(double)> formatter,
+                      bool bipolarCenter = false,
+                      double bipolarZeroVal = 0.0,
+                      bool bypassAtMax = false);
 
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
-    void mouseDoubleClick(const juce::MouseEvent& e) override;
-
-    std::function<void(float)> onSecondaryChanged;
-    std::function<void()> onSecondaryGestureStart;
-    std::function<void()> onSecondaryGestureEnd;
-    bool isPrimaryX() const {
-        return artKind == ArtKind::Warp || artKind == ArtKind::Filter;
-    }
-    void setSecondaryNorm(float v) {
-        const float c = std::clamp(v, 0.0f, 1.0f);
-        if (isPrimaryX()) yNorm = c;
-        else xNorm = c;
-        repaint();
-    }
-    float getSecondaryNorm() const { return isPrimaryX() ? yNorm : xNorm; }
-    void setSecondaryDefault(float v) { secondaryDefault = std::clamp(v, 0.0f, 1.0f); }
 
 private:
-    juce::Rectangle<float> getArtRect() const;
-    void applyPointerToValue(const juce::MouseEvent& e);
-    void syncXYFromParamIfExternal(float norm);
+    juce::Rectangle<float> getTrackBounds() const;
+    void applyMouseX(float mx);
 
     const EditorialTheme& theme;
-    ArtKind artKind;
-    juce::String labelText;
+    juce::String titleText;
+    juce::Colour EditorialTheme::* accentField;
     std::function<juce::String(double)> valueFmt;
-    float xNorm{0.5f};
-    float yNorm{0.5f};
-    float secondaryDefault{0.5f};
-    float lastSetNorm{-1.0f};
-    bool hasUserXY{false};
-    bool draggingPad{false};
+    bool isBipolar{false};
+    double zeroVal{0.0};
+    bool maxIsBypass{false};
+    bool draggingTrack{false};
 };
 
-// Crisp 1px hairline header preset selector: [ <-   still water   -> ]
+// Minimalist Architectural Patch Bar: [ < | 01 Tape Deck | > ] + Saved User Patches (U1..U8)
 class PresetBarComponent : public juce::Component, public juce::SettableTooltipClient {
 public:
     PresetBarComponent(const EditorialTheme& themeRef,
-                       std::function<void(int)> onSelectPreset);
+                       FretMIDIProcessor& procRef,
+                       std::function<void(int)> onSelectPreset,
+                       std::function<void(int)> onSelectUserPreset,
+                       std::function<void()> onSaveUserPreset,
+                       std::function<void(int)> onDeleteUserPreset);
 
     void setPresetIndex(int idx);
     int getPresetIndex() const { return currentIdx; }
+    void setActiveUserIndex(int userIdx);
+    int getActiveUserIndex() const { return activeUserIdx; }
     void setDirty(bool dirty);
     void setOverrideLabel(const juce::String& lbl);
 
@@ -170,14 +145,19 @@ public:
 
 private:
     const EditorialTheme& theme;
+    FretMIDIProcessor& proc;
     std::function<void(int)> onSelect;
+    std::function<void(int)> onSelectUser;
+    std::function<void()> onSaveUser;
+    std::function<void(int)> onDeleteUser;
     int currentIdx{0};
+    int activeUserIdx{-1};
     int hoverZone{0};  // 0=none, 1=prev, 2=center, 3=next
     bool isDirty{false};
     juce::String overrideLabel;
 };
 
-// Crisp vector icon button (Rec dot, Save/Drag .mid arrow, Half-Moon theme toggle)
+// Compact Vector Icon Button (Rec pill, Save/Drag .mid pill, Half-Moon theme toggle)
 class VectorIconButton : public juce::Button {
 public:
     enum class Kind { RecDot, SaveMidi, ThemeHalfMoon };
@@ -210,6 +190,7 @@ public:
     void mouseDrag(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseDoubleClick(const juce::MouseEvent& e) override;
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
 
     // Headless snapshot helpers for automated 2x Retina verification
     void syncForSnapshot(bool expandAdvanced);
@@ -240,8 +221,8 @@ private:
     void updateWindowGeometry();
 
     void drawHeader(juce::Graphics& g);
-    void drawSweetSpotMeter(juce::Graphics& g, juce::Rectangle<int> area);
-    void applyGateFromMeterY(float mouseY);
+    void drawHorizontalGateMeter(juce::Graphics& g, juce::Rectangle<int> area);
+    void applyGateFromMeterX(float mouseX);
     void drawHeroWaveformAndPitch(juce::Graphics& g, juce::Rectangle<int> area);
     void drawMiniPianoKeyboard(juce::Graphics& g, juce::Rectangle<int> area);
     void drawCalibrationBanner(juce::Graphics& g, juce::Rectangle<int> area);
@@ -252,12 +233,19 @@ private:
     void drawSettingsBackdrop(juce::Graphics& g, juce::Rectangle<int> area);
 
     void updateVoiceAndHarmStyles();
+    void updateEffectsStyles();
     void updateMonitoringStyles();
     void updateSettingsControlStyles();
     void updateHeaderAndDrawerStyles();
     void updateStringMatrixStyles();
     void updateAutoKeyDetector();
+    void randomizeSoundscape();
+    std::array<int, 6> resolveOpenMidi() const;
+    void applyCustomOpenString(int strIdx, int newMidi);
+    void applyTuningPreset(int presetIdx);
+    void showStringTuningMenu(int focusStr);
 
+    static bool isFxParamActive(int fxIdx, float val);
     static juce::String midiToNoteName(int midiNote);
     static juce::String detectChordLabel(
         const std::array<FretMIDIProcessor::VoiceUI, fretmidi::MidiStateMachine::MAX_VOICES>& voices);
@@ -269,35 +257,50 @@ private:
     EditorialTheme theme;
     FretMIDILookAndFeel lnf;
 
-    // View / Drawer states (clean minimal default face!)
+    // View / Drawer states (Warm Alabaster default; Carbon Dark via 1-click half-moon toggle)
     bool darkMode{false};
     bool showPiano{false};
     bool showFretboard{false};
     bool showSettings{false};
     int activePresetIdx{0};
 
-    // Header (Wordmark, Guitar/Vocal Mode Switch, Preset Bar + Rec/Save icon, Theme + Setup)
+    // Band 1: Header (Persimmon dot + Felt, joined guitar|vocal switch, patch bar + rand, setup + theme)
     juce::TextButton inputGuitarButton{"guitar"};
     juce::TextButton inputVocalButton{"vocal"};
     PresetBarComponent presetBar;
+    juce::TextButton randomButton{"rand"};
     VectorIconButton recButton;
     VectorIconButton saveMidiButton;
     VectorIconButton themeButton;
     juce::TextButton settingsButton{"setup"};
 
-    // Hero Left & Right: Circular Hairline Rotary Dials + Whisper Text Toggles
-    HairlineRotaryDial inputDial;
-    HairlineRotaryDial mixDial;
-    HairlineRotaryDial harmDial;
+    // Band 3B (Left 50%): LEVELS (4 Precision Line Sliders: input, * dry, synth, harmony)
+    StudioRibbonFader inputDial;
+    juce::TextButton dryToggleButton{"dry"};
+    StudioRibbonFader dryDial;
+    float drySavedValue{0.45f};
+    StudioRibbonFader mixDial;
+    StudioRibbonFader harmDial;
 
+    // Band 3B (Right 50%): PLAY (mode [poly 6 | split | mono], * swell, * glide, sensitivity)
+    std::array<juce::TextButton, 3> playModeCells;
+    juce::TextButton swellToggleButton{"swell"};
+    StudioRibbonFader swellSlider;
+    float swellSavedValue{0.48f};
+    juce::TextButton glideToggleButton{"glide"};
+    StudioRibbonFader glideSlider;
+    float glideSavedValue{0.38f};
+    StudioRibbonFader frontSensSlider;
+
+    // Utility Strip Toggles
     juce::TextButton fretToggleButton{"fret"};
     juce::TextButton keysToggleButton{"keys"};
-    juce::TextButton learnLinkButton{"calibrate"};
+    juce::TextButton learnLinkButton{"cal"};
     juce::TextButton tunerButton{"tuner"};
     juce::TextButton monitorSynthButton{"synth"};
-    juce::TextButton monitorBlendButton{"blend"};
-    juce::TextButton holdButton{"hold"};
-    juce::TextButton frontSpeakerSafeButton{"speaker-safe"};
+    juce::TextButton monitorBlendButton{"dry"};
+    juce::TextButton holdButton{"freeze"};
+    juce::TextButton frontSpeakerSafeButton{"safe"};
     juce::TextButton frontSilenceButton{"silence"};
     juce::TextButton detectedKeyButton{""};
 
@@ -305,37 +308,45 @@ private:
     juce::TextButton learnSkipButton{"skip"};
     juce::TextButton learnResetButton{"reset"};
 
-    // Lower Left: 5 Inline Voice Toggles + Harmonizer Bar
+    // Band 3A (Left 50%): 5 Voice Pills + Pitch Quantize [off | soft | lock] + Octave [-2..+2]
     std::array<juce::TextButton, 5> voiceToggles;
+    std::array<juce::TextButton, 3> quantCells;
+    std::array<juce::TextButton, 5> frontOctaveCells;
+
+    // Band 3C: Compact Harmonizer + Joined 5x2 Interval Matrix
     juce::ComboBox harmModeBox;
     juce::ComboBox harmKeyBox;
     juce::ComboBox harmScaleBox;
     juce::TextButton harmSnapButton{"in-key"};
     std::array<juce::TextButton, 10> harmIntervalCells;
 
-    // Lower Right: 2x3 Square 2D XY Generative Graphic-Art FX Pads
-    GraphicArtPad warpPad;
-    GraphicArtPad filterPad;
-    GraphicArtPad shimmerPad;
-    GraphicArtPad drivePad;
-    GraphicArtPad delayPad;
-    GraphicArtPad reverbPad;
+    // Band 4: Minimalist 2-Column Effects Bank (7 LED Toggle Pills + Precision Line Sliders + Pulse)
+    std::array<juce::TextButton, 7> fxToggleButtons;
+    std::array<float, 7> fxSavedValues{{0.58f, 0.64f, 0.14f, 0.56f, 0.30f, 0.44f, 0.82f}};
+    StudioRibbonFader warpSlider;
+    StudioRibbonFader filterSlider;
+    StudioRibbonFader shimmerSlider;
+    StudioRibbonFader driveSlider;
+    StudioRibbonFader delaySlider;
+    StudioRibbonFader reverbSlider;
+    StudioRibbonFader splicerSlider;
+    std::array<juce::TextButton, 5> splicerPulseCells;
 
-    // Architectural Settings Panel Controls (hidden until `settings` is toggled)
+    // Architectural Settings Panel Controls (hidden until `setup` is toggled)
     std::array<juce::TextButton, 3> profileCells;
     juce::Slider sensitivitySlider;
-    juce::TextButton speakerSafeButton{"speaker-safe"};
-    juce::TextButton liveModeButton{"live"};
-    juce::TextButton studioModeButton{"studio"};
-    juce::TextButton autoLevelsButton{"auto levels"};
-    juce::TextButton settingsLearnButton{"calibrate"};
-    juce::TextButton panicButton{"silence"};
+    juce::TextButton speakerSafeButton{"Speaker-Safe"};
+    juce::TextButton liveModeButton{"Live"};
+    juce::TextButton studioModeButton{"Studio"};
+    juce::TextButton autoLevelsButton{"Auto Cal"};
+    juce::TextButton settingsLearnButton{"Pickup"};
+    juce::TextButton panicButton{"Silence"};
     juce::TextButton audioSetupButton{"audio"};
-    juce::TextButton setupAudioDeviceButton{"audio / mic device"};
+    juce::TextButton setupAudioDeviceButton{"Audio"};
 
     std::array<juce::TextButton, 5> octaveCells;
     std::array<juce::TextButton, 4> velocityCells;
-    juce::TextButton bassOctButton{"bass -1"};
+    juce::TextButton bassOctButton{"Bass -1"};
 
     juce::ComboBox modeBox;
     juce::ComboBox tuningBox;
@@ -362,8 +373,9 @@ private:
     using SliderAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ButtonAtt = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
-    std::unique_ptr<SliderAtt> gainAtt, mixAtt, harmMixAtt;
-    std::unique_ptr<SliderAtt> warpAtt, filterAtt, shimmerAtt, driveAtt, delayAtt, reverbAtt;
+    std::unique_ptr<SliderAtt> gainAtt, dryLevelAtt, mixAtt, harmMixAtt;
+    std::unique_ptr<SliderAtt> swellAtt, glideAtt, frontSensAtt;
+    std::unique_ptr<SliderAtt> warpAtt, filterAtt, shimmerAtt, driveAtt, delayAtt, reverbAtt, splicerAtt;
     std::unique_ptr<SliderAtt> sensitivityAtt;
     std::array<std::unique_ptr<ButtonAtt>, 5> voiceLayerAtt;
 
@@ -374,17 +386,24 @@ private:
     std::unique_ptr<ButtonAtt> timbreAtt, hexMpeAtt, virtualMpeAtt;
 
     // Cached layout rects for paint() and hit-testing
+    juce::Rectangle<int> stageGlassRect;
+    juce::Rectangle<int> heroCanvasRect;
+    juce::Rectangle<int> voicesCanvasRect;
     juce::Rectangle<int> sweetMeterRect;
     juce::Rectangle<float> sweetTubeRect;
     bool draggingGate{false};
     bool hoveringGate{false};
-    juce::Rectangle<int> heroCanvasRect;
+    juce::Rectangle<int> utilityStripRect;
     juce::Rectangle<int> pianoRect;
     juce::Rectangle<int> fretboardRect;
-    juce::Rectangle<int> voicesCanvasRect;
+    juce::Rectangle<int> levelsCardRect;
+    juce::Rectangle<int> playCardRect;
+    juce::Rectangle<int> voicesCardRect;
+    juce::Rectangle<int> harmCardRect;
+    juce::Rectangle<int> fxRackRect;
     juce::Rectangle<int> settingsAreaRect;
-    int lowerDividerY{262};
-    int lowerTopY{276};
+    int lowerDividerY{200};
+    int lowerTopY{200};
     juce::Rectangle<int> fretLearnClickRect;
 
     // Lock-free real-time wet-synth oscilloscope buffer (copied at 60 Hz)
@@ -417,10 +436,27 @@ private:
     bool cachedStudioMode{false};
     bool cachedVocalMode{false};
     bool presetDirty{false};
+    bool isRandomPatch{false};
     uint32_t presetBaselineMask{0u};
     int presetBaselineHarm{0};
     bool cachedSpeakerSafe{false};
     bool cachedDryThru{false};
+    float cachedDryLevel{0.0f};
+    bool cachedMonoMode{false};
+    bool cachedBassSplit{false};
+    bool cachedPadFreeze{false};
+    int cachedBpm{132};
+    bool cachedSwellOn{false};
+    bool cachedGlideOn{false};
+    int activeUserPresetIdx{-1};
+    juce::Rectangle<int> fxBpmPillRect{};
+    bool hoveringBpmPill{false};
+    bool draggingBpm{false};
+    bool bpmDragMoved{false};
+    float bpmDragStartX{0.0f};
+    int bpmDragStartVal{132};
+    int bpmTapFlashTicks{0};
+    std::vector<double> bpmTapTimesMs{};
     float cachedBleedErleDb{0.0f};
     bool cachedBleedLocked{false};
     int cachedStandaloneBuf{0};
@@ -437,6 +473,10 @@ private:
     bool cachedTunerMode{false};
     bool cachedBassOctEnabled{false};
     uint32_t cachedSynthMask{0u};
+    int cachedQuantizeIdx{0};
+    int cachedSplicerMode{1};
+    int cachedActiveFxCount{0};
+    bool cachedSplicerOn{false};
     int cachedHarmMode{0};
     uint16_t cachedHarmIntervals{0u};
     bool cachedHarmSnap{true};
@@ -444,6 +484,12 @@ private:
     int cachedVelocityIdx{0};
     int cachedProfileIdx{0};
     int cachedTuningIdx{0};
+    std::array<int, 6> cachedOpenMidi{{40, 45, 50, 55, 59, 64}};
+    juce::Rectangle<int> stageTuningPillRect{};
+    std::array<juce::Rectangle<int>, 6> stageStringRects{};
+    std::array<juce::Rectangle<int>, 6> tunerStringRects{};
+    int hoveredStageString{-1};
+    bool hoveringTuningPill{false};
     int cachedScaleType{0};
     int cachedScaleRoot{0};
     std::array<int, 6> cachedStrModes{};

@@ -1,9 +1,10 @@
 // Felt v18 Live WebAssembly AudioWorkletProcessor
 // Runs the exact C++ SynthBleedCanceller v2 + Guitar/Vocal Engine v2 + MidiHarmonizer + PreviewSynth v2
 // in real time at 128-sample Web Audio quanta (zero audio-thread heap allocations!).
-import createFretMIDIWasm from './fretmidi_wasm.js?v=18.0';
+import createFretMIDIWasm from './fretmidi_wasm.js?v=26.0';
 
 const TELEMETRY_FLOATS = 60;
+const MIDI_STRIDE = 5;
 const MAX_CHUNK = 512;
 
 class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
@@ -22,6 +23,8 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
     // Smooth stereo-to-mono auto-routing state (prevents -6 dB loss on 1-ch USB interfaces!)
     this.ch0Ema = 0.0;
     this.ch1Ema = 0.0;
+    this.curW0 = 1.0;
+    this.curW1 = 0.0;
 
     this.port.onmessage = (e) => this._onMessage(e.data);
   }
@@ -128,6 +131,41 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
         } else if (this.mod._fm_set_synth_res && msg.res !== undefined) {
           this.mod._fm_set_synth_res(Number(msg.res ?? 0.18));
         }
+        if (this.mod._fm_set_synth_splicer && (msg.splicer !== undefined || msg.splicerMode !== undefined)) {
+          this.mod._fm_set_synth_splicer(
+            Number(msg.splicer ?? 0),
+            (msg.splicerMode ?? 2) | 0
+          );
+        }
+        if (this.mod._fm_set_synth_artic && (msg.swell !== undefined || msg.glide !== undefined)) {
+          this.mod._fm_set_synth_artic(
+            Number(msg.swell ?? 0),
+            Number(msg.glide ?? 0)
+          );
+        }
+        if (this.mod._fm_set_bpm && msg.bpm !== undefined) {
+          this.mod._fm_set_bpm(Number(msg.bpm ?? 132));
+        }
+        break;
+      case 'synthArtic':
+        if (this.mod._fm_set_synth_artic) {
+          this.mod._fm_set_synth_artic(Number(msg.swell ?? 0), Number(msg.glide ?? 0));
+        }
+        break;
+      case 'bpm':
+        if (this.mod._fm_set_bpm) {
+          this.mod._fm_set_bpm(Number(msg.value ?? 132));
+        }
+        break;
+      case 'bassSplit':
+        if (this.mod._fm_set_bass_split) {
+          this.mod._fm_set_bass_split(msg.value ? 1 : 0);
+        }
+        break;
+      case 'freeze':
+        if (this.mod._fm_set_freeze) {
+          this.mod._fm_set_freeze(msg.value ? 1 : 0);
+        }
         break;
       case 'harmonizer':
         this.mod._fm_set_harmonizer(
@@ -184,14 +222,34 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
       case 'dryThru':
         this.mod._fm_set_dry_thru(msg.value ? 1 : 0);
         break;
+      case 'dryLevel':
+        if (this.mod._fm_set_dry_level) {
+          this.mod._fm_set_dry_level(Number(msg.value ?? 0));
+        } else {
+          this.mod._fm_set_dry_thru(Number(msg.value ?? 0) > 0.005 ? 1 : 0);
+        }
+        break;
       case 'gainDb':
         this.mod._fm_set_input_gain_db(Number(msg.value));
         break;
       case 'bendMode':
         this.mod._fm_set_bend_mode(msg.value | 0);
         break;
+      case 'pitchQuantize':
+        if (this.mod._fm_set_pitch_quantize) {
+          this.mod._fm_set_pitch_quantize(Number(msg.value ?? 0));
+        }
+        break;
       case 'octave':
         this.mod._fm_set_octave_shift(msg.value | 0);
+        break;
+      case 'openStrings':
+        if (this.mod._fm_set_open_strings && Array.isArray(msg.notes) && msg.notes.length === 6) {
+          this.mod._fm_set_open_strings(
+            msg.notes[0] | 0, msg.notes[1] | 0, msg.notes[2] | 0,
+            msg.notes[3] | 0, msg.notes[4] | 0, msg.notes[5] | 0
+          );
+        }
         break;
       case 'panic': {
         const nEv = this.mod._fm_panic();
@@ -206,15 +264,20 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
     }
   }
 
-  _emitMidi(nEv) {
+  _emitMidi(nEv, chunkOffsetSamples = 0) {
     if (nEv <= 0) return;
     const base = this.midiPtr >> 2;
     const heap = this.mod.HEAP32;
-    const events = new Int32Array(nEv * 4);
-    for (let i = 0; i < nEv * 4; ++i) {
+    const totalInts = nEv * MIDI_STRIDE;
+    const events = new Int32Array(totalInts);
+    for (let i = 0; i < totalInts; ++i) {
       events[i] = heap[base + i];
     }
-    this.port.postMessage({ type: 'midi', count: nEv, events }, [events.buffer]);
+    const audioTimeSec = currentTime + (chunkOffsetSamples / sampleRate);
+    this.port.postMessage(
+      { type: 'midi', count: nEv, stride: MIDI_STRIDE, audioTimeSec, events },
+      [events.buffer]
+    );
   }
 
   process(inputs, outputs) {
@@ -236,7 +299,7 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
 
     // Auto-detect single-sided stereo USB interface (e.g., guitar on Ch1 or Ch2 only)
     // vs dual-mono wireless mic (DJI Mic) so neither clips nor loses -6 dB SNR!
-    let w0 = 1.0, w1 = 0.0;
+    let targetW0 = 1.0, targetW1 = 0.0;
     if (inCh0 && inCh1) {
       let e0 = 0.0, e1 = 0.0;
       for (let i = 0; i < totalN; ++i) {
@@ -249,14 +312,17 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
       const r0 = Math.sqrt(this.ch0Ema);
       const r1 = Math.sqrt(this.ch1Ema);
       if (r0 > 1e-4 && r1 < r0 * 0.12) {
-        w0 = 1.0; w1 = 0.0;
+        targetW0 = 1.0; targetW1 = 0.0;
       } else if (r1 > 1e-4 && r0 < r1 * 0.12) {
-        w0 = 0.0; w1 = 1.0;
+        targetW0 = 0.0; targetW1 = 1.0;
       } else {
-        w0 = 0.70710678; w1 = 0.70710678;
+        targetW0 = 0.70710678; targetW1 = 0.70710678;
       }
     }
 
+    let cw0 = this.curW0;
+    let cw1 = this.curW1;
+    const wAlpha = 0.0025;
     let totalEv = 0;
     let offset = 0;
     while (offset < totalN) {
@@ -266,9 +332,12 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
 
       if (inCh0 && inCh1) {
         for (let i = 0; i < n; ++i) {
-          heapF[inIdx + i] = w0 * inCh0[offset + i] + w1 * inCh1[offset + i];
+          cw0 += wAlpha * (targetW0 - cw0);
+          cw1 += wAlpha * (targetW1 - cw1);
+          heapF[inIdx + i] = cw0 * inCh0[offset + i] + cw1 * inCh1[offset + i];
         }
       } else if (inCh0) {
+        cw0 = 1.0; cw1 = 0.0;
         heapF.set(inCh0.subarray(offset, offset + n), inIdx);
       } else {
         heapF.fill(0, inIdx, inIdx + n);
@@ -283,11 +352,13 @@ class FretMIDIWorkletProcessor extends AudioWorkletProcessor {
         outR.set(outHeap.subarray(outRIdx, outRIdx + n), offset);
       }
       if (nEv > 0) {
-        this._emitMidi(nEv);
+        this._emitMidi(nEv, offset);
         totalEv += nEv;
       }
       offset += n;
     }
+    this.curW0 = cw0;
+    this.curW1 = cw1;
 
     // Stream lightweight 56-float telemetry IMMEDIATELY on any note event (0-block visual lag!)
     // plus every 4 blocks (~10 ms / ~94 Hz) for silky pitch ribbon, bends, meter & ERLE.

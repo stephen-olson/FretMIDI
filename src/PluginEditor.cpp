@@ -1,27 +1,48 @@
 #include "PluginEditor.h"
 #include "StandaloneBridge.h"
+#include "BinaryData.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
 
 namespace {
 
-// Guaranteed installed macOS Swiss/Industrial hardware typography (Helvetica Neue + Menlo tabular monospace)
-juce::Font teSans(float pt, bool bold = false) {
-    auto opts = juce::FontOptions("Helvetica Neue", pt, juce::Font::plain);
-    opts = opts.withStyle(bold ? "Bold" : "Regular");
+const juce::Typeface::Ptr& spaceGroteskRegular() {
+    static juce::Typeface::Ptr tf = juce::Typeface::createSystemTypefaceFor(
+        BinaryData::SpaceGroteskRegular_ttf, BinaryData::SpaceGroteskRegular_ttfSize);
+    return tf;
+}
+
+const juce::Typeface::Ptr& spaceGroteskMedium() {
+    static juce::Typeface::Ptr tf = juce::Typeface::createSystemTypefaceFor(
+        BinaryData::SpaceGroteskMedium_ttf, BinaryData::SpaceGroteskMedium_ttfSize);
+    return tf;
+}
+
+const juce::Typeface::Ptr& spaceGroteskSemiBold() {
+    static juce::Typeface::Ptr tf = juce::Typeface::createSystemTypefaceFor(
+        BinaryData::SpaceGroteskSemiBold_ttf, BinaryData::SpaceGroteskSemiBold_ttfSize);
+    return tf;
+}
+
+juce::Font makeSpaceGrotesk(const juce::Typeface::Ptr& tf, float pt) {
+    auto opts = juce::FontOptions(tf)
+        .withHeight(pt)
+        .withFeatureEnabled(juce::FontFeatureTag("tnum"));
     return juce::Font(opts);
+}
+
+juce::Font teSans(float pt, bool bold = false) {
+    return makeSpaceGrotesk(bold ? spaceGroteskSemiBold() : spaceGroteskRegular(), pt);
 }
 
 juce::Font teMedium(float pt) {
-    auto opts = juce::FontOptions("Helvetica Neue", pt, juce::Font::plain).withStyle("Medium");
-    return juce::Font(opts);
+    return makeSpaceGrotesk(spaceGroteskMedium(), pt);
 }
 
 juce::Font teMono(float pt, bool bold = false) {
-    auto opts = juce::FontOptions("Menlo", pt, juce::Font::plain);
-    opts = opts.withStyle(bold ? "Bold" : "Regular");
-    return juce::Font(opts);
+    const float cleanPt = pt + 1.35f;
+    return makeSpaceGrotesk(bold ? spaceGroteskMedium() : spaceGroteskRegular(), cleanPt);
 }
 
 float measureTextWidth(const juce::Font& f, const juce::String& text) {
@@ -30,30 +51,46 @@ float measureTextWidth(const juce::Font& f, const juce::String& text) {
     return ga.getBoundingBox(0, -1, true).getWidth();
 }
 
-constexpr int kTuningOpenMidi[4][6] = {
-    {40, 45, 50, 55, 59, 64},  // Standard (E2 A2 D3 G3 B3 E4)
-    {38, 45, 50, 55, 59, 64},  // Drop D
-    {39, 44, 49, 54, 58, 63},  // Eb Standard
-    {36, 43, 48, 53, 57, 62},  // Drop C
+constexpr int kNumTuningPresets = 9;
+constexpr int kTuningOpenMidi[kNumTuningPresets][6] = {
+    {40, 45, 50, 55, 59, 64},  // 0: Standard (E2 A2 D3 G3 B3 E4)
+    {38, 45, 50, 55, 59, 64},  // 1: Drop D
+    {39, 44, 49, 54, 58, 63},  // 2: Eb Standard
+    {38, 43, 48, 53, 57, 62},  // 3: D Standard
+    {36, 43, 48, 53, 57, 62},  // 4: Drop C
+    {38, 45, 50, 55, 57, 62},  // 5: DADGAD
+    {38, 45, 50, 54, 57, 62},  // 6: Open D
+    {38, 43, 50, 55, 59, 62},  // 7: Open G
+    {41, 45, 48, 55, 60, 64},  // 8: FACGCE
 };
 
-const char* kTuningStringNames[4][6] = {
-    {"E2", "A2", "D3", "G3", "B3", "E4"},
-    {"D2", "A2", "D3", "G3", "B3", "E4"},
-    {"Eb", "Ab", "Db", "Gb", "Bb", "Eb"},
-    {"C2", "G2", "C3", "F3", "A3", "D4"},
+const char* kTuningPillLabels[10] = {
+    "standard", "drop d", "eb std", "d std", "drop c",
+    "dadgad", "open d", "open g", "facgce", "custom"
+};
+
+const char* kTuningMenuLabels[kNumTuningPresets] = {
+    "Standard (E A D G B E)",
+    "Drop D (D A D G B E)",
+    "Eb Standard (Eb Ab Db Gb Bb Eb)",
+    "D Standard (D G C F A D)",
+    "Drop C (C G C F A D)",
+    "DADGAD (D A D G A D)",
+    "Open D (D A D F# A D)",
+    "Open G (D G D G B D)",
+    "FACGCE (F A C G C E)"
 };
 
 constexpr int kNumPresets = 8;
 const char* kPresetNames[kNumPresets] = {
-    "tape deck",
-    "still water",
-    "warm organ",
-    "velvet ninth",
-    "brass horizon",
-    "open air",
-    "vocal choir",
-    "vocal bloom"
+    "Tape Deck",
+    "Still Water",
+    "Warm Organ",
+    "Velvet Ninth",
+    "Brass Horizon",
+    "Open Air",
+    "Vocal Choir",
+    "Vocal Bloom"
 };
 
 const char* kSynthParamIds[5] = {
@@ -72,7 +109,40 @@ const char* kVoiceTips[5] = {
     "glass: bandlimited sustaining 3-formant human choir paired with crystalline glass bells."
 };
 
-// 10 front-panel harmony interval buttons mapped to MidiHarmonizer's 10-bit bitmask
+const char* kQuantLabels[3] = {"off", "soft", "lock"};
+const char* kQuantTips[3] = {
+    "Natural continuous MPE pitch expression with zero artificial rounding.",
+    "Soft magnetic pitch wells: pulls slight chord drift into tune while keeping vibrato and bends fluid.",
+    "Hard chromatic pitch lock: snaps every string cleanly to exact concert semitones."
+};
+
+const char* kFxParamIds[7] = {
+    "synthWarp", "synthTone", "synthShimmer", "synthDrive", "synthDelay", "synthSpace", "synthSplicer"
+};
+
+const char* kFxLabels[7] = {
+    "warp", "filter", "shimmer", "drive", "delay", "reverb", "splicer"
+};
+
+const char* kFxTips[7] = {
+    "Click to toggle stereo tape chorus / drift on or off.",
+    "Click to toggle resonant lowpass filter vs wide-open bypass.",
+    "Click to toggle octave shimmer halo on or off.",
+    "Click to toggle warm analog harmonic drive on or off.",
+    "Click to toggle stereo ping-pong echo on or off.",
+    "Click to toggle acoustic room / hall diffusion on or off.",
+    "Click to toggle rhythmic stereo gate splicer on or off."
+};
+
+const char* kPulseLabels[5] = {"trance", "techno", "slicer", "phaser", "arp"};
+const char* kPulseTips[5] = {
+    "32-step euphoric trance gate (3+3+3+3+2+2 + stereo ghost ticks + 32nd/48th rolls).",
+    "32-step polymetric acid-techno gate (5-against-16 + off-beat pump + resonant bark + sub drop).",
+    "Multi-subdivision hardware slicer (dotted-16th + 1/24 triplet roll + L/R stereo hocket + 1/64 zipper).",
+    "4-stage resonant stereo jet-phaser + reverse-suction swells + triplet rotary chops.",
+    "32-step polyrhythmic harmonic pitch slicer (-12 sub, 0, +7, +12, +19 + 32nd crystal ratchets)."
+};
+
 const char* kHarmIntervalLabels[10] = {"-12", "-7", "-6", "-5", "-3", "+3", "+5", "+7", "+12", "+14"};
 constexpr uint16_t kHarmIntervalBits[10] = {
     fretmidi::MidiHarmonizer::IntervalSubOct,
@@ -100,7 +170,7 @@ const char* kHarmIntervalTips[10] = {
 };
 
 const char* kOctaveLabels[5]   = {"-2", "-1", "0", "+1", "+2"};
-const char* kVelocityLabels[4] = {"Natural", "Express", "Punchy", "Fixed"};
+const char* kVelocityLabels[4] = {"Nat", "Expr", "Punch", "Fixed"};
 const char* kProfileLabels[3]  = {"Electric", "Drive", "Acoustic"};
 const char* kKeyNames[12]      = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
 
@@ -234,73 +304,91 @@ static std::vector<PlacedFretNote> solveSixStringFingering(
     return out;
 }
 
-constexpr int kEditorWidth = 840;
-constexpr int kBaseHeight  = 494;
+// Compact Pocket Monolith Dimensions (matches Web PWA symmetrical 50/50 chassis)
+constexpr int kEditorWidth = 680;
+constexpr int kBaseHeight  = 518;
 
 }  // namespace
 
 // ============================================================================
-// EditorialTheme: Teenage Engineering Field Bone x Archival Press (+ Field Black)
+// EditorialTheme: Warm Alabaster (Default) & Carbon Dark Minimalist Palette
 // ============================================================================
 EditorialTheme EditorialTheme::make(bool darkMode) {
     EditorialTheme t{};
     t.dark = darkMode;
-    if (!darkMode) {
-        t.bg            = juce::Colour(0xfff3f2ed);  // Matte bone aluminum chassis
-        t.bay           = juce::Colour(0xffe9e7e0);  // Machined recessed control bay
-        t.panel         = juce::Colour(0xffffffff);  // Crisp recessed e-ink instrument screen
-        t.recessed      = juce::Colour(0xffeceae3);
-        t.ink           = juce::Colour(0xff1a1917);  // Matte carbon silkscreen
-        t.inkMuted      = juce::Colour(0xff6b6962);  // Technical graphite
-        t.hairline      = juce::Colour(0xff1e1d1b);  // Crisp hardware bezel
-        t.grid          = juce::Colour(0xffdcdbd4);
-        t.gridLight     = juce::Colour(0xffebeae4);
 
-        t.sage          = juce::Colour(0xff2a8c62);  // Field Sage
-        t.sageWash      = juce::Colour(0xffd6ede2);
-        t.cobalt        = juce::Colour(0xff3562dc);  // Signal Cobalt
-        t.cobaltWash    = juce::Colour(0xffdce5fc);
-        t.ochre         = juce::Colour(0xffd49428);  // Ochre Amber
-        t.ochreWash     = juce::Colour(0xfffceccc);
-        t.vermilion     = juce::Colour(0xffe8502a);  // TE Vermilion Orange
-        t.vermilionWash = juce::Colour(0xfffce4dc);
-        t.iris          = juce::Colour(0xff7c64c8);  // Soft Iris
-        t.irisWash      = juce::Colour(0xffe8e2fa);
+    if (darkMode) {
+        // Carbon Dark Minimalist Palette
+        t.bg            = juce::Colour(0xff181816);
+        t.bay           = juce::Colour(0xff1e1d1b);
+        t.panel         = juce::Colour(0xff141412);
+        t.recessed      = juce::Colour(0xff252420);
+        t.ink           = juce::Colour(0xfff2efe8);
+        t.inkMuted      = juce::Colour(0xff868278);
+        t.hairline      = juce::Colour(0xff35332e);
+        t.grid          = juce::Colour(0xff292723);
+        t.gridLight     = juce::Colour(0xff21201c);
 
-        t.keyWhite      = juce::Colour(0xffffffff);
-        t.keyBlack      = juce::Colour(0xff1e1d1b);
-        t.keyDivider    = juce::Colour(0xff1e1d1b);
-    } else {
-        t.bg            = juce::Colour(0xff111110);  // Field Black anodized chassis
-        t.bay           = juce::Colour(0xff1a1a18);  // Machined dark bay
-        t.panel         = juce::Colour(0xff151513);  // Dark OLED screen interior
-        t.recessed      = juce::Colour(0xff21211e);
-        t.ink           = juce::Colour(0xfff2f0ea);
-        t.inkMuted      = juce::Colour(0xff8c897f);
-        t.hairline      = juce::Colour(0xff3f3e38);
-        t.grid          = juce::Colour(0xff292824);
-        t.gridLight     = juce::Colour(0xff1f1e1b);
+        t.oledBg        = juce::Colour(0xff141412);
+        t.oledWell      = juce::Colour(0xff1e1d1b);
+        t.oledBorder    = juce::Colour(0xff2c2a26);
+        t.oledGrid      = juce::Colour(0xff22211d);
+        t.oledInk       = juce::Colour(0xfff2efe8);
+        t.oledMuted     = juce::Colour(0xff868278);
 
-        t.sage          = juce::Colour(0xff49b584);
-        t.sageWash      = juce::Colour(0xff1b3529);
-        t.cobalt        = juce::Colour(0xff5c85f2);
-        t.cobaltWash    = juce::Colour(0xff1d2742);
-        t.ochre         = juce::Colour(0xffe8af4a);
-        t.ochreWash     = juce::Colour(0xff382c18);
-        t.vermilion     = juce::Colour(0xfff26542);
-        t.vermilionWash = juce::Colour(0xff3a2019);
-        t.iris          = juce::Colour(0xffa18ce0);
-        t.irisWash      = juce::Colour(0xff29233b);
+        t.sage          = juce::Colour(0xff3ba38b);  // Deep Pine (dark contrast)
+        t.sageWash      = juce::Colour(0xff182e29);
+        t.cobalt        = juce::Colour(0xff3ba38b);
+        t.cobaltWash    = juce::Colour(0xff182e29);
+        t.ochre         = juce::Colour(0xffe85d37);  // Persimmon
+        t.ochreWash     = juce::Colour(0xff331f19);
+        t.vermilion     = juce::Colour(0xffe85d37);
+        t.vermilionWash = juce::Colour(0xff331f19);
+        t.iris          = juce::Colour(0xffe85d37);
+        t.irisWash      = juce::Colour(0xff331f19);
 
-        t.keyWhite      = juce::Colour(0xff1d1c1a);
+        t.keyWhite      = juce::Colour(0xff1e1d1b);
         t.keyBlack      = juce::Colour(0xff0b0b0a);
-        t.keyDivider    = juce::Colour(0xff3f3e38);
+        t.keyDivider    = juce::Colour(0xff292723);
+    } else {
+        // Default: Soft Celadon Light-Green, Carbon Ink, Persimmon & Deep Pine
+        t.bg            = juce::Colour(0xffeef7f0);
+        t.bay           = juce::Colour(0xffe5f1e8);
+        t.panel         = juce::Colour(0xfff7fcf8);
+        t.recessed      = juce::Colour(0xffd9e9de);
+        t.ink           = juce::Colour(0xff151a16);
+        t.inkMuted      = juce::Colour(0xff5f6e63);
+        t.hairline      = juce::Colour(0xffb5c8ba);
+        t.grid          = juce::Colour(0xffcfe0d3);
+        t.gridLight     = juce::Colour(0xffdfece2);
+
+        t.oledBg        = juce::Colour(0xfff7fcf8);
+        t.oledWell      = juce::Colour(0xffe8f3eb);
+        t.oledBorder    = juce::Colour(0xffcfe0d3);
+        t.oledGrid      = juce::Colour(0xffdce9e0);
+        t.oledInk       = juce::Colour(0xff151a16);
+        t.oledMuted     = juce::Colour(0xff5f6e63);
+
+        t.sage          = juce::Colour(0xff1f6e5c);  // Deep Pine
+        t.sageWash      = juce::Colour(0xffd6ebe2);
+        t.cobalt        = juce::Colour(0xff1f6e5c);
+        t.cobaltWash    = juce::Colour(0xffd6ebe2);
+        t.ochre         = juce::Colour(0xffd94e28);  // Persimmon
+        t.ochreWash     = juce::Colour(0xfff5e3dc);
+        t.vermilion     = juce::Colour(0xffd94e28);
+        t.vermilionWash = juce::Colour(0xfff5e3dc);
+        t.iris          = juce::Colour(0xffd94e28);
+        t.irisWash      = juce::Colour(0xfff5e3dc);
+
+        t.keyWhite      = juce::Colour(0xfff7fcf8);
+        t.keyBlack      = juce::Colour(0xff151a16);
+        t.keyDivider    = juce::Colour(0xffcfe0d3);
     }
     return t;
 }
 
 // ============================================================================
-// FretMIDILookAndFeel (TE Industrial Hairline Hardware Controls)
+// FretMIDILookAndFeel (Crisp Minimalist Architectural Controls)
 // ============================================================================
 FretMIDILookAndFeel::FretMIDILookAndFeel() {
     setTheme(EditorialTheme::make(false));
@@ -323,28 +411,26 @@ void FretMIDILookAndFeel::setTheme(const EditorialTheme& t) {
 void FretMIDILookAndFeel::drawLinearSlider(juce::Graphics& g, int /*x*/, int /*y*/, int /*width*/, int /*height*/,
                                            float /*sliderPos*/, float /*minSliderPos*/, float /*maxSliderPos*/,
                                            juce::Slider::SliderStyle /*style*/, juce::Slider& slider) {
-    auto b = slider.getLocalBounds().toFloat().reduced(0.5f, 1.5f);
+    auto b = slider.getLocalBounds().toFloat().reduced(5.0f, 0.0f);
     const bool hover = slider.isMouseOverOrDragging();
     const float frac = static_cast<float>(std::clamp(slider.valueToProportionOfLength(slider.getValue()), 0.0, 1.0));
+    const float cy   = b.getCentreY();
 
-    g.setColour(theme.panel);
-    g.fillRect(b);
+    g.setColour(theme.grid);
+    g.fillRoundedRectangle(b.getX(), cy - 0.8f, b.getWidth(), 1.6f, 0.8f);
 
-    const float fillW = (b.getWidth() - 2.0f) * frac;
-    if (fillW > 1.0f) {
-        g.setColour(theme.sageWash);
-        g.fillRect(b.getX() + 1.0f, b.getY() + 1.0f, fillW, b.getHeight() - 2.0f);
-        g.setColour(theme.sage);
-        g.fillRect(b.getX() + 1.0f, b.getBottom() - 3.0f, fillW, 2.0f);
+    const float fillW = b.getWidth() * frac;
+    if (fillW > 0.5f) {
+        g.setColour(theme.ink);
+        g.fillRoundedRectangle(b.getX(), cy - 0.8f, fillW, 1.6f, 0.8f);
     }
 
-    // Precision TE thumb hairline
-    const float tx = b.getX() + 1.0f + fillW;
-    g.setColour(theme.ink);
-    g.drawLine(tx, b.getY() + 2.0f, tx, b.getBottom() - 2.0f, 1.8f);
-
-    g.setColour(hover ? theme.ink : theme.hairline);
-    g.drawRect(b, 1.0f);
+    const float tx = b.getX() + fillW;
+    const juce::Colour capCol = theme.dark ? juce::Colour(0xff22211e) : juce::Colour(0xffffffff);
+    g.setColour(capCol);
+    g.fillEllipse(tx - 4.2f, cy - 4.2f, 8.4f, 8.4f);
+    g.setColour(hover ? theme.vermilion : theme.ink);
+    g.drawEllipse(tx - 4.2f, cy - 4.2f, 8.4f, 8.4f, 1.35f);
 }
 
 void FretMIDILookAndFeel::drawComboBox(juce::Graphics& g, int width, int height, bool isButtonDown,
@@ -354,26 +440,32 @@ void FretMIDILookAndFeel::drawComboBox(juce::Graphics& g, int width, int height,
                                          static_cast<float>(height) - 1.0f);
     const bool hover = box.isMouseOver() || isButtonDown;
     g.setColour(hover ? theme.recessed : theme.panel);
-    g.fillRect(bounds);
-    g.setColour(hover ? theme.ink : theme.hairline.withAlpha(0.85f));
-    g.drawRect(bounds, 1.0f);
+    g.fillRoundedRectangle(bounds, 3.0f);
+    g.setColour(hover ? theme.inkMuted : theme.hairline);
+    g.drawRoundedRectangle(bounds, 3.0f, 1.0f);
 
     juce::Path chev;
-    const float cx = static_cast<float>(width) - 9.5f;
+    const float cx = static_cast<float>(width) - 7.5f;
     const float cy = static_cast<float>(height) * 0.5f;
-    chev.startNewSubPath(cx - 2.6f, cy - 1.2f);
-    chev.lineTo(cx, cy + 1.7f);
-    chev.lineTo(cx + 2.6f, cy - 1.2f);
+    chev.startNewSubPath(cx - 2.3f, cy - 1.1f);
+    chev.lineTo(cx, cy + 1.5f);
+    chev.lineTo(cx + 2.3f, cy - 1.1f);
     g.setColour(hover ? theme.ink : theme.inkMuted);
     g.strokePath(chev, juce::PathStrokeType(1.15f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+}
+
+void FretMIDILookAndFeel::positionComboBoxText(juce::ComboBox& box, juce::Label& label) {
+    label.setBounds(4, 1, std::max(8, box.getWidth() - 17), box.getHeight() - 2);
+    label.setBorderSize(juce::BorderSize<int>(0, 2, 0, 1));
+    label.setFont(getComboBoxFont(box));
 }
 
 void FretMIDILookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int width, int height) {
     auto b = juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
     g.setColour(theme.panel);
-    g.fillRect(b);
+    g.fillRoundedRectangle(b, 4.0f);
     g.setColour(theme.hairline);
-    g.drawRect(b.reduced(0.5f), 1.0f);
+    g.drawRoundedRectangle(b.reduced(0.5f), 4.0f, 1.0f);
 }
 
 void FretMIDILookAndFeel::drawPopupMenuItem(juce::Graphics& g, const juce::Rectangle<int>& area,
@@ -389,15 +481,15 @@ void FretMIDILookAndFeel::drawPopupMenuItem(juce::Graphics& g, const juce::Recta
     }
     if (isHighlighted && isActive) {
         g.setColour(theme.recessed);
-        g.fillRect(area.reduced(1, 0));
+        g.fillRoundedRectangle(area.reduced(3, 1).toFloat(), 3.0f);
     }
     if (isTicked) {
         g.setColour(theme.vermilion);
-        g.fillEllipse(static_cast<float>(area.getX() + 8), static_cast<float>(area.getCentreY()) - 2.5f, 5.0f, 5.0f);
+        g.fillEllipse(static_cast<float>(area.getX() + 7), static_cast<float>(area.getCentreY()) - 2.2f, 4.4f, 4.4f);
     }
     g.setColour(isActive ? theme.ink : theme.inkMuted);
-    g.setFont(teSans(10.8f, isTicked));
-    g.drawText(text, area.withTrimmedLeft(20).withTrimmedRight(8), juce::Justification::centredLeft, true);
+    g.setFont(teSans(10.4f, isTicked));
+    g.drawText(text, area.withTrimmedLeft(18).withTrimmedRight(8), juce::Justification::centredLeft, true);
 }
 
 void FretMIDILookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
@@ -405,25 +497,25 @@ void FretMIDILookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton
                                            bool /*shouldDrawButtonAsDown*/) {
     const bool on = button.isEnabled() && button.getToggleState();
     const float h = static_cast<float>(button.getHeight());
-    const float boxS = 11.5f;
-    const float boxX = 2.0f;
+    const float boxS = 11.0f;
+    const float boxX = 1.0f;
     const float boxY = (h - boxS) * 0.5f;
 
     auto boxRect = juce::Rectangle<float>(boxX, boxY, boxS, boxS);
     g.setColour(on ? theme.ink : theme.panel);
-    g.fillRect(boxRect);
-    g.setColour(shouldDrawButtonAsHighlighted ? theme.ink : theme.hairline);
-    g.drawRect(boxRect, 1.0f);
+    g.fillRoundedRectangle(boxRect, 2.5f);
+    g.setColour(on ? theme.ink : (shouldDrawButtonAsHighlighted ? theme.inkMuted : theme.hairline));
+    g.drawRoundedRectangle(boxRect, 2.5f, 1.0f);
 
     if (on) {
-        g.setColour(theme.vermilion);
-        g.fillRect(boxRect.reduced(3.0f));
+        g.setColour(theme.panel);
+        g.fillRoundedRectangle(boxRect.reduced(3.0f), 1.2f);
     }
 
     g.setColour(button.isEnabled() ? (on ? theme.ink : theme.inkMuted) : theme.inkMuted.withAlpha(0.45f));
-    g.setFont(teSans(10.2f, on));
-    g.drawText(button.getButtonText(), static_cast<int>(boxX + boxS + 7.0f), 0,
-               button.getWidth() - static_cast<int>(boxX + boxS + 8.0f), button.getHeight(),
+    g.setFont(teMono(8.2f, on));
+    g.drawText(button.getButtonText(), static_cast<int>(boxX + boxS + 5.0f), 0,
+               button.getWidth() - static_cast<int>(boxX + boxS + 5.0f), button.getHeight(),
                juce::Justification::centredLeft, true);
 }
 
@@ -435,74 +527,145 @@ void FretMIDILookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& 
     const bool on = button.getToggleState();
     auto bounds = button.getLocalBounds().toFloat();
 
-    if (style == "textLink" || style == "voiceLink") {
-        if (style == "voiceLink" && on) {
-            const int accentIdx = static_cast<int>(button.getProperties().getWithDefault("accentIdx", 0));
-            const juce::Colour cols[5] = {theme.vermilion, theme.sage, theme.ochre, theme.cobalt, theme.iris};
-            const juce::Colour acc = cols[std::clamp(accentIdx, 0, 4)];
-            const float cx = bounds.getCentreX();
-            const float tw = std::min(bounds.getWidth() - 4.0f,
-                                      measureTextWidth(teSans(10.2f, true), button.getButtonText()) + 6.0f);
-            g.setColour(acc);
-            g.fillEllipse(cx - 2.2f, bounds.getY() + 1.0f, 4.4f, 4.4f);
-            g.drawLine(cx - tw * 0.5f, bounds.getBottom() - 1.0f,
-                       cx + tw * 0.5f, bounds.getBottom() - 1.0f, 1.5f);
-        } else if (style == "textLink" && (on || (shouldDrawButtonAsHighlighted && button.isEnabled()))) {
-            const bool rightAlign = static_cast<bool>(button.getProperties().getWithDefault("rightAlign", false));
-            const bool leftAlign  = static_cast<bool>(button.getProperties().getWithDefault("leftAlign", false));
-            const bool useSage    = static_cast<bool>(button.getProperties().getWithDefault("sageAccent", false));
-            const bool useIris    = static_cast<bool>(button.getProperties().getWithDefault("irisAccent", false));
-            const bool useVerm    = static_cast<bool>(button.getProperties().getWithDefault("vermAccent", false));
-            const bool monoLink   = static_cast<bool>(button.getProperties().getWithDefault("monoLink", false));
-            const float pt        = static_cast<float>(button.getProperties().getWithDefault("fontPt", 10.2));
-            const juce::Font f    = monoLink ? teMono(pt, on) : teSans(pt, on);
-            const float tw        = std::min(bounds.getWidth() - 4.0f, measureTextWidth(f, button.getButtonText()) + 4.0f);
-            float lx0 = bounds.getCentreX() - tw * 0.5f;
-            if (leftAlign)       lx0 = bounds.getX() + 2.0f;
-            else if (rightAlign) lx0 = bounds.getRight() - 2.0f - tw;
-            const juce::Colour col = on ? (useVerm ? theme.vermilion : (useSage ? theme.sage : (useIris ? theme.iris : theme.ink)))
-                                        : theme.grid;
-            g.setColour(col);
-            g.drawLine(lx0, bounds.getBottom() - 1.5f, lx0 + tw, bounds.getBottom() - 1.5f, on ? 1.4f : 1.0f);
-        }
-        return;
-    }
-
-    if (style == "gridCell") {
+    // 1. Compact Horizontal Mono Voice Button (tape, bowed, organ, brass, glass)
+    if (style == "voiceLink") {
         auto r = bounds.reduced(0.5f);
         if (on) {
-            const bool warnAccent = static_cast<bool>(button.getProperties().getWithDefault("warnAccent", false));
-            const bool irisDot    = static_cast<bool>(button.getProperties().getWithDefault("irisDot", false));
-            g.setColour(warnAccent ? theme.vermilion : theme.ink);
-            g.fillRect(r);
-            if (irisDot) {
-                g.setColour(theme.iris);
-                g.fillEllipse(r.getRight() - 6.5f, r.getY() + 3.0f, 3.8f, 3.8f);
-            }
+            g.setColour(theme.ink);
+            g.fillRoundedRectangle(r, 3.0f);
         } else {
             g.setColour(shouldDrawButtonAsDown ? theme.grid : (shouldDrawButtonAsHighlighted ? theme.recessed : theme.panel));
-            g.fillRect(r);
+            g.fillRoundedRectangle(r, 3.0f);
+            g.setColour(shouldDrawButtonAsHighlighted ? theme.inkMuted : theme.hairline);
+            g.drawRoundedRectangle(r, 3.0f, 1.0f);
         }
-        g.setColour(theme.hairline);
-        g.drawRect(r, 1.0f);
         return;
     }
 
-    // Crisp TE rectangular hardware key
+    // 2. Minimalist 1-Click Effect Toggle Pill with LED Dot
+    if (style == "fxToggle") {
+        auto r = bounds.reduced(0.5f);
+        const bool vermLed = static_cast<bool>(button.getProperties().getWithDefault("vermLed", false));
+        const juce::Colour ledCol = vermLed ? theme.vermilion : theme.sage;
+
+        g.setColour(on ? (shouldDrawButtonAsHighlighted ? theme.recessed : theme.panel)
+                       : (shouldDrawButtonAsHighlighted ? theme.bay : theme.bg.interpolatedWith(theme.bay, 0.55f)));
+        g.fillRoundedRectangle(r, 3.0f);
+        g.setColour(on ? (shouldDrawButtonAsHighlighted ? theme.inkMuted : theme.hairline) : theme.grid);
+        g.drawRoundedRectangle(r, 3.0f, 1.0f);
+
+        const float cy = r.getCentreY();
+        g.setColour(on ? ledCol : theme.hairline);
+        g.fillEllipse(r.getX() + 5.5f, cy - 2.1f, 4.2f, 4.2f);
+        return;
+    }
+
+    // 3. Joined Segmented Control / Matrix Cell (guitar|vocal, quantize, pulse, 5x2 harm matrix)
+    if (style == "segCell") {
+        const bool cTL = static_cast<bool>(button.getProperties().getWithDefault("cTL", false));
+        const bool cTR = static_cast<bool>(button.getProperties().getWithDefault("cTR", false));
+        const bool cBL = static_cast<bool>(button.getProperties().getWithDefault("cBL", false));
+        const bool cBR = static_cast<bool>(button.getProperties().getWithDefault("cBR", false));
+        const juce::String segMode = button.getProperties().getWithDefault("segMode", "ink").toString();
+
+        auto r = bounds.reduced(0.25f);
+        juce::Path p;
+        p.addRoundedRectangle(r.getX(), r.getY(), r.getWidth(), r.getHeight(), 3.0f, 3.0f, cTL, cTR, cBL, cBR);
+
+        if (on) {
+            const juce::Colour fillCol = (segMode == "pine")      ? theme.sage
+                                       : (segMode == "persimmon") ? theme.vermilion
+                                       : (segMode == "muted")     ? theme.inkMuted
+                                                                  : theme.ink;
+            g.setColour(fillCol);
+            g.fillPath(p);
+        } else {
+            g.setColour(shouldDrawButtonAsDown ? theme.grid : (shouldDrawButtonAsHighlighted ? theme.recessed : theme.panel));
+            g.fillPath(p);
+            g.setColour(theme.hairline.withAlpha(0.82f));
+            g.strokePath(p, juce::PathStrokeType(0.9f));
+        }
+        return;
+    }
+
+    // 4. Inline Utility Strip Link (fret, keys, cal, tuner, hold, safe, silence)
+    if (style == "utilLink") {
+        auto r = bounds.reduced(0.5f, 1.0f);
+        const bool hasDot  = static_cast<bool>(button.getProperties().getWithDefault("hasDot", false));
+        const bool useSage = static_cast<bool>(button.getProperties().getWithDefault("sageAccent", false));
+        const bool useVerm = static_cast<bool>(button.getProperties().getWithDefault("vermAccent", false));
+        const juce::Colour acc = useVerm ? theme.vermilion : (useSage ? theme.sage : theme.ink);
+
+        if (on) {
+            g.setColour(acc.withAlpha(theme.dark ? 0.18f : 0.12f));
+            g.fillRoundedRectangle(r, 3.0f);
+            g.setColour(acc.withAlpha(0.65f));
+            g.drawRoundedRectangle(r, 3.0f, 0.9f);
+        } else if (shouldDrawButtonAsHighlighted && button.isEnabled()) {
+            g.setColour(theme.recessed);
+            g.fillRoundedRectangle(r, 3.0f);
+        }
+
+        if (hasDot) {
+            const juce::Font f = teMono(8.1f, on);
+            const float tw = measureTextWidth(f, button.getButtonText());
+            const float totalW = 4.0f + 4.5f + tw;
+            const float startX = bounds.getCentreX() - totalW * 0.5f;
+            const float cy = r.getCentreY();
+            g.setColour(on ? theme.sage : theme.hairline);
+            g.fillEllipse(startX, cy - 2.0f, 4.0f, 4.0f);
+        }
+        return;
+    }
+
+    // 5. Crisp Architectural Action / Pill Button (setup, in-key, key sync, audio, dry)
+    if (style == "textLink") {
+        auto r = bounds.reduced(0.5f);
+        const bool useSage = static_cast<bool>(button.getProperties().getWithDefault("sageAccent", false));
+        const bool useVerm = static_cast<bool>(button.getProperties().getWithDefault("vermAccent", false));
+        const bool alwaysOutlined = static_cast<bool>(button.getProperties().getWithDefault("alwaysOutlined", false));
+        const juce::Colour acc = useVerm ? theme.vermilion : (useSage ? theme.sage : theme.ink);
+
+        if (on || alwaysOutlined) {
+            if (useSage || useVerm) {
+                g.setColour(useVerm ? theme.vermilionWash : theme.sageWash);
+                g.fillRoundedRectangle(r, 3.0f);
+                g.setColour(acc);
+                g.drawRoundedRectangle(r, 3.0f, 1.05f);
+            } else {
+                g.setColour(theme.ink);
+                g.fillRoundedRectangle(r, 3.0f);
+            }
+        } else {
+            g.setColour(shouldDrawButtonAsHighlighted && button.isEnabled() ? theme.recessed : theme.panel);
+            g.fillRoundedRectangle(r, 3.0f);
+            g.setColour(shouldDrawButtonAsHighlighted && button.isEnabled() ? theme.inkMuted : theme.hairline);
+            g.drawRoundedRectangle(r, 3.0f, 1.0f);
+        }
+        return;
+    }
+
+    // 6. Standard Grid / Setup Button
     auto r = bounds.reduced(0.5f);
-    const bool sageBtn = static_cast<bool>(button.getProperties().getWithDefault("sageAccent", false));
-    const bool warnBtn = static_cast<bool>(button.getProperties().getWithDefault("warnAccent", false));
+    const bool warnAccent = static_cast<bool>(button.getProperties().getWithDefault("warnAccent", false));
+    const bool sageBtn    = static_cast<bool>(button.getProperties().getWithDefault("sageAccent", false));
+    const juce::Colour acc = warnAccent ? theme.vermilion : (sageBtn ? theme.sage : theme.ink);
     if (on) {
-        g.setColour(sageBtn ? theme.sageWash : (warnBtn ? theme.vermilionWash : theme.ink));
-        g.fillRect(r);
-        g.setColour(sageBtn ? theme.sage : (warnBtn ? theme.vermilion : theme.ink));
-        g.drawRect(r, 1.0f);
+        if (warnAccent || sageBtn) {
+            g.setColour(warnAccent ? theme.vermilionWash : theme.sageWash);
+            g.fillRoundedRectangle(r, 3.0f);
+            g.setColour(acc);
+            g.drawRoundedRectangle(r, 3.0f, 1.05f);
+        } else {
+            g.setColour(theme.ink);
+            g.fillRoundedRectangle(r, 3.0f);
+        }
     } else {
         g.setColour(shouldDrawButtonAsDown ? theme.grid : (shouldDrawButtonAsHighlighted ? theme.recessed : theme.panel));
-        g.fillRect(r);
-        g.setColour(warnBtn ? theme.vermilion.withAlpha(0.8f)
-                            : (shouldDrawButtonAsHighlighted ? theme.ink : theme.hairline.withAlpha(0.85f)));
-        g.drawRect(r, 1.0f);
+        g.fillRoundedRectangle(r, 3.0f);
+        g.setColour(warnAccent ? theme.vermilion.withAlpha(0.75f)
+                               : (shouldDrawButtonAsHighlighted ? theme.inkMuted : theme.hairline));
+        g.drawRoundedRectangle(r, 3.0f, 1.0f);
     }
 }
 
@@ -513,685 +676,243 @@ void FretMIDILookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& bu
     const bool on = button.getToggleState();
     const bool enabled = button.isEnabled();
 
-    juce::Colour textCol = theme.ink;
-    juce::Font font = teSans(10.2f, on);
-    juce::Justification just = juce::Justification::centred;
-
-    if (style == "textLink") {
-        const bool rightAlign = static_cast<bool>(button.getProperties().getWithDefault("rightAlign", false));
-        const bool leftAlign  = static_cast<bool>(button.getProperties().getWithDefault("leftAlign", false));
-        const bool useSage    = static_cast<bool>(button.getProperties().getWithDefault("sageAccent", false));
-        const bool useIris    = static_cast<bool>(button.getProperties().getWithDefault("irisAccent", false));
-        const bool useVerm    = static_cast<bool>(button.getProperties().getWithDefault("vermAccent", false));
-        const bool monoLink   = static_cast<bool>(button.getProperties().getWithDefault("monoLink", false));
-        const float pt        = static_cast<float>(button.getProperties().getWithDefault("fontPt", 10.2));
-        just = rightAlign ? juce::Justification::centredRight
-                          : (leftAlign ? juce::Justification::centredLeft : juce::Justification::centred);
-        font = monoLink ? teMono(pt, on) : teSans(pt, on);
-        if (!enabled) {
-            textCol = theme.inkMuted.withAlpha(0.35f);
-        } else if (on) {
-            textCol = useVerm ? theme.vermilion : (useSage ? theme.sage : (useIris ? theme.iris : theme.ink));
-        } else {
-            textCol = shouldDrawButtonAsHighlighted ? theme.ink : theme.inkMuted;
-        }
-    } else if (style == "voiceLink") {
-        font = teSans(10.2f, on);
-        textCol = on ? theme.ink : (shouldDrawButtonAsHighlighted ? theme.ink : theme.inkMuted);
-        g.setColour(textCol);
-        g.setFont(font);
-        g.drawText(button.getButtonText(), button.getLocalBounds().withTrimmedTop(4), juce::Justification::centred, true);
+    if (style == "voiceLink") {
+        g.setColour(on ? theme.panel : theme.ink);
+        g.setFont(teMono(8.3f, on));
+        g.drawText(button.getButtonText(), button.getLocalBounds(), juce::Justification::centred, false);
         return;
-    } else if (style == "gridCell") {
-        const bool monoCell = static_cast<bool>(button.getProperties().getWithDefault("monoCell", false));
-        font = monoCell ? teMono(9.6f, on) : teSans(button.getHeight() <= 23 ? 9.4f : 10.2f, on);
-        textCol = on ? theme.bg : (shouldDrawButtonAsHighlighted ? theme.ink : theme.inkMuted);
-    } else {
-        const bool sageBtn = static_cast<bool>(button.getProperties().getWithDefault("sageAccent", false));
-        const bool warnBtn = static_cast<bool>(button.getProperties().getWithDefault("warnAccent", false));
-        font = teSans(9.8f, on);
-        if (on) {
-            textCol = sageBtn ? theme.sage : (warnBtn ? theme.vermilion : theme.bg);
-        } else {
-            textCol = warnBtn ? theme.vermilion : theme.ink;
-        }
     }
 
-    g.setColour(textCol);
-    g.setFont(font);
-    g.drawText(button.getButtonText(), button.getLocalBounds().reduced(2, 0), just, true);
+    if (style == "fxToggle") {
+        g.setColour(on ? theme.ink : (shouldDrawButtonAsHighlighted ? theme.ink : theme.inkMuted));
+        g.setFont(teMono(8.0f, on));
+        g.drawText(button.getButtonText(),
+                   button.getLocalBounds().withTrimmedLeft(13).withTrimmedRight(2),
+                   juce::Justification::centredLeft, false);
+        return;
+    }
+
+    if (style == "segCell") {
+        const juce::String segMode = button.getProperties().getWithDefault("segMode", "ink").toString();
+        const bool monoCell = static_cast<bool>(button.getProperties().getWithDefault("monoCell", true));
+        const float pt = static_cast<float>(button.getProperties().getWithDefault("fontPt", 8.2));
+        g.setFont(monoCell ? teMono(pt, on) : teSans(pt + 0.8f, on));
+        if (on) {
+            const bool whiteText = (segMode == "pine" || segMode == "persimmon");
+            g.setColour(whiteText ? juce::Colour(0xffffffff) : theme.panel);
+        } else {
+            g.setColour(shouldDrawButtonAsHighlighted ? theme.ink : theme.inkMuted);
+        }
+        g.drawText(button.getButtonText(), button.getLocalBounds(), juce::Justification::centred, false);
+        return;
+    }
+
+    if (style == "utilLink") {
+        const bool hasDot  = static_cast<bool>(button.getProperties().getWithDefault("hasDot", false));
+        const bool useSage = static_cast<bool>(button.getProperties().getWithDefault("sageAccent", false));
+        const bool useVerm = static_cast<bool>(button.getProperties().getWithDefault("vermAccent", false));
+        const juce::Colour acc = useVerm ? theme.vermilion : (useSage ? theme.sage : theme.ink);
+        g.setFont(teMono(8.1f, on));
+        if (!enabled) {
+            g.setColour(theme.inkMuted.withAlpha(0.38f));
+        } else if (on) {
+            g.setColour(acc);
+        } else {
+            g.setColour(shouldDrawButtonAsHighlighted ? theme.ink : theme.inkMuted);
+        }
+        auto tb = button.getLocalBounds();
+        if (hasDot) {
+            const juce::Font f = teMono(8.1f, on);
+            const float tw = measureTextWidth(f, button.getButtonText());
+            const float totalW = 4.0f + 4.5f + tw;
+            const float startX = static_cast<float>(button.getWidth()) * 0.5f - totalW * 0.5f;
+            g.drawText(button.getButtonText(),
+                       static_cast<int>(std::round(startX + 8.5f)), 0,
+                       static_cast<int>(std::ceil(tw)) + 6, button.getHeight(),
+                       juce::Justification::centredLeft, false);
+        } else {
+            g.drawText(button.getButtonText(), tb, juce::Justification::centred, false);
+        }
+        return;
+    }
+
+    if (style == "textLink") {
+        const bool useSage = static_cast<bool>(button.getProperties().getWithDefault("sageAccent", false));
+        const bool useVerm = static_cast<bool>(button.getProperties().getWithDefault("vermAccent", false));
+        const bool alwaysOutlined = static_cast<bool>(button.getProperties().getWithDefault("alwaysOutlined", false));
+        const float pt = static_cast<float>(button.getProperties().getWithDefault("fontPt", 8.3));
+        g.setFont(teMono(pt, on || alwaysOutlined));
+        if (!enabled) {
+            g.setColour(theme.inkMuted.withAlpha(0.38f));
+        } else if (on || alwaysOutlined) {
+            g.setColour(useVerm ? theme.vermilion : (useSage ? theme.sage : theme.panel));
+        } else {
+            g.setColour(theme.ink);
+        }
+        g.drawText(button.getButtonText(), button.getLocalBounds().reduced(2, 0), juce::Justification::centred, false);
+        return;
+    }
+
+    const bool warnBtn = static_cast<bool>(button.getProperties().getWithDefault("warnAccent", false));
+    const bool sageBtn = static_cast<bool>(button.getProperties().getWithDefault("sageAccent", false));
+    g.setFont(teMono(8.1f, on));
+    if (on) {
+        g.setColour(warnBtn ? theme.vermilion : (sageBtn ? theme.sage : theme.panel));
+    } else {
+        g.setColour(warnBtn ? theme.vermilion : theme.ink);
+    }
+    g.drawText(button.getButtonText(), button.getLocalBounds().reduced(2, 0), juce::Justification::centred, true);
 }
 
 juce::Font FretMIDILookAndFeel::getTextButtonFont(juce::TextButton&, int buttonHeight) {
-    return teSans(buttonHeight <= 22 ? 9.4f : 10.2f, false);
+    return teMono(buttonHeight <= 20 ? 8.0f : 8.4f, false);
 }
 
 juce::Font FretMIDILookAndFeel::getComboBoxFont(juce::ComboBox&) {
-    return teSans(10.0f, false);
+    return teSans(9.4f, false);
 }
 
 // ============================================================================
-// HairlineRotaryDial (Machined TE Color-Coded Rotary Encoder + Tabular Mono)
+// StudioRibbonFader (Slim Minimalist Precision Line Slider)
 // ============================================================================
-HairlineRotaryDial::HairlineRotaryDial(const EditorialTheme& themeRef,
-                                       juce::Colour EditorialTheme::* accentMember,
-                                       std::function<juce::String(double)> formatter)
-    : theme(themeRef), accentField(accentMember), valueFmt(std::move(formatter)) {
-    setSliderStyle(juce::Slider::RotaryVerticalDrag);
-    setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
-    setMouseDragSensitivity(130);
-    setScrollWheelEnabled(true);
-}
-
-void HairlineRotaryDial::paint(juce::Graphics& g) {
-    auto b = getLocalBounds().toFloat();
-    const float cx = b.getCentreX();
-    const float cy = b.getCentreY();
-    const float r  = std::min(b.getWidth(), b.getHeight()) * 0.5f - 5.0f;
-
-    const float norm = static_cast<float>(std::clamp(valueToProportionOfLength(getValue()), 0.0, 1.0));
-    const bool hover = isMouseOverOrDragging();
-    const juce::Colour accent = theme.*accentField;
-
-    constexpr float kStartA = -2.3561945f;
-    constexpr float kEndA   =  2.3561945f;
-    const float curA = kStartA + norm * (kEndA - kStartA);
-
-    // Subtle machined outer recess halo
-    g.setColour(theme.bay);
-    g.fillEllipse(cx - (r + 2.2f), cy - (r + 2.2f), (r + 2.2f) * 2.0f, (r + 2.2f) * 2.0f);
-
-    // 17 precision TE perimeter scale ticks (shown only when enabled — hidden on MIX & HARM for sleek simplicity)
-    if (showTicks) {
-        g.setColour(theme.inkMuted.withAlpha(0.38f));
-        for (int i = 0; i <= 16; ++i) {
-            const float a = kStartA + (static_cast<float>(i) / 16.0f) * (kEndA - kStartA);
-            const float rIn  = r + 1.5f;
-            const float rOut = r + ((i % 4 == 0) ? 4.2f : 2.8f);
-            g.drawLine(cx + rIn * std::sin(a), cy - rIn * std::cos(a),
-                       cx + rOut * std::sin(a), cy - rOut * std::cos(a), (i % 4 == 0) ? 0.95f : 0.7f);
-        }
-    }
-
-    // Tactile anodized matte encoder cap
-    g.setColour(hover ? theme.recessed : theme.panel);
-    g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
-
-    // Inner subtle machined lathe ring
-    g.setColour(theme.grid);
-    g.drawEllipse(cx - (r - 4.5f), cy - (r - 4.5f), (r - 4.5f) * 2.0f, (r - 4.5f) * 2.0f, 0.75f);
-
-    // Crisp outer encoder bezel
-    g.setColour(hover ? theme.ink : theme.hairline);
-    g.drawEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f, 1.15f);
-
-    // Signature TE color-coded active arc on encoder collar
-    if (norm > 0.005f) {
-        juce::Path arc;
-        arc.addCentredArc(cx, cy, r, r, 0.0f, kStartA, curA, true);
-        g.setColour(accent);
-        g.strokePath(arc, juce::PathStrokeType(2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-
-    // Color-coded physical pointer notch on cap rim
-    const float ix0 = cx + (r - 7.5f) * std::sin(curA);
-    const float iy0 = cy - (r - 7.5f) * std::cos(curA);
-    const float ix1 = cx + (r - 1.0f) * std::sin(curA);
-    const float iy1 = cy - (r - 1.0f) * std::cos(curA);
-    g.setColour(accent);
-    g.drawLine(ix0, iy0, ix1, iy1, 2.2f);
-
-    // Crisp tabular monospace readout centered inside cap
-    const juce::String txt = valueFmt ? valueFmt(getValue()) : juce::String(getValue(), 1);
-    g.setColour(theme.ink);
-    g.setFont(teMono(10.5f, true));
-    g.drawText(txt, b.toNearestInt().reduced(5, 0), juce::Justification::centred, false);
-}
-
-// ============================================================================
-// GraphicArtPad (TRUE 2D XY TE Micro-Instrument FX Screens — 100% STILL AT REST)
-// ============================================================================
-GraphicArtPad::GraphicArtPad(const EditorialTheme& themeRef,
-                             ArtKind kind,
-                             const juce::String& titleText,
-                             std::function<juce::String(double)> formatter)
-    : theme(themeRef), artKind(kind), labelText(titleText), valueFmt(std::move(formatter)) {
+StudioRibbonFader::StudioRibbonFader(const EditorialTheme& themeRef,
+                                     const juce::String& labelTitle,
+                                     juce::Colour EditorialTheme::* accentMember,
+                                     std::function<juce::String(double)> formatter,
+                                     bool bipolarCenter,
+                                     double bipolarZeroVal,
+                                     bool bypassAtMax)
+    : theme(themeRef),
+      titleText(labelTitle),
+      accentField(accentMember),
+      valueFmt(std::move(formatter)),
+      isBipolar(bipolarCenter),
+      zeroVal(bipolarZeroVal),
+      maxIsBypass(bypassAtMax) {
     setSliderStyle(juce::Slider::LinearHorizontal);
     setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
     setScrollWheelEnabled(true);
-    setMouseCursor(juce::MouseCursor::CrosshairCursor);
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
 }
 
-juce::Rectangle<float> GraphicArtPad::getArtRect() const {
+juce::Rectangle<float> StudioRibbonFader::getTrackBounds() const {
     const float w = static_cast<float>(getWidth());
     const float h = static_cast<float>(getHeight());
-    const float topPad = 16.0f;
-    return juce::Rectangle<float>(0.0f, topPad, w, std::max(10.0f, h - topPad));
+    const float lblW = titleText.isEmpty() ? 0.0f : 36.0f;
+    const float valW = 42.0f;
+    const float x0 = lblW + (lblW > 0.0f ? 4.0f : 5.0f);
+    const float tw = std::max(20.0f, w - x0 - valW - 6.0f);
+    return juce::Rectangle<float>(x0, h * 0.5f - 1.0f, tw, 2.0f);
 }
 
-void GraphicArtPad::syncXYFromParamIfExternal(float norm) {
-    if (!hasUserXY || std::abs(norm - lastSetNorm) > 0.015f) {
-        hasUserXY = false;
-        lastSetNorm = norm;
-        if (isPrimaryX()) {
-            xNorm = norm;
-        } else {
-            yNorm = norm;
-        }
-    }
+void StudioRibbonFader::applyMouseX(float mx) {
+    const auto tr = getTrackBounds();
+    if (tr.getWidth() <= 2.0f) return;
+    const double norm = std::clamp(static_cast<double>((mx - tr.getX()) / tr.getWidth()), 0.0, 1.0);
+    setValue(proportionOfLengthToValue(norm), juce::sendNotificationSync);
 }
 
-void GraphicArtPad::applyPointerToValue(const juce::MouseEvent& e) {
-    auto art = getArtRect().reduced(5.0f);
-    if (art.getWidth() <= 1.0f || art.getHeight() <= 1.0f) return;
-
-    const float ux = std::clamp((e.position.x - art.getX()) / art.getWidth(), 0.0f, 1.0f);
-    const float uy = std::clamp(1.0f - (e.position.y - art.getY()) / art.getHeight(), 0.0f, 1.0f);
-
-    xNorm = ux;
-    yNorm = uy;
-    hasUserXY = true;
-
-    const float primaryNorm   = isPrimaryX() ? ux : uy;
-    const float secondaryNorm = isPrimaryX() ? uy : ux;
-
-    lastSetNorm = primaryNorm;
-    setValue(proportionOfLengthToValue(static_cast<double>(primaryNorm)), juce::sendNotificationSync);
-    if (onSecondaryChanged) {
-        onSecondaryChanged(secondaryNorm);
-    }
-    repaint();
-}
-
-void GraphicArtPad::mouseDown(const juce::MouseEvent& e) {
+void StudioRibbonFader::mouseDown(const juce::MouseEvent& e) {
     if (e.mods.isRightButtonDown()) return;
-    draggingPad = true;
+    draggingTrack = true;
     startedDragging();
-    if (onSecondaryGestureStart) onSecondaryGestureStart();
-    applyPointerToValue(e);
+    applyMouseX(e.position.x);
 }
 
-void GraphicArtPad::mouseDrag(const juce::MouseEvent& e) {
-    if (e.mods.isRightButtonDown()) return;
-    applyPointerToValue(e);
+void StudioRibbonFader::mouseDrag(const juce::MouseEvent& e) {
+    if (!draggingTrack || e.mods.isRightButtonDown()) return;
+    applyMouseX(e.position.x);
 }
 
-void GraphicArtPad::mouseUp(const juce::MouseEvent&) {
-    if (draggingPad) {
-        draggingPad = false;
-        if (onSecondaryGestureEnd) onSecondaryGestureEnd();
+void StudioRibbonFader::mouseUp(const juce::MouseEvent&) {
+    if (draggingTrack) {
+        draggingTrack = false;
         stoppedDragging();
     }
 }
 
-void GraphicArtPad::mouseDoubleClick(const juce::MouseEvent&) {
-    if (isDoubleClickReturnEnabled()) {
-        hasUserXY = false;
-        startedDragging();
-        if (onSecondaryGestureStart) onSecondaryGestureStart();
-        setValue(getDoubleClickReturnValue(), juce::sendNotificationSync);
-        if (isPrimaryX()) yNorm = secondaryDefault;
-        else xNorm = secondaryDefault;
-        if (onSecondaryChanged) {
-            onSecondaryChanged(secondaryDefault);
-        }
-        if (onSecondaryGestureEnd) onSecondaryGestureEnd();
-        stoppedDragging();
-        repaint();
-    }
-}
-
-void GraphicArtPad::paint(juce::Graphics& g) {
-    const float norm = static_cast<float>(std::clamp(valueToProportionOfLength(getValue()), 0.0, 1.0));
-    syncXYFromParamIfExternal(norm);
+void StudioRibbonFader::paint(juce::Graphics& g) {
     const bool hover = isMouseOverOrDragging();
-    auto art = getArtRect();
+    const juce::Colour accent = theme.*accentField;
+    const float norm = static_cast<float>(std::clamp(valueToProportionOfLength(getValue()), 0.0, 1.0));
+    const bool isBypassed = !isBipolar && (maxIsBypass ? (norm >= 0.995f) : (norm <= 0.005f));
 
-    // Accent color per TE micro-instrument module
-    juce::Colour accent = theme.sage;
-    switch (artKind) {
-        case ArtKind::Warp:    accent = theme.sage;      break;
-        case ArtKind::Filter:  accent = theme.cobalt;    break;
-        case ArtKind::Shimmer: accent = theme.ochre;     break;
-        case ArtKind::Drive:   accent = theme.vermilion; break;
-        case ArtKind::Delay:   accent = theme.ochre;     break;
-        case ArtKind::Reverb:  accent = theme.iris;      break;
+    if (titleText.isNotEmpty()) {
+        g.setColour(hover ? theme.ink : theme.inkMuted);
+        g.setFont(teMono(8.0f, false));
+        g.drawText(titleText, 0, 0, 35, getHeight(), juce::Justification::centredLeft, false);
     }
 
-    // Top TE monospace micro-header: color dot + uppercase module name left, tabular % right
-    g.setColour(accent);
-    g.fillEllipse(1.0f, 5.2f, 4.6f, 4.6f);
-    g.setColour(hover ? theme.ink : theme.inkMuted);
-    g.setFont(teMono(8.6f, hover));
-    g.drawText(labelText.toUpperCase(), 9, 0, getWidth() / 2 + 12, 15, juce::Justification::centredLeft, false);
+    const juce::String txt = valueFmt ? valueFmt(getValue()) : juce::String(getValue(), 1);
+    const bool safeTxt = (txt == "safe");
+    const bool mutedTxt = (txt == "off" || txt == "open");
+    g.setColour(safeTxt ? theme.sage : (mutedTxt ? theme.inkMuted : theme.ink));
+    g.setFont(teMono(8.1f, !mutedTxt));
+    g.drawText(txt, getWidth() - 42, 0, 42, getHeight(), juce::Justification::centredRight, false);
 
-    const juce::String valStr = valueFmt ? valueFmt(getValue())
-                                         : (juce::String(static_cast<int>(std::lround(norm * 100.0f))) + "%");
-    g.setColour(theme.ink);
-    g.setFont(teMono(8.8f, false));
-    g.drawText(valStr, getWidth() / 2 - 4, 0, getWidth() / 2 + 4, 15, juce::Justification::centredRight, false);
+    const auto tr = getTrackBounds();
+    const float cy = static_cast<float>(getHeight()) * 0.5f;
 
-    // Recessed TE micro-instrument screen
-    g.setColour(theme.panel);
-    g.fillRect(art);
+    // Hairline track
+    g.setColour(isBypassed ? theme.grid.withAlpha(0.75f) : theme.grid);
+    g.fillRoundedRectangle(tr.getX(), cy - 0.8f, tr.getWidth(), 1.6f, 0.8f);
 
-    // Helper: crisp TE 2D target reticle
-    auto drawReticle = [&](float rx, float ry, juce::Colour col) {
-        g.setColour(theme.panel);
-        g.fillEllipse(rx - 4.4f, ry - 4.4f, 8.8f, 8.8f);
-        g.setColour(theme.ink);
-        g.drawEllipse(rx - 4.4f, ry - 4.4f, 8.8f, 8.8f, 1.25f);
-        g.setColour(col);
-        g.fillEllipse(rx - 1.9f, ry - 1.9f, 3.8f, 3.8f);
-    };
-
-    // Helper: faint 2-axis XY crosshair hairlines through active reticle
-    auto drawXYGuides = [&](float rx, float ry, juce::Colour col) {
-        g.setColour(col.withAlpha(hover ? 0.24f : 0.13f));
-        g.drawLine(art.getX() + 1.0f, ry, art.getRight() - 1.0f, ry, 0.7f);
-        g.drawLine(rx, art.getY() + 1.0f, rx, art.getBottom() - 1.0f, 0.7f);
-    };
-
-    {
-        juce::Graphics::ScopedSaveState ss(g);
-        g.reduceClipRegion(art.reduced(1.0f).toNearestInt());
-
-        const float x0 = art.getX() + 6.0f;
-        const float y0 = art.getY() + 6.0f;
-        const float w  = art.getWidth() - 12.0f;
-        const float h  = art.getHeight() - 12.0f;
-        const float cx = art.getCentreX();
-        const float cy = art.getCentreY();
-
-        const float dotX = x0 + xNorm * w;
-        const float dotY = y0 + (1.0f - yNorm) * h;
-
-        // Subtle TE 2-axis border midpoint tick marks (N / S / E / W) signaling true XY pad
-        g.setColour(theme.grid);
-        g.drawLine(cx, art.getY() + 1.0f, cx, art.getY() + 3.5f, 0.8f);
-        g.drawLine(cx, art.getBottom() - 3.5f, cx, art.getBottom() - 1.0f, 0.8f);
-        g.drawLine(art.getX() + 1.0f, cy, art.getX() + 3.5f, cy, 0.8f);
-        g.drawLine(art.getRight() - 3.5f, cy, art.getRight() - 1.0f, cy, 0.8f);
-
-        if (artKind == ArtKind::Warp) {
-            // TRUE 2-AXIS WARP: X = stereo chorus width/drift, Y = modulation/tape LFO rate (0.35x..3.8x)
-            const float width = xNorm;
-            const float rate  = yNorm;
-            g.setColour(theme.gridLight);
-            g.drawLine(art.getX() + 4.0f, cy, art.getRight() - 4.0f, cy, 0.75f);
-
-            const float amp = h * 0.28f;
-            const float cycles = 1.25f + 2.25f * rate;       // Y directly scales visible wave speed/cycles!
-            const float phaseSplit = width * 1.65f;          // X directly widens L/R phase split!
-            const float detuneMul  = 1.0f + width * 0.16f;
-
-            juce::Path waveL, waveR;
-            const int segs = 68;
-            for (int s = 0; s <= segs; ++s) {
-                const float u  = static_cast<float>(s) / static_cast<float>(segs);
-                const float px = x0 + u * w;
-                const float t  = u * juce::MathConstants<float>::twoPi * cycles;
-                const float wobbleL = width * 0.28f * std::sin(u * juce::MathConstants<float>::pi);
-                const float yL = cy - amp * std::sin(t + wobbleL);
-                const float yR = cy - amp * std::sin(t * detuneMul + phaseSplit);
-                if (s == 0) {
-                    waveL.startNewSubPath(px, yL);
-                    waveR.startNewSubPath(px, yR);
-                } else {
-                    waveL.lineTo(px, yL);
-                    waveR.lineTo(px, yR);
-                }
-            }
-
-            if (width > 0.01f) {
-                g.setColour(theme.sage.withAlpha(theme.dark ? 0.56f : 0.46f));
-                g.strokePath(waveR, juce::PathStrokeType(1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            }
-            g.setColour(theme.sage);
-            g.strokePath(waveL, juce::PathStrokeType(1.70f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-            g.setColour(theme.inkMuted.withAlpha(0.72f));
-            g.setFont(teMono(6.6f, false));
-            g.drawText(rate > 0.55f ? "FAST" : "SLOW", static_cast<int>(x0), static_cast<int>(art.getY() + 2.0f),
-                       26, 9, juce::Justification::centredLeft);
-            g.drawText(width < 0.08f ? "MONO" : "WIDE", static_cast<int>(art.getRight() - 34.0f),
-                       static_cast<int>(art.getBottom() - 12.0f), 28, 9, juce::Justification::centredRight);
-
-            drawXYGuides(dotX, dotY, theme.sage);
-            drawReticle(dotX, dotY, theme.sage);
-
-        } else if (artKind == ArtKind::Filter) {
-            // TRUE 2-AXIS FILTER: X = Cutoff (120Hz..18kHz), Y = Resonance (Q 0.71..5.2), 1:1 reticle right on the knee!
-            const float cutX    = dotX;
-            const float baseY   = art.getBottom() - 12.0f;
-            const float passY   = baseY - 9.0f;
-            const float peakY   = std::clamp(dotY, art.getY() + 6.0f, passY);
-            const float resPeak = std::max(0.0f, passY - peakY);
-
-            g.setColour(theme.gridLight);
-            for (int q = 1; q <= 3; ++q) {
-                const float gx = x0 + (static_cast<float>(q) * 0.25f) * w;
-                g.drawLine(gx, art.getY() + 7.0f, gx, baseY, 0.7f);
-            }
-            g.setColour(theme.grid);
-            g.drawLine(art.getX() + 4.0f, baseY, art.getRight() - 4.0f, baseY, 0.85f);
-
-            juce::Path curve;
-            const int segs = 48;
-            for (int s = 0; s <= segs; ++s) {
-                const float u  = static_cast<float>(s) / static_cast<float>(segs);
-                const float px = art.getX() + 1.0f + u * (art.getWidth() - 2.0f);
-                const float dx = (px - cutX) / std::max(9.0f, w * 0.20f);
-                float py = passY;
-                if (dx < 0.0f) {
-                    const float res = std::exp(-dx * dx * 2.2f) * resPeak;
-                    py = std::clamp(passY - res, art.getY() + 6.0f, passY);
-                } else {
-                    const float drop = 1.0f - 1.0f / (1.0f + dx * dx * 2.1f);
-                    py = peakY + drop * (baseY - peakY);
-                }
-                if (s == 0) curve.startNewSubPath(px, py);
-                else curve.lineTo(px, py);
-            }
-
-            juce::Path fillPath = curve;
-            fillPath.lineTo(art.getRight() - 1.0f, baseY);
-            fillPath.lineTo(art.getX() + 1.0f, baseY);
-            fillPath.closeSubPath();
-
-            g.setColour(theme.cobaltWash.withAlpha(theme.dark ? 0.65f : 0.88f));
-            g.fillPath(fillPath);
-
-            g.setColour(theme.cobalt);
-            g.strokePath(curve, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-            g.setColour(theme.cobalt.withAlpha(0.32f));
-            g.drawLine(cutX, peakY, cutX, baseY, 0.8f);
-
-            g.setColour(theme.inkMuted.withAlpha(0.75f));
-            g.setFont(teMono(6.6f, false));
-            g.drawText("Q", static_cast<int>(x0), static_cast<int>(art.getY() + 2.0f), 14, 9, juce::Justification::centredLeft);
-            g.drawText("LO", static_cast<int>(x0), static_cast<int>(baseY + 2.0f), 18, 10, juce::Justification::centredLeft);
-            g.drawText("HI", static_cast<int>(art.getRight() - 24.0f), static_cast<int>(baseY + 2.0f), 18, 10, juce::Justification::centredRight);
-
-            drawXYGuides(dotX, dotY, theme.cobalt);
-            drawReticle(dotX, dotY, theme.cobalt);
-
-        } else if (artKind == ArtKind::Shimmer) {
-            // TRUE 2-AXIS SHIMMER: Y = shimmer level/feedback, X = octave color (+1 warm left -> +2 bright crystal right)
-            const float amt   = yNorm;
-            const float color = xNorm;
-            const float yDry  = art.getBottom() - 12.0f;
-            const float yOct1 = art.getCentreY();
-            const float yOct2 = art.getY() + 12.0f;
-            const float lineL = x0 + 22.0f;
-            const float lineR = art.getRight() - 6.0f;
-            const float starX = std::clamp(dotX, lineL + 2.0f, lineR - 2.0f);
-            const float reachY = std::clamp(dotY, yOct2, yDry);
-
-            const float staveY[3] = {yDry, yOct1, yOct2};
-            static constexpr const char* kStaveNames[3] = {"DRY", "+1", "+2"};
-            for (int i = 0; i < 3; ++i) {
-                g.setColour(i == 0 ? theme.grid : theme.gridLight);
-                g.drawLine(lineL, staveY[i], lineR, staveY[i], i == 0 ? 1.0f : 0.8f);
-                const bool lit = (i == 0) || (i == 1 && amt > 0.04f) || (i == 2 && amt > 0.14f && color > 0.25f);
-                g.setColour(i == 0 ? theme.ink : (lit ? theme.ochre : theme.inkMuted.withAlpha(0.55f)));
-                g.setFont(teMono(6.8f, lit));
-                g.drawText(kStaveNames[i], static_cast<int>(x0), static_cast<int>(staveY[i]) - 5,
-                           21, 10, juce::Justification::centredLeft);
-            }
-
-            if (amt > 0.02f) {
-                g.setColour(theme.ochre.withAlpha(0.52f));
-                const float dash[2] = {2.5f, 2.5f};
-                g.drawDashedLine(juce::Line<float>(starX, yDry - 3.5f, starX, reachY), dash, 2, 1.05f);
-            }
-
-            auto drawStar = [&](float sx, float sy, float r, float alpha) {
-                if (r < 1.2f || alpha <= 0.02f) return;
-                juce::Path st;
-                const float ri = r * 0.28f;
-                for (int k = 0; k < 8; ++k) {
-                    const float ang = static_cast<float>(k) * (juce::MathConstants<float>::pi * 0.25f);
-                    const float rad = (k % 2 == 0) ? r : ri;
-                    const float px = sx + rad * std::cos(ang);
-                    const float py = sy + rad * std::sin(ang);
-                    if (k == 0) st.startNewSubPath(px, py);
-                    else st.lineTo(px, py);
-                }
-                st.closeSubPath();
-                g.setColour(theme.ochre.withAlpha(alpha));
-                g.fillPath(st);
-            };
-
-            // DRY root anchor moves horizontally with shimmer voice placement
-            g.setColour(theme.ink);
-            g.fillEllipse(starX - 2.8f, yDry - 2.8f, 5.6f, 5.6f);
-
-            // +1 OCT warm stars (stronger on left/center)
-            if (amt > 0.03f) {
-                const float warmW = 1.10f - 0.35f * color;
-                const float a1 = std::clamp(amt * warmW, 0.0f, 1.0f);
-                drawStar(starX, yOct1, 2.8f + 4.8f * amt * warmW, a1);
-                drawStar(std::max(lineL + 3.0f, starX - 16.0f), yOct1, 1.8f + 2.8f * amt * warmW, a1 * 0.60f);
-            }
-            // +2 OCT crystalline air stars (bloom dramatically as X moves right!)
-            if (amt > 0.06f) {
-                const float airW = 0.22f + 0.95f * color;
-                const float a2 = std::clamp(amt * airW, 0.0f, 1.0f);
-                drawStar(starX, yOct2, 2.0f + 5.6f * amt * airW, a2);
-                drawStar(std::min(lineR - 3.0f, starX + 15.0f), yOct2, 1.5f + 3.2f * amt * airW, a2 * 0.70f);
-            }
-
-            g.setColour(theme.inkMuted.withAlpha(0.72f));
-            g.setFont(teMono(6.6f, false));
-            g.drawText(color < 0.45f ? "WARM" : "AIR", static_cast<int>(art.getRight() - 32.0f),
-                       static_cast<int>(art.getBottom() - 12.0f), 26, 9, juce::Justification::centredRight);
-
-            drawXYGuides(dotX, dotY, theme.ochre);
-            drawReticle(dotX, dotY, theme.ochre);
-
-        } else if (artKind == ArtKind::Drive) {
-            // TRUE 2-AXIS DRIVE: Y = saturation gain, X = character (0 = warm asymmetric TUBE -> 1 = tight symmetric CRISP)
-            const float amt  = yNorm;
-            const float bias = xNorm;
-            const float railHalf = h * 0.27f;
-            const float topRailY = cy - railHalf;
-            const float botRailY = cy + railHalf;
-
-            g.setColour(theme.gridLight);
-            g.drawLine(art.getX() + 4.0f, cy, art.getRight() - 4.0f, cy, 0.7f);
-
-            g.setColour(theme.vermilion.withAlpha(0.66f));
-            const float dashLen = 4.0f;
-            for (float dx = x0; dx < x0 + w; dx += dashLen * 2.0f) {
-                const float xEnd = std::min(x0 + w, dx + dashLen);
-                g.drawLine(dx, topRailY, xEnd, topRailY, 0.95f);
-                g.drawLine(dx, botRailY, xEnd, botRailY, 0.95f);
-            }
-
-            // Mirrors exact PreviewSynth DSP: left = even-harmonic asymmetric tube curve, right = tight symmetric crunch!
-            const float preGain = 0.60f + (2.4f + 3.2f * bias) * std::pow(amt, 1.05f);
-            const float asym    = (1.0f - bias) * 0.42f * amt;
-
-            juce::Path wave;
-            juce::Path clipFill;
-            const int segs = 80;
-            for (int s = 0; s <= segs; ++s) {
-                const float u  = static_cast<float>(s) / static_cast<float>(segs);
-                const float px = x0 + u * w;
-                const float raw = std::sin(u * juce::MathConstants<float>::twoPi * 2.0f) * preGain;
-                const float shaped = raw + asym * (raw * raw) - asym * 0.35f;
-                const float sat = (amt < 0.01f) ? raw : std::tanh(shaped);
-                const float py  = cy - std::clamp(sat, -1.0f, 1.0f) * railHalf;
-                if (s == 0) {
-                    wave.startNewSubPath(px, py);
-                    clipFill.startNewSubPath(px, cy);
-                    clipFill.lineTo(px, py);
-                } else {
-                    wave.lineTo(px, py);
-                    clipFill.lineTo(px, py);
-                }
-            }
-            clipFill.lineTo(x0 + w, cy);
-            clipFill.closeSubPath();
-
-            if (amt > 0.03f) {
-                g.setColour(theme.vermilionWash.withAlpha(theme.dark ? (0.30f + 0.35f * amt) : (0.45f + 0.42f * amt)));
-                g.fillPath(clipFill);
-            }
-            g.setColour(amt < 0.05f ? theme.ink : theme.vermilion);
-            g.strokePath(wave, juce::PathStrokeType(1.75f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-            g.setColour(theme.inkMuted.withAlpha(bias < 0.5f ? 0.90f : 0.52f));
-            g.setFont(teMono(6.6f, false));
-            g.drawText("TUBE", static_cast<int>(x0), static_cast<int>(art.getBottom() - 12.0f),
-                       26, 9, juce::Justification::centredLeft);
-            g.setColour(theme.inkMuted.withAlpha(bias >= 0.5f ? 0.90f : 0.52f));
-            g.drawText("CRISP", static_cast<int>(art.getRight() - 34.0f), static_cast<int>(art.getBottom() - 12.0f),
-                       28, 9, juce::Justification::centredRight);
-
-            drawXYGuides(dotX, dotY, theme.vermilion);
-            drawReticle(dotX, dotY, theme.vermilion);
-
-        } else if (artKind == ArtKind::Delay) {
-            // TRUE 2-AXIS DELAY: Y = echo level & feedback, X = echo time (90 ms slapback -> 420 ms L / 630 ms R!)
-            const float amt     = yNorm;
-            const float timeN   = xNorm;
-            const float baseY   = art.getBottom() - 14.0f;
-            const float topY    = art.getY() + 9.0f;
-            const float maxBarH = baseY - topY;
-
-            g.setColour(theme.grid);
-            g.drawLine(x0, baseY, x0 + w, baseY, 0.9f);
-
-            // Tap 0: DRY reference impulse on far left
-            const float dryX = x0 + 5.0f;
-            const float dryH = maxBarH * 0.86f;
-            g.setColour(theme.ink);
-            g.drawLine(dryX, baseY, dryX, baseY - dryH, 2.1f);
-            g.fillEllipse(dryX - 2.0f, baseY - dryH - 2.0f, 4.0f, 4.0f);
-
-            g.setColour(theme.ink);
-            g.setFont(teMono(6.6f, true));
-            g.drawText("DRY", static_cast<int>(dryX - 3.0f), static_cast<int>(baseY + 2.0f), 22, 10, juce::Justification::centredLeft);
-
-            // X physically spreads echo bars apart across time; Y physically scales bar height & decay tail!
-            const float availW = std::max(24.0f, (x0 + w - 4.0f) - dryX);
-            const float tapStep = availW * (0.11f + 0.17f * timeN);
-            const int nTaps = (amt < 0.02f) ? 0 : std::clamp(static_cast<int>(std::floor(availW / tapStep)), 2, 6);
-
-            if (nTaps > 0) {
-                juce::Path envCurve;
-                const float spanW = std::min(availW, static_cast<float>(nTaps) * tapStep);
-                for (int s = 0; s <= 28; ++s) {
-                    const float u  = static_cast<float>(s) / 28.0f;
-                    const float ex = dryX + u * spanW;
-                    const float tVal = u * static_cast<float>(nTaps);
-                    const float dec  = std::pow(0.46f + 0.44f * amt, tVal);
-                    const float eh   = maxBarH * (0.14f + 0.78f * amt) * dec;
-                    const float ey   = baseY - eh;
-                    if (s == 0) envCurve.startNewSubPath(ex, ey);
-                    else envCurve.lineTo(ex, ey);
-                }
-                const float dashPattern[2] = {2.5f, 2.5f};
-                juce::Path dashedEnv;
-                juce::PathStrokeType(0.9f).createDashedStroke(dashedEnv, envCurve, dashPattern, 2);
-                g.setColour(theme.ochre.withAlpha(0.55f));
-                g.fillPath(dashedEnv);
-
-                for (int t = 1; t <= nTaps; ++t) {
-                    const float bx    = dryX + static_cast<float>(t) * tapStep;
-                    if (bx > x0 + w - 2.0f) break;
-                    const float tf    = static_cast<float>(t) / static_cast<float>(nTaps);
-                    const float decay = std::pow(0.46f + 0.44f * amt, static_cast<float>(t));
-                    const float bh    = std::max(3.0f, maxBarH * (0.14f + 0.78f * amt) * decay);
-                    g.setColour(theme.ochre.withAlpha(0.40f + 0.60f * (1.0f - tf * 0.42f)));
-                    g.drawLine(bx, baseY, bx, baseY - bh, 1.9f);
-                    g.fillEllipse(bx - 2.0f, baseY - bh - 2.0f, 4.0f, 4.0f);
-                }
-            }
-
-            // Live real millisecond readout for X-axis delay time (90ms..420ms)
-            const int delayMs = static_cast<int>(std::lround(90.0f + 330.0f * timeN));
-            g.setColour(theme.ochre);
-            g.setFont(teMono(6.6f, false));
-            g.drawText(juce::String(delayMs) + "ms", static_cast<int>(art.getRight() - 38.0f),
-                       static_cast<int>(baseY + 2.0f), 32, 10, juce::Justification::centredRight);
-
-            drawXYGuides(dotX, dotY, theme.ochre);
-            drawReticle(dotX, dotY, theme.ochre);
-
-        } else if (artKind == ArtKind::Reverb) {
-            // TRUE 2-AXIS REVERB: Y = room size/depth (ROOM -> HALL), X = FDN tone damping (DARK 1.2kHz -> BRIGHT 9.8kHz)
-            const float depth = yNorm;
-            const float tone  = xNorm;
-            const auto outer = art.reduced(5.0f);
-            const float innerScale = 0.78f - 0.64f * depth;
-            const float innerW = outer.getWidth() * innerScale;
-            const float innerH = outer.getHeight() * innerScale;
-
-            const float minVx = outer.getX() + innerW * 0.5f + 3.0f;
-            const float maxVx = outer.getRight() - innerW * 0.5f - 3.0f;
-            const float minVy = outer.getY() + innerH * 0.5f + 3.0f;
-            const float maxVy = outer.getBottom() - innerH * 0.5f - 3.0f;
-            const float vx = std::clamp(dotX, std::min(minVx, cx), std::max(maxVx, cx));
-            const float vy = std::clamp(dotY, std::min(minVy, cy), std::max(maxVy, cy));
-
-            const juce::Rectangle<float> backWall(vx - innerW * 0.5f, vy - innerH * 0.5f, innerW, innerH);
-
-            // Back wall luminance reflects real FDN damping brightness (X-axis: DARK felt -> BRIGHT glass)
-            const float wallAlpha = theme.dark ? (0.35f + 0.55f * tone) : (0.40f + 0.55f * tone);
-            g.setColour(theme.irisWash.withAlpha(wallAlpha));
-            g.fillRect(backWall);
-
-            g.setColour(theme.iris.withAlpha(0.32f + 0.35f * tone));
-            g.drawLine(outer.getX(),     outer.getY(),      backWall.getX(),     backWall.getY(),      0.8f);
-            g.drawLine(outer.getRight(), outer.getY(),      backWall.getRight(), backWall.getY(),      0.8f);
-            g.drawLine(outer.getX(),     outer.getBottom(), backWall.getX(),     backWall.getBottom(), 0.8f);
-            g.drawLine(outer.getRight(), outer.getBottom(), backWall.getRight(), backWall.getBottom(), 0.8f);
-
-            const int layers = 8;
-            for (int i = 0; i < layers; ++i) {
-                const float t = static_cast<float>(i) / static_cast<float>(layers - 1);
-                const float lx = outer.getX()      + t * (backWall.getX()      - outer.getX());
-                const float ly = outer.getY()      + t * (backWall.getY()      - outer.getY());
-                const float lw = outer.getWidth()  + t * (backWall.getWidth()  - outer.getWidth());
-                const float lh = outer.getHeight() + t * (backWall.getHeight() - outer.getHeight());
-                const float frameAlpha = (0.22f + 0.68f * t) * (0.65f + 0.35f * tone);
-                g.setColour(theme.iris.withAlpha(std::min(1.0f, frameAlpha)));
-                g.drawRect(lx, ly, lw, lh, (i == layers - 1) ? (1.15f + 0.55f * tone) : 0.85f);
-            }
-
-            g.setColour(theme.inkMuted.withAlpha(0.75f));
-            g.setFont(teMono(6.6f, false));
-            g.drawText(depth < 0.45f ? "ROOM" : "HALL", static_cast<int>(outer.getX() + 2.0f),
-                       static_cast<int>(outer.getBottom() - 10.0f), 28, 9, juce::Justification::centredLeft);
-            g.drawText(tone < 0.45f ? "DARK" : "BRIGHT", static_cast<int>(outer.getRight() - 34.0f),
-                       static_cast<int>(outer.getBottom() - 10.0f), 32, 9, juce::Justification::centredRight);
-
-            drawXYGuides(dotX, dotY, theme.iris);
-            drawReticle(dotX, dotY, theme.iris);
+    const float cx = tr.getX() + norm * tr.getWidth();
+    if (isBipolar) {
+        const float zeroN = static_cast<float>(std::clamp(valueToProportionOfLength(zeroVal), 0.0, 1.0));
+        const float zx = tr.getX() + zeroN * tr.getWidth();
+        g.setColour(theme.hairline);
+        g.drawLine(zx, cy - 3.0f, zx, cy + 3.0f, 1.0f);
+        const float x0 = std::min(zx, cx);
+        const float fw = std::abs(cx - zx);
+        if (fw > 0.6f) {
+            g.setColour(accent);
+            g.fillRoundedRectangle(x0, cy - 0.85f, fw, 1.7f, 0.85f);
+        }
+    } else if (!isBypassed && norm > 0.005f) {
+        const float fw = cx - tr.getX();
+        if (fw > 0.6f) {
+            g.setColour(accent);
+            g.fillRoundedRectangle(tr.getX(), cy - 0.85f, fw, 1.7f, 0.85f);
         }
     }
 
-    // Crisp TE 1px instrument screen bezel
-    g.setColour(hover ? theme.ink : theme.hairline);
-    g.drawRect(art.reduced(0.5f), 1.05f);
+    // Crisp circular thumb cap
+    const juce::Colour capCol = theme.dark ? juce::Colour(0xff22211e) : juce::Colour(0xffffffff);
+    g.setColour(capCol);
+    g.fillEllipse(cx - 4.1f, cy - 4.1f, 8.2f, 8.2f);
+    g.setColour(isBypassed ? theme.hairline : (hover ? accent : theme.ink));
+    g.drawEllipse(cx - 4.1f, cy - 4.1f, 8.2f, 8.2f, 1.35f);
 }
 
 // ============================================================================
-// PresetBarComponent ([ <-   01  tape deck tone   -> ])
+// PresetBarComponent -- Minimalist Architectural Patch Bar [ < | 01 Tape Deck | > ]
 // ============================================================================
 PresetBarComponent::PresetBarComponent(const EditorialTheme& themeRef,
-                                       std::function<void(int)> onSelectPreset)
-    : theme(themeRef), onSelect(std::move(onSelectPreset)) {
+                                       FretMIDIProcessor& procRef,
+                                       std::function<void(int)> onSelectPreset,
+                                       std::function<void(int)> onSelectUserPreset,
+                                       std::function<void()> onSaveUserPreset,
+                                       std::function<void(int)> onDeleteUserPreset)
+    : theme(themeRef),
+      proc(procRef),
+      onSelect(std::move(onSelectPreset)),
+      onSelectUser(std::move(onSelectUserPreset)),
+      onSaveUser(std::move(onSaveUserPreset)),
+      onDeleteUser(std::move(onDeleteUserPreset)) {
     setMouseCursor(juce::MouseCursor::PointingHandCursor);
 }
 
 void PresetBarComponent::setPresetIndex(int idx) {
     currentIdx = std::clamp(idx, 0, kNumPresets - 1);
     repaint();
+}
+
+void PresetBarComponent::setActiveUserIndex(int userIdx) {
+    if (userIdx != activeUserIdx) {
+        activeUserIdx = userIdx;
+        repaint();
+    }
 }
 
 void PresetBarComponent::setDirty(bool dirty) {
@@ -1210,66 +931,89 @@ void PresetBarComponent::setOverrideLabel(const juce::String& lbl) {
 
 void PresetBarComponent::paint(juce::Graphics& g) {
     auto b = getLocalBounds().toFloat().reduced(0.5f);
-    const float arrowW = 30.0f;
+    const float arrowW = 22.0f;
 
     g.setColour(theme.panel);
-    g.fillRect(b);
+    g.fillRoundedRectangle(b, 3.0f);
 
     if (hoverZone == 1) {
         g.setColour(theme.recessed);
-        g.fillRect(b.getX(), b.getY(), arrowW, b.getHeight());
+        g.fillRoundedRectangle(b.getX() + 0.5f, b.getY() + 0.5f, arrowW, b.getHeight() - 1.0f, 2.5f);
     } else if (hoverZone == 3) {
         g.setColour(theme.recessed);
-        g.fillRect(b.getRight() - arrowW, b.getY(), arrowW, b.getHeight());
+        g.fillRoundedRectangle(b.getRight() - arrowW - 0.5f, b.getY() + 0.5f, arrowW, b.getHeight() - 1.0f, 2.5f);
     } else if (hoverZone == 2) {
         g.setColour(theme.recessed.withAlpha(0.55f));
-        g.fillRect(b.getX() + arrowW, b.getY(), b.getWidth() - 2.0f * arrowW, b.getHeight());
+        g.fillRect(b.getX() + arrowW, b.getY() + 0.5f, b.getWidth() - arrowW * 2.0f, b.getHeight() - 1.0f);
     }
 
-    g.setColour(theme.hairline);
-    g.drawRect(b, 1.0f);
-
     g.setColour(theme.grid);
-    g.drawLine(b.getX() + arrowW, b.getY() + 4.0f, b.getX() + arrowW, b.getBottom() - 4.0f, 0.8f);
-    g.drawLine(b.getRight() - arrowW, b.getY() + 4.0f, b.getRight() - arrowW, b.getBottom() - 4.0f, 0.8f);
+    g.drawLine(b.getX() + arrowW, b.getY() + 1.0f, b.getX() + arrowW, b.getBottom() - 1.0f, 1.0f);
+    g.drawLine(b.getRight() - arrowW, b.getY() + 1.0f, b.getRight() - arrowW, b.getBottom() - 1.0f, 1.0f);
+
+    g.setColour(hoverZone != 0 ? theme.inkMuted : theme.hairline);
+    g.drawRoundedRectangle(b, 3.0f, 1.0f);
 
     const float cy = b.getCentreY();
-    auto drawArrow = [&](float cx, bool left) {
-        const float dir = left ? -1.0f : 1.0f;
+    auto drawChev = [&](float cx, bool left) {
+        const float d = left ? -1.0f : 1.0f;
         juce::Path p;
-        p.startNewSubPath(cx - dir * 4.5f, cy);
-        p.lineTo(cx + dir * 4.5f, cy);
-        p.startNewSubPath(cx + dir * 1.2f, cy - 3.0f);
-        p.lineTo(cx + dir * 4.5f, cy);
-        p.lineTo(cx + dir * 1.2f, cy + 3.0f);
+        p.startNewSubPath(cx - d * 1.4f, cy - 3.0f);
+        p.lineTo(cx + d * 1.8f, cy);
+        p.lineTo(cx - d * 1.4f, cy + 3.0f);
         g.setColour((left ? hoverZone == 1 : hoverZone == 3) ? theme.ink : theme.inkMuted);
-        g.strokePath(p, juce::PathStrokeType(1.1f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+        g.strokePath(p, juce::PathStrokeType(1.2f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
     };
-    drawArrow(b.getX() + arrowW * 0.5f, true);
-    drawArrow(b.getRight() - arrowW * 0.5f, false);
+    drawChev(b.getX() + arrowW * 0.5f, true);
+    drawChev(b.getRight() - arrowW * 0.5f, false);
 
-    // TE monospace patch index `01..08` (or `--` in VST3 MIDI-only boot) + crisp sans preset name
+    const auto& userList = proc.getUserPresets();
+    const bool hasActiveUser = (overrideLabel.isEmpty() && activeUserIdx >= 0
+                                && activeUserIdx < static_cast<int>(userList.size()));
     const bool useOverride = overrideLabel.isNotEmpty();
-    const juce::String idxStr = useOverride ? "--" : juce::String::formatted("%02d", currentIdx + 1);
-    g.setColour(useOverride ? theme.inkMuted : (currentIdx >= 6 ? theme.cobalt : theme.vermilion));
-    g.setFont(teMono(9.2f, true));
-    g.drawText(idxStr, static_cast<int>(b.getX() + arrowW + 9.0f), static_cast<int>(b.getY()),
-               24, static_cast<int>(b.getHeight()), juce::Justification::centredLeft, false);
+    const bool isRandLabel = (overrideLabel == "Random");
 
-    const juce::String displayName = useOverride
-        ? overrideLabel
-        : (juce::String(kPresetNames[currentIdx]) + (isDirty ? " *" : ""));
+    juce::Colour idxCol;
+    juce::String idxStr;
+    juce::String displayName;
+    if (hasActiveUser) {
+        const auto& up = userList[static_cast<size_t>(activeUserIdx)];
+        idxCol = up.vocal ? theme.sage : theme.vermilion;
+        idxStr = up.code;
+        displayName = up.name + (isDirty ? "*" : "");
+    } else {
+        idxCol = isRandLabel
+            ? (currentIdx >= 6 ? theme.sage : theme.vermilion)
+            : (useOverride ? theme.inkMuted : (currentIdx >= 6 ? theme.sage : theme.vermilion));
+        idxStr = isRandLabel
+            ? "RN"
+            : (useOverride ? "--" : juce::String::formatted("%02d", currentIdx + 1));
+        displayName = useOverride
+            ? (overrideLabel + (isDirty ? "*" : ""))
+            : (juce::String(kPresetNames[currentIdx]) + (isDirty ? "*" : ""));
+    }
+
+    const juce::Font fIdx = teMono(8.4f, true);
+    const juce::Font fNam = teMedium(10.6f);
+    const float wIdx = measureTextWidth(fIdx, idxStr);
+    const float wNam = measureTextWidth(fNam, displayName);
+    const float totalW = wIdx + 6.0f + wNam;
+    const float startX = b.getCentreX() - totalW * 0.5f;
+
+    g.setColour(idxCol);
+    g.setFont(fIdx);
+    g.drawText(idxStr, static_cast<int>(std::floor(startX)), 0, static_cast<int>(std::ceil(wIdx)) + 4,
+               getHeight(), juce::Justification::centredLeft, false);
+
     g.setColour(theme.ink);
-    g.setFont(teMedium(12.2f));
-    g.drawText(displayName,
-               static_cast<int>(b.getX() + arrowW + 24.0f), static_cast<int>(b.getY()),
-               static_cast<int>(b.getWidth() - 2.0f * arrowW - 48.0f), static_cast<int>(b.getHeight()),
-               juce::Justification::centred, true);
+    g.setFont(fNam);
+    g.drawText(displayName, static_cast<int>(std::floor(startX + wIdx + 6.0f)), 0,
+               static_cast<int>(std::ceil(wNam)) + 8, getHeight(), juce::Justification::centredLeft, true);
 }
 
 void PresetBarComponent::mouseMove(const juce::MouseEvent& e) {
     const float x = e.position.x;
-    const int z = (x < 30.0f) ? 1 : ((x > static_cast<float>(getWidth()) - 30.0f) ? 3 : 2);
+    const int z = (x < 22.0f) ? 1 : ((x > static_cast<float>(getWidth()) - 22.0f) ? 3 : 2);
     if (z != hoverZone) { hoverZone = z; repaint(); }
 }
 
@@ -1280,38 +1024,83 @@ void PresetBarComponent::mouseExit(const juce::MouseEvent&) {
 void PresetBarComponent::mouseUp(const juce::MouseEvent& e) {
     if (!getLocalBounds().contains(e.getPosition())) return;
     const float x = e.position.x;
-    if (x < 30.0f) {
-        const int next = (currentIdx + kNumPresets - 1) % kNumPresets;
-        currentIdx = next;
+    const auto& userList = proc.getUserPresets();
+    const int userCnt = static_cast<int>(userList.size());
+    const int totalCnt = kNumPresets + userCnt;
+    auto stepUnified = [&](int delta) {
+        const int curPos = (activeUserIdx >= 0 && activeUserIdx < userCnt)
+            ? (kNumPresets + activeUserIdx)
+            : currentIdx;
+        const int nextPos = (overrideLabel == "Random" && delta < 0)
+            ? curPos
+            : ((curPos + delta + totalCnt) % totalCnt);
         isDirty = false;
         overrideLabel.clear();
-        if (onSelect) onSelect(next);
+        if (nextPos < kNumPresets) {
+            activeUserIdx = -1;
+            currentIdx = nextPos;
+            if (onSelect) onSelect(nextPos);
+        } else {
+            activeUserIdx = nextPos - kNumPresets;
+            if (onSelectUser) onSelectUser(activeUserIdx);
+        }
         repaint();
-    } else if (x > static_cast<float>(getWidth()) - 30.0f) {
-        const int next = (currentIdx + 1) % kNumPresets;
-        currentIdx = next;
-        isDirty = false;
-        overrideLabel.clear();
-        if (onSelect) onSelect(next);
-        repaint();
+    };
+
+    if (x < 22.0f) {
+        stepUnified(-1);
+    } else if (x > static_cast<float>(getWidth()) - 22.0f) {
+        stepUnified(1);
     } else {
         juce::PopupMenu menu;
-        menu.addSectionHeader("GUITAR");
-        for (int i = 0; i < 6; ++i) {
-            menu.addItem(i + 1, juce::String::formatted("%02d  ", i + 1) + kPresetNames[i], true,
-                         overrideLabel.isEmpty() && i == currentIdx);
+        menu.addItem(500, "+ Save Current Patch (" + juce::String(userCnt) + "/8)");
+        if (userCnt > 0) {
+            menu.addSeparator();
+            menu.addSectionHeader("SAVED PATCHES");
+            for (int u = 0; u < userCnt; ++u) {
+                const auto& up = userList[static_cast<size_t>(u)];
+                menu.addItem(100 + u, up.code + "  " + up.name, true,
+                             overrideLabel.isEmpty() && activeUserIdx == u);
+            }
+            juce::PopupMenu delSub;
+            for (int u = 0; u < userCnt; ++u) {
+                const auto& up = userList[static_cast<size_t>(u)];
+                delSub.addItem(200 + u, "Delete " + up.code + "  " + up.name);
+            }
+            menu.addSubMenu("Delete Saved Patch", delSub);
         }
         menu.addSeparator();
-        menu.addSectionHeader("VOCAL");
+        menu.addSectionHeader("GUITAR PATCHES");
+        for (int i = 0; i < 6; ++i) {
+            menu.addItem(i + 1, juce::String::formatted("%02d  ", i + 1) + kPresetNames[i], true,
+                         overrideLabel.isEmpty() && activeUserIdx < 0 && i == currentIdx);
+        }
+        menu.addSeparator();
+        menu.addSectionHeader("VOCAL PATCHES");
         for (int i = 6; i < kNumPresets; ++i) {
             menu.addItem(i + 1, juce::String::formatted("%02d  ", i + 1) + kPresetNames[i], true,
-                         overrideLabel.isEmpty() && i == currentIdx);
+                         overrideLabel.isEmpty() && activeUserIdx < 0 && i == currentIdx);
         }
         juce::Component::SafePointer<PresetBarComponent> safeThis(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
                            [safeThis](int chosen) {
                                if (!safeThis) return;
-                               if (chosen >= 1 && chosen <= kNumPresets) {
+                               if (chosen == 500) {
+                                   if (safeThis->onSaveUser) safeThis->onSaveUser();
+                                   safeThis->repaint();
+                               } else if (chosen >= 100 && chosen < 108) {
+                                   const int u = chosen - 100;
+                                   safeThis->activeUserIdx = u;
+                                   safeThis->isDirty = false;
+                                   safeThis->overrideLabel.clear();
+                                   if (safeThis->onSelectUser) safeThis->onSelectUser(u);
+                                   safeThis->repaint();
+                               } else if (chosen >= 200 && chosen < 208) {
+                                   const int u = chosen - 200;
+                                   if (safeThis->onDeleteUser) safeThis->onDeleteUser(u);
+                                   safeThis->repaint();
+                               } else if (chosen >= 1 && chosen <= kNumPresets) {
+                                   safeThis->activeUserIdx = -1;
                                    safeThis->currentIdx = chosen - 1;
                                    safeThis->isDirty = false;
                                    safeThis->overrideLabel.clear();
@@ -1323,7 +1112,7 @@ void PresetBarComponent::mouseUp(const juce::MouseEvent& e) {
 }
 
 // ============================================================================
-// VectorIconButton (Rec LED, Save .mid Tray Arrow, Theme Half-Moon)
+// VectorIconButton -- Compact Icon Buttons (rec, .mid, half-moon theme toggle)
 // ============================================================================
 VectorIconButton::VectorIconButton(const EditorialTheme& themeRef, Kind k, const juce::String& name)
     : juce::Button(name), theme(themeRef), iconKind(k) {
@@ -1355,95 +1144,190 @@ void VectorIconButton::paintButton(juce::Graphics& g, bool isHighlighted, bool i
     const float cy = b.getCentreY();
 
     if (iconKind == Kind::ThemeHalfMoon) {
-        const float r = 6.2f;
+        g.setColour(isDown ? theme.grid : (isHighlighted ? theme.recessed : theme.panel));
+        g.fillRoundedRectangle(b, 3.0f);
+        g.setColour(isHighlighted ? theme.inkMuted : theme.hairline);
+        g.drawRoundedRectangle(b, 3.0f, 1.0f);
+
+        const float r = 4.6f;
         g.setColour(isHighlighted ? theme.ink : theme.inkMuted);
         g.drawEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f, 1.15f);
         juce::Path half;
-        half.addCentredArc(cx, cy, r, r, 0.0f, 0.0f, juce::MathConstants<float>::pi, true);
-        half.closeSubPath();
+        half.addPieSegment(cx - r, cy - r, r * 2.0f, r * 2.0f,
+                           juce::MathConstants<float>::pi, juce::MathConstants<float>::twoPi, 0.0f);
         g.fillPath(half);
         return;
     }
 
-    g.setColour(isDown ? theme.grid : (isHighlighted ? theme.recessed : theme.panel));
-    g.fillRect(b);
-    g.setColour((iconKind == Kind::RecDot && activeFlag) ? theme.vermilion : theme.hairline);
-    g.drawRect(b, 1.0f);
+    const bool isRec = (iconKind == Kind::RecDot);
+    const juce::Colour acc = isRec ? theme.vermilion : theme.sage;
+    g.setColour((isRec && activeFlag) ? theme.vermilionWash
+                                      : (isDown ? theme.grid : (isHighlighted ? theme.recessed : theme.panel)));
+    g.fillRoundedRectangle(b, 3.0f);
+    g.setColour((activeFlag || isHighlighted) ? acc : theme.hairline);
+    g.drawRoundedRectangle(b, 3.0f, 1.0f);
 
-    if (iconKind == Kind::RecDot) {
-        if (activeFlag) {
-            g.setColour(theme.vermilion);
-            g.fillEllipse(cx - 4.4f, cy - 4.4f, 8.8f, 8.8f);
-        } else {
-            g.setColour(theme.vermilion.withAlpha(isHighlighted ? 1.0f : 0.85f));
-            g.drawEllipse(cx - 4.0f, cy - 4.0f, 8.0f, 8.0f, 1.3f);
-            g.fillEllipse(cx - 1.8f, cy - 1.8f, 3.6f, 3.6f);
-        }
-    } else if (iconKind == Kind::SaveMidi) {
-        juce::Path p;
-        p.startNewSubPath(cx, cy - 5.0f);
-        p.lineTo(cx, cy + 2.2f);
-        p.startNewSubPath(cx - 3.2f, cy - 0.8f);
-        p.lineTo(cx, cy + 2.5f);
-        p.lineTo(cx + 3.2f, cy - 0.8f);
-        p.startNewSubPath(cx - 5.0f, cy + 4.8f);
-        p.lineTo(cx + 5.0f, cy + 4.8f);
+    if (isRec) {
+        const juce::Font f = teMono(7.8f, activeFlag);
+        const float tw = measureTextWidth(f, "rec");
+        const float totalW = 4.6f + 4.2f + tw;
+        const float startX = b.getCentreX() - totalW * 0.5f;
+        g.setColour(theme.vermilion);
+        g.fillEllipse(startX, cy - 2.3f, 4.6f, 4.6f);
+        g.setColour(activeFlag ? theme.vermilion : theme.ink);
+        g.setFont(f);
+        g.drawText("rec", static_cast<int>(std::round(startX + 8.8f)), 0,
+                   static_cast<int>(std::ceil(tw)) + 6, getHeight(),
+                   juce::Justification::centredLeft, false);
+    } else {
         g.setColour(activeFlag ? theme.sage : theme.inkMuted);
-        g.strokePath(p, juce::PathStrokeType(1.25f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+        g.setFont(teMono(7.8f, true));
+        g.drawText(".mid", b.toNearestInt(), juce::Justification::centred, false);
     }
 }
 
 // ============================================================================
-// FretMIDIEditor — "Felt" (TE OP-1 Field x Archival Studio Instrument)
+// FretMIDIEditor -- "Felt" Minimalist Pocket Studio Monolith (680 x 404)
 // ============================================================================
+bool FretMIDIEditor::isFxParamActive(int fxIdx, float val) {
+    return (fxIdx == 1) ? (val < 0.995f) : (val > 0.005f);
+}
+
 FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     : AudioProcessorEditor(&p),
       proc(p),
       apvts(p.getAPVTS()),
       theme(EditorialTheme::make(false)),
-      presetBar(theme, [this](int idx) {
-          activePresetIdx = idx;
-          presetDirty = false;
-          presetBar.setDirty(false);
-          presetBar.setOverrideLabel({});
-          proc.applyPreset(idx);
-          presetBaselineMask = 0u;
-          for (int i = 0; i < 5; ++i) {
-              if (*apvts.getRawParameterValue(kSynthParamIds[i]) > 0.5f) {
-                  presetBaselineMask |= (1u << static_cast<unsigned>(i));
+      presetBar(theme, proc,
+          [this](int idx) {
+              activePresetIdx = idx;
+              activeUserPresetIdx = -1;
+              isRandomPatch = false;
+              presetDirty = false;
+              presetBar.setActiveUserIndex(-1);
+              presetBar.setDirty(false);
+              presetBar.setOverrideLabel({});
+              proc.applyPreset(idx);
+              presetBaselineMask = 0u;
+              for (int i = 0; i < 5; ++i) {
+                  if (*apvts.getRawParameterValue(kSynthParamIds[i]) > 0.5f) {
+                      presetBaselineMask |= (1u << static_cast<unsigned>(i));
+                  }
               }
-          }
-          presetBaselineHarm = std::clamp(static_cast<int>(*apvts.getRawParameterValue("harmMode")), 0, 10);
-      }),
+              presetBaselineHarm = std::clamp(static_cast<int>(*apvts.getRawParameterValue("harmMode")), 0, 10);
+              updateVoiceAndHarmStyles();
+              updateEffectsStyles();
+              updateMonitoringStyles();
+          },
+          [this](int uIdx) {
+              if (!proc.applyUserPreset(uIdx)) return;
+              activeUserPresetIdx = uIdx;
+              isRandomPatch = false;
+              presetDirty = false;
+              presetBar.setActiveUserIndex(uIdx);
+              presetBar.setDirty(false);
+              presetBar.setOverrideLabel({});
+              presetBaselineMask = 0u;
+              for (int i = 0; i < 5; ++i) {
+                  if (*apvts.getRawParameterValue(kSynthParamIds[i]) > 0.5f) {
+                      presetBaselineMask |= (1u << static_cast<unsigned>(i));
+                  }
+              }
+              presetBaselineHarm = std::clamp(static_cast<int>(*apvts.getRawParameterValue("harmMode")), 0, 10);
+              cachedVocalMode = (*apvts.getRawParameterValue("inputMode") > 0.5f);
+              cachedMonoMode  = (static_cast<int>(*apvts.getRawParameterValue("trackingMode")) == 1);
+              cachedBassSplit = (*apvts.getRawParameterValue("bassSplit") > 0.5f);
+              cachedPadFreeze = false;
+              cachedBpm       = std::clamp(juce::roundToInt(apvts.getRawParameterValue("synthBpm")->load()), 60, 180);
+              updateHeaderAndDrawerStyles();
+              updateVoiceAndHarmStyles();
+              updateEffectsStyles();
+              updateMonitoringStyles();
+              repaint();
+          },
+          [this]() {
+              const int slot = proc.saveCurrentAsUserPreset();
+              if (slot >= 0) {
+                  activeUserPresetIdx = slot;
+                  isRandomPatch = false;
+                  presetDirty = false;
+                  presetBar.setActiveUserIndex(slot);
+                  presetBar.setDirty(false);
+                  presetBar.setOverrideLabel({});
+                  presetBaselineMask = cachedSynthMask;
+                  presetBaselineHarm = cachedHarmMode;
+                  const auto& up = proc.getUserPresets()[static_cast<size_t>(slot)];
+                  calSummaryToast = "saved " + up.code + " " + up.name;
+                  calToastTicksRemaining = 200;
+                  repaint();
+              }
+          },
+          [this](int delIdx) {
+              proc.deleteUserPreset(delIdx);
+              activeUserPresetIdx = proc.getActiveUserPresetIndex();
+              presetBar.setActiveUserIndex(activeUserPresetIdx);
+              if (activeUserPresetIdx < 0) {
+                  presetDirty = true;
+                  presetBar.setDirty(true);
+              }
+              repaint();
+          }),
       recButton(theme, VectorIconButton::Kind::RecDot, "rec"),
       saveMidiButton(theme, VectorIconButton::Kind::SaveMidi, "save"),
       themeButton(theme, VectorIconButton::Kind::ThemeHalfMoon, "theme"),
-      inputDial(theme, &EditorialTheme::sage, [](double v) {
+      inputDial(theme, "", &EditorialTheme::sage, [](double v) {
+          if (std::abs(v) < 0.05) return juce::String("0.0 dB");
           return juce::String::formatted("%+.1f dB", v);
+      }, true, 0.0),
+      dryDial(theme, "", &EditorialTheme::sage, [this](double v) {
+          if (cachedSpeakerSafe) return juce::String("safe");
+          const int pct = static_cast<int>(std::lround(v * 100.0));
+          return pct <= 0 ? juce::String("off") : (juce::String(pct) + "%");
       }),
-      mixDial(theme, &EditorialTheme::cobalt, [](double v) {
+      mixDial(theme, "", &EditorialTheme::ink, [](double v) {
           return juce::String(static_cast<int>(std::lround(v * 100.0))) + "%";
       }),
-      harmDial(theme, &EditorialTheme::iris, [](double v) {
+      harmDial(theme, "", &EditorialTheme::vermilion, [](double v) {
           return juce::String(static_cast<int>(std::lround(v * 100.0))) + "%";
       }),
-      warpPad(theme, GraphicArtPad::ArtKind::Warp, "warp", [](double v) {
+      swellSlider(theme, "", &EditorialTheme::sage, [](double v) {
+          const int pct = static_cast<int>(std::lround(v * 100.0));
+          return pct <= 0 ? juce::String("off") : (juce::String(pct) + "%");
+      }),
+      glideSlider(theme, "", &EditorialTheme::vermilion, [](double v) {
+          const int pct = static_cast<int>(std::lround(v * 100.0));
+          return pct <= 0 ? juce::String("off") : (juce::String(pct) + "%");
+      }),
+      frontSensSlider(theme, "", &EditorialTheme::ink, [](double v) {
           return juce::String(static_cast<int>(std::lround(v * 100.0))) + "%";
       }),
-      filterPad(theme, GraphicArtPad::ArtKind::Filter, "filter", [](double v) {
-          return juce::String(static_cast<int>(std::lround(v * 100.0))) + "%";
+      warpSlider(theme, "", &EditorialTheme::sage, [](double v) {
+          const int pct = static_cast<int>(std::lround(v * 100.0));
+          return pct <= 0 ? juce::String("off") : (juce::String(pct) + "%");
       }),
-      shimmerPad(theme, GraphicArtPad::ArtKind::Shimmer, "shimmer", [](double v) {
-          return juce::String(static_cast<int>(std::lround(v * 100.0))) + "%";
+      filterSlider(theme, "", &EditorialTheme::ink, [](double v) {
+          const int pct = static_cast<int>(std::lround(v * 100.0));
+          return pct >= 100 ? juce::String("open") : (juce::String(pct) + "%");
+      }, false, 0.0, true),
+      shimmerSlider(theme, "", &EditorialTheme::sage, [](double v) {
+          const int pct = static_cast<int>(std::lround(v * 100.0));
+          return pct <= 0 ? juce::String("off") : (juce::String(pct) + "%");
       }),
-      drivePad(theme, GraphicArtPad::ArtKind::Drive, "drive", [](double v) {
-          return juce::String(static_cast<int>(std::lround(v * 100.0))) + "%";
+      driveSlider(theme, "", &EditorialTheme::vermilion, [](double v) {
+          const int pct = static_cast<int>(std::lround(v * 100.0));
+          return pct <= 0 ? juce::String("off") : (juce::String(pct) + "%");
       }),
-      delayPad(theme, GraphicArtPad::ArtKind::Delay, "delay", [](double v) {
-          return juce::String(static_cast<int>(std::lround(v * 100.0))) + "%";
+      delaySlider(theme, "", &EditorialTheme::ink, [](double v) {
+          const int pct = static_cast<int>(std::lround(v * 100.0));
+          return pct <= 0 ? juce::String("off") : (juce::String(pct) + "%");
       }),
-      reverbPad(theme, GraphicArtPad::ArtKind::Reverb, "reverb", [](double v) {
-          return juce::String(static_cast<int>(std::lround(v * 100.0))) + "%";
+      reverbSlider(theme, "", &EditorialTheme::sage, [](double v) {
+          const int pct = static_cast<int>(std::lround(v * 100.0));
+          return pct <= 0 ? juce::String("off") : (juce::String(pct) + "%");
+      }),
+      splicerSlider(theme, "", &EditorialTheme::vermilion, [](double v) {
+          const int pct = static_cast<int>(std::lround(v * 100.0));
+          return pct <= 0 ? juce::String("off") : (juce::String(pct) + "%");
       }) {
     setName("Felt");
     setLookAndFeel(&lnf);
@@ -1451,50 +1335,71 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     activePresetIdx = std::clamp(proc.getCurrentProgram(), 0, kNumPresets - 1);
     presetBar.setPresetIndex(activePresetIdx);
 
-    auto markTextLink = [](juce::TextButton& b, double fontPt = 10.2, bool leftAlign = false, bool rightAlign = false) {
+    auto markTextBtn = [](juce::TextButton& b, double fontPt = 8.3) {
         b.getProperties().set("style", "textLink");
         b.getProperties().set("fontPt", fontPt);
-        b.getProperties().set("leftAlign", leftAlign);
-        b.getProperties().set("rightAlign", rightAlign);
         b.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     };
 
-    // Header: Explicit front-panel `guitar | vocal` mode switch
-    inputGuitarButton.getProperties().set("style", "gridCell");
+    auto markUtilBtn = [](juce::TextButton& b) {
+        b.getProperties().set("style", "utilLink");
+        b.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    };
+
+    // Header: Joined `guitar | vocal` Mode Switch
+    inputGuitarButton.getProperties().set("style", "segCell");
     inputGuitarButton.getProperties().set("monoCell", true);
+    inputGuitarButton.getProperties().set("fontPt", 8.3);
+    inputGuitarButton.getProperties().set("cTL", true);
+    inputGuitarButton.getProperties().set("cBL", true);
     inputGuitarButton.setTooltip("Guitar mode: 6-string polyphonic neural MPE engine (E2..E6 / Drop D / Drop C).");
     inputGuitarButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     inputGuitarButton.onClick = [this]() {
         if (auto* pMode = apvts.getParameter("inputMode")) pMode->setValueNotifyingHost(0.0f);
         if (auto* pTrk  = apvts.getParameter("trackingMode")) pTrk->setValueNotifyingHost(0.0f);
+        if (auto* pFrz  = apvts.getParameter("padFreeze")) pFrz->setValueNotifyingHost(0.0f);
         cachedVocalMode = false;
+        cachedPadFreeze = false;
         updateHeaderAndDrawerStyles();
+        updateMonitoringStyles();
         repaint();
     };
     addAndMakeVisible(inputGuitarButton);
 
-    inputVocalButton.getProperties().set("style", "gridCell");
+    inputVocalButton.getProperties().set("style", "segCell");
     inputVocalButton.getProperties().set("monoCell", true);
-    inputVocalButton.setTooltip("Vocal mode: dedicated singing pitch tracker (C2..C6, vibrato-proof, sibilant/plosive immune, vocal choir harmonies).");
+    inputVocalButton.getProperties().set("fontPt", 8.3);
+    inputVocalButton.getProperties().set("cTR", true);
+    inputVocalButton.getProperties().set("cBR", true);
+    inputVocalButton.setTooltip("Vocal mode: causal pYIN singing pitch tracker (C2..C6, vocal choir harmonies).");
     inputVocalButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     inputVocalButton.onClick = [this]() {
         if (auto* pMode = apvts.getParameter("inputMode")) pMode->setValueNotifyingHost(1.0f);
         if (auto* pTrk  = apvts.getParameter("trackingMode")) pTrk->setValueNotifyingHost(1.0f);
+        if (auto* pSpl  = apvts.getParameter("bassSplit")) pSpl->setValueNotifyingHost(0.0f);
+        if (auto* pFrz  = apvts.getParameter("padFreeze")) pFrz->setValueNotifyingHost(0.0f);
         if (proc.isLearnGuitarActive()) {
             proc.cancelLearnGuitar();
             cachedLearnActive = false;
         }
         cachedVocalMode = true;
+        cachedBassSplit = false;
+        cachedPadFreeze = false;
         updateHeaderAndDrawerStyles();
+        updateMonitoringStyles();
         repaint();
     };
     addAndMakeVisible(inputVocalButton);
 
-    // Header: Preset Bar + Rec / Save-or-Drag .mid + Theme + Setup
-    presetBar.setTooltip("Cycle or choose one of 8 studio presets (6 guitar + 2 vocal choir soundscapes).");
+    presetBar.setTooltip("Cycle or choose one of 8 studio patches (6 guitar + 2 vocal choir soundscapes).");
     addAndMakeVisible(presetBar);
 
-    recButton.setTooltip("Record live MIDI take (includes active harmonizer voices).");
+    markTextBtn(randomButton, 8.1);
+    randomButton.setTooltip("Randomize voices, quantize, harmonizer, effects, and splicer into a fresh musical patch.");
+    randomButton.onClick = [this]() { randomizeSoundscape(); };
+    addAndMakeVisible(randomButton);
+
+    recButton.setTooltip("Record live MPE MIDI take (includes active harmonizer voices).");
     recButton.onClick = [this]() {
         if (proc.isMidiRecording()) {
             proc.stopMidiRecording();
@@ -1514,7 +1419,7 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addAndMakeVisible(recButton);
 
-    saveMidiButton.setTooltip("Click to save recorded .mid to Desktop, or drag straight into your DAW!");
+    saveMidiButton.setTooltip("Click to save recorded .mid to Desktop, or drag straight into your DAW.");
     saveMidiButton.onDragOut = [this]() {
         if (proc.getRecordedNoteCount() <= 0) return;
         const auto now = juce::Time::getCurrentTime();
@@ -1552,14 +1457,14 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addChildComponent(saveMidiButton);
 
-    themeButton.setTooltip("Switch between Field Bone Light and Field Black Dark theme.");
+    themeButton.setTooltip("Toggle Warm Alabaster and Carbon Dark minimalist finish.");
     themeButton.onClick = [this]() {
         darkMode = !darkMode;
         applyTheme();
     };
     addAndMakeVisible(themeButton);
 
-    markTextLink(settingsButton, 10.6, false, true);
+    markTextBtn(settingsButton, 8.3);
     settingsButton.setTooltip("Open studio setup: sensitivity, speaker-safe, audio/mic device, octave, velocity, scale lock, MPE, and hex matrix.");
     settingsButton.onClick = [this]() {
         showSettings = !showSettings;
@@ -1567,23 +1472,136 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addAndMakeVisible(settingsButton);
 
-    // Machined TE Rotary Encoders
+    // LEVELS Precision Line Sliders (Input, * Dry, Synth, Harmony)
     inputDial.setDoubleClickReturnValue(true, 0.0);
-    inputDial.setTooltip("Input gain (dB): aim for the sage sweet spot on the vertical meter. Double-click resets to 0.0 dB.");
+    inputDial.setTooltip("Input trim (dB). Double-click resets to 0.0 dB.");
     addAndMakeVisible(inputDial);
 
+    dryToggleButton.getProperties().set("style", "fxToggle");
+    dryToggleButton.setTooltip("Toggle clean direct guitar or vocal monitor (automatically muted when Speaker-Safe is on).");
+    dryToggleButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    dryToggleButton.onClick = [this]() {
+        if (cachedSpeakerSafe) return;
+        auto* pLvl = apvts.getParameter("dryLevel");
+        if (!pLvl) return;
+        const float cur = *apvts.getRawParameterValue("dryLevel");
+        if (cur > 0.008f) {
+            if (cur > 0.04f) drySavedValue = cur;
+            pLvl->setValueNotifyingHost(0.0f);
+            if (auto* pDry = apvts.getParameter("dryThru")) pDry->setValueNotifyingHost(0.0f);
+            cachedDryLevel = 0.0f;
+            cachedDryThru = false;
+        } else {
+            const float restore = std::clamp(drySavedValue, 0.10f, 1.0f);
+            pLvl->setValueNotifyingHost(pLvl->convertTo0to1(restore));
+            if (auto* pDry = apvts.getParameter("dryThru")) pDry->setValueNotifyingHost(1.0f);
+            cachedDryLevel = restore;
+            cachedDryThru = true;
+        }
+        updateMonitoringStyles();
+        repaint();
+    };
+    addAndMakeVisible(dryToggleButton);
+
+    dryDial.setDoubleClickReturnValue(true, 0.0);
+    dryDial.setTooltip("Clean direct guitar or mic level (0-100%, muted when Speaker-Safe is on).");
+    addAndMakeVisible(dryDial);
+
     mixDial.setDoubleClickReturnValue(true, 1.0);
-    mixDial.setShowTicks(false);
     mixDial.setTooltip("Synth mix: master output level of stacked voices. Double-click resets to 100%.");
     addAndMakeVisible(mixDial);
 
     harmDial.setDoubleClickReturnValue(true, 0.72);
-    harmDial.setShowTicks(false);
-    harmDial.setTooltip("Harmonizer mix: relative velocity and level of harmony voices.");
+    harmDial.setTooltip("Harmony level: relative velocity and blend of harmonizer voices.");
     addAndMakeVisible(harmDial);
 
-    // Inline Utility Strip right beneath top screen: `fret`  `keys`  `learn guitar`  `tuner`
-    markTextLink(fretToggleButton, 9.8, true, false);
+    // PLAY Controls (mode [poly 6 | split | mono], * swell, * glide, sensitivity)
+    static constexpr const char* kPlayModeLabels[3] = {"poly 6", "split", "mono"};
+    static constexpr const char* kPlayModeTips[3] = {
+        "6-voice polyphonic chord and fingerpicking tracking.",
+        "Bass split: low E and A strings play -1 oct sub-organ bass while upper strings play selected voices and harmonizer.",
+        "Single-voice monophonic lead synth tracking (zero cross-string bleed)."
+    };
+    for (int m = 0; m < 3; ++m) {
+        auto& mb = playModeCells[static_cast<size_t>(m)];
+        mb.setButtonText(kPlayModeLabels[m]);
+        mb.setTooltip(kPlayModeTips[m]);
+        mb.getProperties().set("style", "segCell");
+        mb.getProperties().set("monoCell", true);
+        mb.getProperties().set("fontPt", 7.8);
+        mb.getProperties().set("cTL", m == 0);
+        mb.getProperties().set("cBL", m == 0);
+        mb.getProperties().set("cTR", m == 2);
+        mb.getProperties().set("cBR", m == 2);
+        mb.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        mb.onClick = [this, m]() {
+            if (cachedVocalMode && m != 2) return;
+            const bool wantMono  = (m == 2);
+            const bool wantSplit = (m == 1);
+            if (auto* pTrk = apvts.getParameter("trackingMode")) {
+                pTrk->setValueNotifyingHost(pTrk->convertTo0to1(wantMono ? 1.0f : 0.0f));
+            }
+            if (auto* pSpl = apvts.getParameter("bassSplit")) {
+                pSpl->setValueNotifyingHost(wantSplit ? 1.0f : 0.0f);
+            }
+            cachedMonoMode  = wantMono;
+            cachedBassSplit = wantSplit;
+            updateVoiceAndHarmStyles();
+            repaint();
+        };
+        addAndMakeVisible(mb);
+    }
+
+    swellToggleButton.getProperties().set("style", "fxToggle");
+    swellToggleButton.setTooltip("Toggle volume-swell attack morph (ducks pick transient into bowed pad bloom).");
+    swellToggleButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    swellToggleButton.onClick = [this]() {
+        auto* prm = apvts.getParameter("synthSwell");
+        if (!prm) return;
+        const float cur = *apvts.getRawParameterValue("synthSwell");
+        if (cur > 0.008f) {
+            if (cur > 0.04f) swellSavedValue = cur;
+            prm->setValueNotifyingHost(0.0f);
+        } else {
+            prm->setValueNotifyingHost(prm->convertTo0to1(std::clamp(swellSavedValue, 0.10f, 1.0f)));
+        }
+        updateEffectsStyles();
+        repaint();
+    };
+    addAndMakeVisible(swellToggleButton);
+
+    swellSlider.setDoubleClickReturnValue(true, 0.0);
+    swellSlider.setTooltip("Attack swell time: ducks pick transient into slow bowed pad bloom.");
+    addAndMakeVisible(swellSlider);
+
+    glideToggleButton.getProperties().set("style", "fxToggle");
+    glideToggleButton.setTooltip("Toggle analog portamento pitch glide between consecutive notes.");
+    glideToggleButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    glideToggleButton.onClick = [this]() {
+        auto* prm = apvts.getParameter("synthGlide");
+        if (!prm) return;
+        const float cur = *apvts.getRawParameterValue("synthGlide");
+        if (cur > 0.008f) {
+            if (cur > 0.04f) glideSavedValue = cur;
+            prm->setValueNotifyingHost(0.0f);
+        } else {
+            prm->setValueNotifyingHost(prm->convertTo0to1(std::clamp(glideSavedValue, 0.10f, 1.0f)));
+        }
+        updateEffectsStyles();
+        repaint();
+    };
+    addAndMakeVisible(glideToggleButton);
+
+    glideSlider.setDoubleClickReturnValue(true, 0.0);
+    glideSlider.setTooltip("Portamento pitch glide speed between notes.");
+    addAndMakeVisible(glideSlider);
+
+    frontSensSlider.setDoubleClickReturnValue(true, 0.50);
+    frontSensSlider.setTooltip("Note trigger sensitivity for light touch, tapping, and soft vocals.");
+    addAndMakeVisible(frontSensSlider);
+
+    // Inline Utility Strip Toggles
+    markUtilBtn(fretToggleButton);
     fretToggleButton.setTooltip("Show or hide the 6-string fretboard visualizer.");
     fretToggleButton.onClick = [this]() {
         showFretboard = !showFretboard;
@@ -1591,7 +1609,7 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addAndMakeVisible(fretToggleButton);
 
-    markTextLink(keysToggleButton, 9.8, true, false);
+    markUtilBtn(keysToggleButton);
     keysToggleButton.setTooltip("Show or hide the piano keyboard (C2-E6).");
     keysToggleButton.onClick = [this]() {
         showPiano = !showPiano;
@@ -1599,9 +1617,9 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addAndMakeVisible(keysToggleButton);
 
-    markTextLink(learnLinkButton, 9.8, true, false);
+    markUtilBtn(learnLinkButton);
     learnLinkButton.getProperties().set("sageAccent", true);
-    learnLinkButton.setTooltip("5-second pickup calibration: pluck open strings E2..E4 so Felt learns your exact pickups.");
+    learnLinkButton.setTooltip("5-second pickup calibration: pluck open strings E2..E4 so Felt learns your pickups.");
     learnLinkButton.onClick = [this]() {
         if (proc.isLearnGuitarActive()) {
             proc.cancelLearnGuitar();
@@ -1619,56 +1637,59 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addAndMakeVisible(learnLinkButton);
 
-    markTextLink(tunerButton, 9.8, true, false);
+    markUtilBtn(tunerButton);
     tunerButton.getProperties().set("vermAccent", true);
-    tunerButton.setTooltip("Mute chromatic tuner: silences MIDI notes while tuning.");
+    tunerButton.setTooltip("Mute chromatic strobe tuner: silences MIDI notes while tuning.");
     tunerButton.onClick = [this]() {
         const bool next = !proc.isTunerMode();
         if (next && proc.isLearnGuitarActive()) {
             proc.cancelLearnGuitar();
             cachedLearnActive = false;
         }
+        if (next) {
+            if (auto* pFrz = apvts.getParameter("padFreeze")) pFrz->setValueNotifyingHost(0.0f);
+            cachedPadFreeze = false;
+        }
         proc.setTunerMode(next);
         cachedTunerMode = next;
         updateHeaderAndDrawerStyles();
+        updateMonitoringStyles();
         repaint();
     };
     addAndMakeVisible(tunerButton);
 
-    markTextLink(monitorSynthButton, 10.0);
-    monitorSynthButton.setTooltip("Synth only: hear pure built-in synth voices without dry guitar.");
+    markTextBtn(monitorSynthButton, 7.6);
     monitorSynthButton.onClick = [this]() {
         if (auto* pDry = apvts.getParameter("dryThru")) pDry->setValueNotifyingHost(0.0f);
         cachedDryThru = false;
         updateMonitoringStyles();
     };
-    addAndMakeVisible(monitorSynthButton);
+    addChildComponent(monitorSynthButton);
 
-    markTextLink(monitorBlendButton, 10.0);
-    monitorBlendButton.setTooltip("Blend: mix dry guitar together with synth voices (disabled when speaker-safe is on).");
-    monitorBlendButton.onClick = [this]() {
-        if (cachedSpeakerSafe) return;
-        if (auto* pDry = apvts.getParameter("dryThru")) pDry->setValueNotifyingHost(1.0f);
-        cachedDryThru = true;
-        updateMonitoringStyles();
-    };
-    addAndMakeVisible(monitorBlendButton);
+    markTextBtn(monitorBlendButton, 7.6);
+    monitorBlendButton.getProperties().set("sageAccent", true);
+    monitorBlendButton.setTooltip("Dry thru: mix clean input audio with synth voices (disabled when Safe is on).");
+    monitorBlendButton.onClick = [this]() { dryToggleButton.triggerClick(); };
+    addChildComponent(monitorBlendButton);
 
-    markTextLink(holdButton, 9.6);
-    holdButton.getProperties().set("irisAccent", true);
-    holdButton.setTooltip("Chord freeze / sustain hold (CC64). Playing a new chord swaps the frozen voicing.");
+    markUtilBtn(holdButton);
+    holdButton.getProperties().set("vermAccent", true);
+    holdButton.setTooltip("Infinite pad freeze: latch active chord into an ambient background pad while soloing freely over top.");
     holdButton.onClick = [this]() {
-        if (auto* param = apvts.getParameter("sustainHold")) {
+        if (auto* param = apvts.getParameter("padFreeze")) {
             const bool cur = param->getValue() > 0.5f;
             param->setValueNotifyingHost(cur ? 0.0f : 1.0f);
+            cachedPadFreeze = !cur;
         }
         updateMonitoringStyles();
+        repaint();
     };
     addAndMakeVisible(holdButton);
 
-    markTextLink(frontSpeakerSafeButton, 9.4);
+    markUtilBtn(frontSpeakerSafeButton);
+    frontSpeakerSafeButton.getProperties().set("hasDot", true);
     frontSpeakerSafeButton.getProperties().set("sageAccent", true);
-    frontSpeakerSafeButton.setTooltip("Speaker-Safe Anti-Feedback (ON by default): cancels laptop/room speaker synth bleed so mics never feed back.");
+    frontSpeakerSafeButton.setTooltip("Speaker-Safe Room Echo Canceller (MDF + Hammerstein): cancels speaker synth bleed up to 280 ms.");
     frontSpeakerSafeButton.onClick = [this]() {
         if (auto* pSafe = apvts.getParameter("speakerSafe")) {
             const bool next = !(pSafe->getValue() > 0.5f);
@@ -1684,21 +1705,25 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addAndMakeVisible(frontSpeakerSafeButton);
 
-    markTextLink(frontSilenceButton, 9.4);
+    markUtilBtn(frontSilenceButton);
     frontSilenceButton.getProperties().set("vermAccent", true);
     frontSilenceButton.setTooltip("Silence all ringing notes, held chords, and synth tails immediately.");
     frontSilenceButton.onClick = [this]() {
         if (auto* hp = apvts.getParameter("sustainHold")) hp->setValueNotifyingHost(0.0f);
+        if (auto* fp = apvts.getParameter("padFreeze")) fp->setValueNotifyingHost(0.0f);
+        cachedPadFreeze = false;
         proc.triggerPanic();
         calSummaryToast = "silenced";
         calToastTicksRemaining = 110;
+        updateMonitoringStyles();
         repaint();
     };
     addAndMakeVisible(frontSilenceButton);
 
-    markTextLink(detectedKeyButton, 8.6, true, false);
-    detectedKeyButton.getProperties().set("monoLink", true);
-    detectedKeyButton.setTooltip("Auto-detected musical key. Click to snap Harmonizer key and scale.");
+    markTextBtn(detectedKeyButton, 7.6);
+    detectedKeyButton.getProperties().set("vermAccent", true);
+    detectedKeyButton.getProperties().set("alwaysOutlined", true);
+    detectedKeyButton.setTooltip("Auto-detected musical key. Click to sync Harmonizer key and scale.");
     detectedKeyButton.onClick = [this]() {
         if (!hasDetectedKey) return;
         if (auto* pKey = apvts.getParameter("harmKey")) {
@@ -1713,12 +1738,12 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addChildComponent(detectedKeyButton);
 
-    markTextLink(learnSkipButton, 9.5);
+    markTextBtn(learnSkipButton, 7.6);
     learnSkipButton.setTooltip("Skip this string.");
     learnSkipButton.onClick = [this]() { proc.skipLearnGuitarString(); };
     addChildComponent(learnSkipButton);
 
-    markTextLink(learnResetButton, 9.5);
+    markTextBtn(learnResetButton, 7.6);
     learnResetButton.setTooltip("Reset saved guitar fingerprint to universal default.");
     learnResetButton.onClick = [this]() {
         proc.resetGuitarProfile();
@@ -1732,36 +1757,82 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addChildComponent(learnResetButton);
 
-    // Lower Left: 5 Inline Stackable Voice Toggles
+    // Band 3B: 5 Compact Horizontal Voice Pills + Pitch Quantize [off | soft | lock]
     for (int i = 0; i < 5; ++i) {
         auto& vb = voiceToggles[static_cast<size_t>(i)];
         vb.setButtonText(kVoiceLabels[i]);
         vb.setClickingTogglesState(true);
         vb.setTooltip(juce::String(kVoiceTips[i]) + " Click any combination to stack.");
         vb.getProperties().set("style", "voiceLink");
-        vb.getProperties().set("accentIdx", i);
         vb.setMouseCursor(juce::MouseCursor::PointingHandCursor);
         addAndMakeVisible(vb);
     }
 
-    // Lower Left: Compact Harmonizer Bar
+    for (int q = 0; q < 3; ++q) {
+        auto& qb = quantCells[static_cast<size_t>(q)];
+        qb.setButtonText(kQuantLabels[q]);
+        qb.setTooltip(kQuantTips[q]);
+        qb.getProperties().set("style", "segCell");
+        qb.getProperties().set("monoCell", true);
+        qb.getProperties().set("fontPt", 7.9);
+        qb.getProperties().set("cTL", q == 0);
+        qb.getProperties().set("cBL", q == 0);
+        qb.getProperties().set("cTR", q == 2);
+        qb.getProperties().set("cBR", q == 2);
+        qb.getProperties().set("segMode", q == 0 ? "ink" : (q == 1 ? "pine" : "persimmon"));
+        qb.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        qb.onClick = [this, q]() {
+            if (auto* prm = apvts.getParameter("pitchQuantize")) {
+                prm->setValueNotifyingHost(prm->convertTo0to1(static_cast<float>(q)));
+            }
+            cachedQuantizeIdx = q;
+            updateVoiceAndHarmStyles();
+        };
+        addAndMakeVisible(qb);
+    }
+
+    for (int i = 0; i < 5; ++i) {
+        auto& ob = frontOctaveCells[static_cast<size_t>(i)];
+        ob.setButtonText(kOctaveLabels[i]);
+        ob.setTooltip("Transpose tracked synth and MIDI pitch (-2 to +2 octaves).");
+        ob.getProperties().set("style", "segCell");
+        ob.getProperties().set("monoCell", true);
+        ob.getProperties().set("fontPt", 7.8);
+        ob.getProperties().set("cTL", i == 0);
+        ob.getProperties().set("cBL", i == 0);
+        ob.getProperties().set("cTR", i == 4);
+        ob.getProperties().set("cBR", i == 4);
+        ob.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        ob.onClick = [this, i]() {
+            if (auto* param = apvts.getParameter("octaveShift")) {
+                param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(i)));
+            }
+            cachedOctaveIdx = i;
+            updateVoiceAndHarmStyles();
+            updateSettingsControlStyles();
+            repaint();
+        };
+        addAndMakeVisible(ob);
+    }
+
+    // Band 3C: Compact Harmonizer + Joined 5x2 Interval Matrix
     auto fillCombo = [](juce::ComboBox& cb, const juce::StringArray& items) {
         for (int i = 0; i < items.size(); ++i) cb.addItem(items[i], i + 1);
     };
-    fillCombo(harmModeBox, {"Off", "3rd", "5th", "Oct Halo", "Power 5th", "Triad", "Open Fifths",
-                            "Velvet 9th", "Custom", "Choir Below", "Close Choir"});
+    fillCombo(harmModeBox, {"Off", "3rd", "5th", "Oct Halo", "Power 5th", "Triad", "Open 5ths",
+                            "Velvet 9th", "Custom", "Choir Low", "Close Choir"});
     fillCombo(harmKeyBox, {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"});
-    fillCombo(harmScaleBox, {"Major", "Minor", "Lydian", "Dorian", "Mixolydian", "Pent Maj", "Pent Min"});
-    harmModeBox.setTooltip("Choose a guitar or vocal choir harmonizer preset, or click intervals below to build custom voicings.");
-    harmKeyBox.setTooltip("Musical key root for in-key harmonizer intervals.");
-    harmScaleBox.setTooltip("Scale mode for diatonic harmonizer intervals.");
+    fillCombo(harmScaleBox, {"Major", "Minor", "Lydian", "Dorian", "Mixolyd", "Pent Maj", "Pent Min"});
+    harmModeBox.setTooltip("Choose a guitar or vocal choir harmonizer voicing, or click intervals below.");
+    harmKeyBox.setTooltip("Musical key root for continuous pedal-steel diatonic harmony.");
+    harmScaleBox.setTooltip("Scale mode for diatonic harmony intervals.");
     addAndMakeVisible(harmModeBox);
     addAndMakeVisible(harmKeyBox);
     addAndMakeVisible(harmScaleBox);
 
-    markTextLink(harmSnapButton, 9.4, false, true);
-    harmSnapButton.getProperties().set("irisAccent", true);
-    harmSnapButton.setTooltip("Snap intervals diatonically into Key and Scale (off = fixed chromatic intervals).");
+    markTextBtn(harmSnapButton, 7.8);
+    harmSnapButton.getProperties().set("sageAccent", true);
+    harmSnapButton.setTooltip("Snap harmony intervals and bends continuously into Key and Scale.");
     harmSnapButton.onClick = [this]() {
         if (auto* pSnap = apvts.getParameter("harmSnap")) {
             const bool next = !(pSnap->getValue() > 0.5f);
@@ -1776,9 +1847,14 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
         auto& cell = harmIntervalCells[static_cast<size_t>(i)];
         cell.setButtonText(kHarmIntervalLabels[i]);
         cell.setTooltip(kHarmIntervalTips[i]);
-        cell.getProperties().set("style", "gridCell");
+        cell.getProperties().set("style", "segCell");
         cell.getProperties().set("monoCell", true);
-        cell.getProperties().set("irisDot", true);
+        cell.getProperties().set("fontPt", 7.8);
+        cell.getProperties().set("segMode", "pine");
+        cell.getProperties().set("cTL", i == 0);
+        cell.getProperties().set("cTR", i == 4);
+        cell.getProperties().set("cBL", i == 5);
+        cell.getProperties().set("cBR", i == 9);
         cell.setMouseCursor(juce::MouseCursor::PointingHandCursor);
         cell.onClick = [this, i]() {
             const int curMode = std::clamp(static_cast<int>(*apvts.getRawParameterValue("harmMode")), 0, 10);
@@ -1802,69 +1878,104 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
             cachedHarmIntervals = nextMask;
             cachedHarmMode = nextMode;
             updateVoiceAndHarmStyles();
+            repaint();
         };
         addAndMakeVisible(cell);
     }
 
-    // Lower Right: 2x3 True 2-Axis (X + Y) Real-DSP TE FX Screens (100% still at rest)
-    auto bindSecondary = [this](GraphicArtPad& pad, const char* paramId, float defaultVal) {
-        pad.setSecondaryDefault(defaultVal);
-        if (auto* raw = apvts.getRawParameterValue(paramId)) {
-            pad.setSecondaryNorm(raw->load(std::memory_order_relaxed));
-        }
-        pad.onSecondaryGestureStart = [this, paramId]() {
-            if (auto* param = apvts.getParameter(paramId)) {
-                param->beginChangeGesture();
+    // Band 4: Minimalist 2-Column Effects Toggle + Precision Line-Slider Bank
+    for (int i = 0; i < 7; ++i) {
+        auto& tb = fxToggleButtons[static_cast<size_t>(i)];
+        tb.setButtonText(kFxLabels[i]);
+        tb.setTooltip(kFxTips[i]);
+        tb.getProperties().set("style", "fxToggle");
+        tb.getProperties().set("vermLed", i == 6);
+        tb.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        tb.onClick = [this, i]() {
+            auto* param = apvts.getParameter(kFxParamIds[i]);
+            if (!param) return;
+            const float cur = *apvts.getRawParameterValue(kFxParamIds[i]);
+            if (isFxParamActive(i, cur)) {
+                if (i == 1 ? (cur < 0.96f) : (cur > 0.04f)) {
+                    fxSavedValues[static_cast<size_t>(i)] = cur;
+                }
+                const float bypassVal = (i == 1) ? 1.0f : 0.0f;
+                param->setValueNotifyingHost(param->convertTo0to1(bypassVal));
+            } else {
+                const float restoreVal = std::clamp(fxSavedValues[static_cast<size_t>(i)],
+                                                    i == 1 ? 0.05f : 0.08f,
+                                                    i == 1 ? 0.92f : 1.0f);
+                param->setValueNotifyingHost(param->convertTo0to1(restoreVal));
             }
+            updateEffectsStyles();
+            repaint();
         };
-        pad.onSecondaryGestureEnd = [this, paramId]() {
-            if (auto* param = apvts.getParameter(paramId)) {
-                param->endChangeGesture();
+        addAndMakeVisible(tb);
+    }
+
+    warpSlider.setDoubleClickReturnValue(true, 0.58);
+    warpSlider.setTooltip("Stereo tape chorus width and slow organic drift.");
+    filterSlider.setDoubleClickReturnValue(true, 0.64);
+    filterSlider.setTooltip("Cytomic ZDF 2-pole lowpass cutoff (100% = open bypass).");
+    shimmerSlider.setDoubleClickReturnValue(true, 0.14);
+    shimmerSlider.setTooltip("Crystalline octave-up harmonic halo.");
+    driveSlider.setDoubleClickReturnValue(true, 0.56);
+    driveSlider.setTooltip("Warm analog asymmetric saturation.");
+    delaySlider.setDoubleClickReturnValue(true, 0.30);
+    delaySlider.setTooltip("Stereo ping-pong tape echo mix.");
+    reverbSlider.setDoubleClickReturnValue(true, 0.44);
+    reverbSlider.setTooltip("Acoustic chamber / hall diffusion mix.");
+    splicerSlider.setDoubleClickReturnValue(true, 0.0);
+    splicerSlider.setTooltip("Click-free rhythmic stereo gate splicer depth.");
+
+    addAndMakeVisible(warpSlider);
+    addAndMakeVisible(filterSlider);
+    addAndMakeVisible(shimmerSlider);
+    addAndMakeVisible(driveSlider);
+    addAndMakeVisible(delaySlider);
+    addAndMakeVisible(reverbSlider);
+    addAndMakeVisible(splicerSlider);
+
+    for (int m = 0; m < 5; ++m) {
+        auto& pb = splicerPulseCells[static_cast<size_t>(m)];
+        pb.setButtonText(kPulseLabels[m]);
+        pb.setTooltip(kPulseTips[m]);
+        pb.getProperties().set("style", "segCell");
+        pb.getProperties().set("monoCell", true);
+        pb.getProperties().set("fontPt", 7.6);
+        pb.getProperties().set("cTL", m == 0);
+        pb.getProperties().set("cBL", m == 0);
+        pb.getProperties().set("cTR", m == 4);
+        pb.getProperties().set("cBR", m == 4);
+        pb.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        pb.onClick = [this, m]() {
+            if (auto* prm = apvts.getParameter("synthSplicerMode")) {
+                prm->setValueNotifyingHost(prm->convertTo0to1(static_cast<float>(m)));
             }
-        };
-        pad.onSecondaryChanged = [this, paramId](float v) {
-            if (auto* param = apvts.getParameter(paramId)) {
-                param->setValueNotifyingHost(param->convertTo0to1(std::clamp(v, 0.0f, 1.0f)));
+            if (*apvts.getRawParameterValue("synthSplicer") <= 0.008f) {
+                if (auto* spPrm = apvts.getParameter("synthSplicer")) {
+                    const float restore = (fxSavedValues[6] > 0.08f) ? std::clamp(fxSavedValues[6], 0.12f, 1.0f) : 0.82f;
+                    spPrm->setValueNotifyingHost(spPrm->convertTo0to1(restore));
+                }
             }
+            cachedSplicerMode = m;
+            updateEffectsStyles();
+            repaint();
         };
-    };
+        addAndMakeVisible(pb);
+    }
 
-    warpPad.setDoubleClickReturnValue(true, 0.45);
-    bindSecondary(warpPad, "synthWarpRate", 0.42f);
-    warpPad.setTooltip("WARP (2D XY): X = stereo chorus width & drift, Y = chorus & tape wobble rate.");
-
-    filterPad.setDoubleClickReturnValue(true, 0.72);
-    bindSecondary(filterPad, "synthRes", 0.18f);
-    filterPad.setTooltip("FILTER (2D XY): X = lowpass cutoff (120Hz-18kHz), Y = resonant peak (Q).");
-
-    shimmerPad.setDoubleClickReturnValue(true, 0.45);
-    bindSecondary(shimmerPad, "synthShimmerColor", 0.55f);
-    shimmerPad.setTooltip("SHIMMER (2D XY): Y = octave halo amount, X = +1 warm to +2 crystal air.");
-
-    drivePad.setDoubleClickReturnValue(true, 0.30);
-    bindSecondary(drivePad, "synthDriveBias", 0.35f);
-    drivePad.setTooltip("DRIVE (2D XY): Y = saturation gain, X = asymmetric tube warmth to crisp crunch.");
-
-    delayPad.setDoubleClickReturnValue(true, 0.32);
-    bindSecondary(delayPad, "synthDelayTime", 0.45f);
-    delayPad.setTooltip("DELAY (2D XY): Y = echo level & feedback, X = tape echo time (90ms-420ms).");
-
-    reverbPad.setDoubleClickReturnValue(true, 0.58);
-    bindSecondary(reverbPad, "synthReverbTone", 0.52f);
-    reverbPad.setTooltip("REVERB (2D XY): Y = room depth & size, X = dark felt to bright glass damping.");
-
-    addAndMakeVisible(warpPad);
-    addAndMakeVisible(filterPad);
-    addAndMakeVisible(shimmerPad);
-    addAndMakeVisible(drivePad);
-    addAndMakeVisible(delayPad);
-    addAndMakeVisible(reverbPad);
-
-    // Architectural Settings Drawer Controls (includes clean hairline `sensitivity` slider)
+    // Architectural Settings Drawer Controls (hidden until `setup` is toggled)
     for (int i = 0; i < 3; ++i) {
         auto& b = profileCells[static_cast<size_t>(i)];
         b.setButtonText(kProfileLabels[i]);
-        b.getProperties().set("style", "gridCell");
+        b.getProperties().set("style", "segCell");
+        b.getProperties().set("monoCell", false);
+        b.getProperties().set("fontPt", 8.0);
+        b.getProperties().set("cTL", i == 0);
+        b.getProperties().set("cBL", i == 0);
+        b.getProperties().set("cTR", i == 2);
+        b.getProperties().set("cBR", i == 2);
         b.onClick = [this, i]() {
             if (auto* param = apvts.getParameter("inputProfile")) {
                 param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(i)));
@@ -1878,12 +1989,12 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     sensitivitySlider.setSliderStyle(juce::Slider::LinearHorizontal);
     sensitivitySlider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
     sensitivitySlider.setDoubleClickReturnValue(true, 0.50);
-    sensitivitySlider.setTooltip("Tracking sensitivity: left = stricter and cleaner; right = catches softer fingerstyle and hammer-ons.");
+    sensitivitySlider.setTooltip("Tracking sensitivity: left = stricter; right = catches soft fingerstyle and hammer-ons.");
     addChildComponent(sensitivitySlider);
 
     speakerSafeButton.getProperties().set("style", "hairlineBtn");
     speakerSafeButton.getProperties().set("sageAccent", true);
-    speakerSafeButton.setTooltip("Speaker-Safe Anti-Feedback: cancels speaker synth bleed from acoustic mics and mutes dry thru.");
+    speakerSafeButton.setTooltip("Speaker-Safe Anti-Feedback: cancels speaker synth bleed up to 280 ms and mutes dry thru.");
     speakerSafeButton.onClick = [this]() {
         if (auto* pSafe = apvts.getParameter("speakerSafe")) {
             const bool next = !(pSafe->getValue() > 0.5f);
@@ -1899,7 +2010,7 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addChildComponent(speakerSafeButton);
 
-    liveModeButton.getProperties().set("style", "gridCell");
+    liveModeButton.getProperties().set("style", "hairlineBtn");
     liveModeButton.setTooltip("Live (<5 ms): instant zero-lookahead response for live playing.");
     liveModeButton.onClick = [this]() {
         proc.setStudioMode(false);
@@ -1909,8 +2020,8 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addChildComponent(liveModeButton);
 
-    studioModeButton.getProperties().set("style", "gridCell");
-    studioModeButton.setTooltip("Studio (+12 ms): DAW-compensated lookahead for maximum chord and recording precision.");
+    studioModeButton.getProperties().set("style", "hairlineBtn");
+    studioModeButton.setTooltip("Studio (+12 ms): DAW-compensated lookahead for maximum chord precision.");
     studioModeButton.onClick = [this]() {
         proc.setStudioMode(true);
         cachedStudioMode = true;
@@ -1920,7 +2031,7 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     addChildComponent(studioModeButton);
 
     autoLevelsButton.getProperties().set("style", "hairlineBtn");
-    autoLevelsButton.setTooltip("1-click Auto-Calibrate: measures pickup hum floor and playing level to set Gate and Gain.");
+    autoLevelsButton.setTooltip("1-click Auto-Calibrate: measures hum floor and playing level to set Gate and Gain.");
     autoLevelsButton.onClick = [this]() {
         auto ph = cachedCal.phase;
         if (ph == fretmidi::AutoCalibrator::Phase::NoiseFloor ||
@@ -1946,30 +2057,36 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     panicButton.setTooltip("Immediately silence all ringing, harmonized, or held MIDI notes.");
     panicButton.onClick = [this]() {
         if (auto* hp = apvts.getParameter("sustainHold")) hp->setValueNotifyingHost(0.0f);
+        if (auto* fp = apvts.getParameter("padFreeze")) fp->setValueNotifyingHost(0.0f);
+        cachedPadFreeze = false;
         proc.triggerPanic();
+        updateMonitoringStyles();
     };
     addChildComponent(panicButton);
 
-    audioSetupButton.getProperties().set("style", "textLink");
-    audioSetupButton.getProperties().set("fontPt", 9.0);
-    audioSetupButton.getProperties().set("monoLink", true);
+    markTextBtn(audioSetupButton, 7.5);
     audioSetupButton.setButtonText("audio");
-    audioSetupButton.setTooltip("Open macOS Audio & Microphone Device Settings (Built-in Mic, Wireless Mic, USB Audio Interface).");
+    audioSetupButton.setTooltip("Open macOS Audio and Microphone Device Settings.");
     audioSetupButton.onClick = []() { fretmidi::standalone::openAudioSettings(); };
     addChildComponent(audioSetupButton);
     audioSetupButton.setVisible(fretmidi::standalone::isAvailable());
 
     setupAudioDeviceButton.getProperties().set("style", "hairlineBtn");
-    setupAudioDeviceButton.setButtonText("audio / mic");
-    setupAudioDeviceButton.setTooltip("Choose macOS Microphone, Wireless Mic, or USB Audio Interface and buffer size.");
+    setupAudioDeviceButton.setButtonText("Audio");
+    setupAudioDeviceButton.setTooltip("Choose macOS Microphone or USB Audio Interface and buffer size.");
     setupAudioDeviceButton.onClick = []() { fretmidi::standalone::openAudioSettings(); };
     addChildComponent(setupAudioDeviceButton);
 
     for (int i = 0; i < 5; ++i) {
         auto& b = octaveCells[static_cast<size_t>(i)];
         b.setButtonText(kOctaveLabels[i]);
-        b.getProperties().set("style", "gridCell");
+        b.getProperties().set("style", "segCell");
         b.getProperties().set("monoCell", true);
+        b.getProperties().set("fontPt", 8.0);
+        b.getProperties().set("cTL", i == 0);
+        b.getProperties().set("cBL", i == 0);
+        b.getProperties().set("cTR", i == 4);
+        b.getProperties().set("cBR", i == 4);
         b.onClick = [this, i]() {
             if (auto* param = apvts.getParameter("octaveShift")) {
                 param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(i)));
@@ -1983,7 +2100,13 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     for (int i = 0; i < 4; ++i) {
         auto& b = velocityCells[static_cast<size_t>(i)];
         b.setButtonText(kVelocityLabels[i]);
-        b.getProperties().set("style", "gridCell");
+        b.getProperties().set("style", "segCell");
+        b.getProperties().set("monoCell", false);
+        b.getProperties().set("fontPt", 7.8);
+        b.getProperties().set("cTL", i == 0);
+        b.getProperties().set("cBL", i == 0);
+        b.getProperties().set("cTR", i == 3);
+        b.getProperties().set("cBR", i == 3);
         b.onClick = [this, i]() {
             if (auto* param = apvts.getParameter("velocityMode")) {
                 param->setValueNotifyingHost(param->convertTo0to1(static_cast<float>(i)));
@@ -2010,21 +2133,22 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
         fillCombo(cb, items);
         addChildComponent(cb);
     };
-    addSettingsCombo(modeBox, {"Poly (6 Strings)", "Mono (Lead)"});
-    addSettingsCombo(tuningBox, {"Standard (E2)", "Drop D (D2)", "Eb (Eb2)", "Drop C (C2)"});
-    addSettingsCombo(splitZoneBox, {"Full Neck", "Bass <= D3", "Upper >= G3"});
-    addSettingsCombo(bendModeBox, {"Off (Quantized)", "Standard MIDI", "MPE (Polyphonic)"});
-    addSettingsCombo(bendRangeBox, {"+/- 2 st", "+/- 12 st", "+/- 48 st (MPE)"});
-    addSettingsCombo(deadzoneBox, {"Off (Raw)", "Tight (12 ct)", "Smart (18 ct)", "Firm (25 ct)"});
-    addSettingsCombo(scaleTypeBox, {"Off (Chromatic)", "Major", "Minor", "Pent Maj", "Pent Min", "Blues", "Dorian", "Mixolydian"});
+    addSettingsCombo(modeBox, {"Poly 6-Str", "Mono Lead"});
+    addSettingsCombo(tuningBox, {"Standard", "Drop D", "Eb Std", "D Std", "Drop C",
+                                 "DADGAD", "Open D", "Open G", "FACGCE", "Custom"});
+    addSettingsCombo(splitZoneBox, {"Full Neck", "Bass <= D3", "Hi >= G3"});
+    addSettingsCombo(bendModeBox, {"Quantized", "Std MIDI", "MPE Poly"});
+    addSettingsCombo(bendRangeBox, {"+/- 2 st", "+/- 12 st", "+/- 48 st"});
+    addSettingsCombo(deadzoneBox, {"Off (Raw)", "Tight 12c", "Smart 18c", "Firm 25c"});
+    addSettingsCombo(scaleTypeBox, {"Chromatic", "Major", "Minor", "Pent Maj", "Pent Min", "Blues", "Dorian", "Mixolyd"});
     addSettingsCombo(scaleRootBox, {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"});
     addSettingsCombo(pressureModeBox, {"Off", "Dynamics", "Bow Swell"});
 
     juce::StringArray chItems;
     for (int ch = 1; ch <= 16; ++ch) chItems.add("Ch " + juce::String(ch));
     addSettingsCombo(midiChannelBox, chItems);
-    addSettingsCombo(inputChannelBox, {"Auto", "L + R", "Ch 1", "Ch 2"});
-    inputChannelBox.setTooltip("Input channel routing: Auto avoids -6 dB loss on 1-channel USB interfaces (e.g. Ch 1 or Ch 2).");
+    addSettingsCombo(inputChannelBox, {"Auto", "L+R", "Ch 1", "Ch 2"});
+    inputChannelBox.setTooltip("Input channel routing: Auto avoids -6 dB loss on 1-channel USB interfaces.");
 
     addChildComponent(timbreButton);
     addChildComponent(hexMpeButton);
@@ -2032,9 +2156,8 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
 
     for (int s = 0; s < 6; ++s) {
         auto& btn = stringModeCells[static_cast<size_t>(s)];
-        btn.getProperties().set("style", "gridCell");
-        btn.getProperties().set("monoCell", true);
-        btn.setTooltip("Cycle string mode: Normal (0) -> Sub (-1) -> High (+1) -> Mute.");
+        btn.getProperties().set("style", "hairlineBtn");
+        btn.setTooltip("Cycle string mode: Normal (0) -> Sub (-1) -> High (+1) -> Mute (X).");
         btn.onClick = [this, s]() {
             const juce::String pid = "strMode" + juce::String(s);
             if (auto* param = apvts.getParameter(pid)) {
@@ -2068,17 +2191,23 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     };
     addChildComponent(bassPadSplitButton);
 
-    // APVTS Attachments (100% compatible with DAW state)
+    // APVTS Attachments (100% compatible with DAW automation and state reload)
     gainAtt        = std::make_unique<SliderAtt>(apvts, "inputGainDb", inputDial);
+    dryLevelAtt    = std::make_unique<SliderAtt>(apvts, "dryLevel", dryDial);
     mixAtt         = std::make_unique<SliderAtt>(apvts, "synthMix", mixDial);
     harmMixAtt     = std::make_unique<SliderAtt>(apvts, "harmMix", harmDial);
 
-    warpAtt        = std::make_unique<SliderAtt>(apvts, "synthWarp", warpPad);
-    filterAtt      = std::make_unique<SliderAtt>(apvts, "synthTone", filterPad);
-    shimmerAtt     = std::make_unique<SliderAtt>(apvts, "synthShimmer", shimmerPad);
-    driveAtt       = std::make_unique<SliderAtt>(apvts, "synthDrive", drivePad);
-    delayAtt       = std::make_unique<SliderAtt>(apvts, "synthDelay", delayPad);
-    reverbAtt      = std::make_unique<SliderAtt>(apvts, "synthSpace", reverbPad);
+    swellAtt       = std::make_unique<SliderAtt>(apvts, "synthSwell", swellSlider);
+    glideAtt       = std::make_unique<SliderAtt>(apvts, "synthGlide", glideSlider);
+    frontSensAtt   = std::make_unique<SliderAtt>(apvts, "sensitivity", frontSensSlider);
+
+    warpAtt        = std::make_unique<SliderAtt>(apvts, "synthWarp", warpSlider);
+    filterAtt      = std::make_unique<SliderAtt>(apvts, "synthTone", filterSlider);
+    shimmerAtt     = std::make_unique<SliderAtt>(apvts, "synthShimmer", shimmerSlider);
+    driveAtt       = std::make_unique<SliderAtt>(apvts, "synthDrive", driveSlider);
+    delayAtt       = std::make_unique<SliderAtt>(apvts, "synthDelay", delaySlider);
+    reverbAtt      = std::make_unique<SliderAtt>(apvts, "synthSpace", reverbSlider);
+    splicerAtt     = std::make_unique<SliderAtt>(apvts, "synthSplicer", splicerSlider);
     sensitivityAtt = std::make_unique<SliderAtt>(apvts, "sensitivity", sensitivitySlider);
 
     for (int i = 0; i < 5; ++i) {
@@ -2106,19 +2235,28 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     hexMpeAtt     = std::make_unique<ButtonAtt>(apvts, "hexStringMpe", hexMpeButton);
     virtualMpeAtt = std::make_unique<ButtonAtt>(apvts, "virtualMpeOut", virtualMpeButton);
 
-    // Sync initial cached UI state
     cachedVocalMode        = (*apvts.getRawParameterValue("inputMode") > 0.5f);
+    cachedMonoMode         = (static_cast<int>(*apvts.getRawParameterValue("trackingMode")) == 1);
+    cachedBassSplit        = (*apvts.getRawParameterValue("bassSplit") > 0.5f);
+    cachedPadFreeze        = (*apvts.getRawParameterValue("padFreeze") > 0.5f);
+    cachedBpm              = std::clamp(juce::roundToInt(apvts.getRawParameterValue("synthBpm")->load()), 60, 180);
+    activeUserPresetIdx    = proc.getActiveUserPresetIndex();
+    presetBar.setActiveUserIndex(activeUserPresetIdx);
+    cachedQuantizeIdx      = std::clamp(static_cast<int>(std::lround(*apvts.getRawParameterValue("pitchQuantize"))), 0, 2);
+    cachedSplicerMode      = std::clamp(static_cast<int>(std::lround(*apvts.getRawParameterValue("synthSplicerMode"))), 0, 4);
     cachedOctaveIdx        = std::clamp(static_cast<int>(*apvts.getRawParameterValue("octaveShift")), 0, 4);
     cachedVelocityIdx      = std::clamp(static_cast<int>(*apvts.getRawParameterValue("velocityMode")), 0, 3);
     cachedProfileIdx       = std::clamp(static_cast<int>(*apvts.getRawParameterValue("inputProfile")), 0, 2);
     cachedBassOctEnabled   = (*apvts.getRawParameterValue("bassOctave") > 0.5f);
     cachedSpeakerSafe      = (*apvts.getRawParameterValue("speakerSafe") > 0.5f);
     cachedDryThru          = (*apvts.getRawParameterValue("dryThru") > 0.5f);
+    cachedDryLevel         = *apvts.getRawParameterValue("dryLevel");
     cachedHarmMode         = std::clamp(static_cast<int>(*apvts.getRawParameterValue("harmMode")), 0, 10);
     cachedHarmIntervals    = static_cast<uint16_t>(
         std::clamp(static_cast<int>(std::lround(*apvts.getRawParameterValue("harmIntervals"))), 0, 1023));
     cachedHarmSnap         = (*apvts.getRawParameterValue("harmSnap") > 0.5f);
-    cachedTuningIdx        = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 3);
+    cachedTuningIdx        = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 9);
+    cachedOpenMidi         = resolveOpenMidi();
     cachedScaleType        = std::clamp(static_cast<int>(*apvts.getRawParameterValue("scaleType")), 0, 7);
     cachedScaleRoot        = std::clamp(static_cast<int>(*apvts.getRawParameterValue("scaleRoot")), 0, 11);
     cachedTunerMode        = proc.isTunerMode();
@@ -2136,7 +2274,7 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
     presetBaselineMask = cachedSynthMask;
     presetBaselineHarm = cachedHarmMode;
     if (!proc.isStandaloneApp() && cachedSynthMask == 0u) {
-        presetBar.setOverrideLabel("midi only");
+        presetBar.setOverrideLabel("MIDI Only");
     }
     for (int s = 0; s < 6; ++s) {
         cachedStrModes[static_cast<size_t>(s)] =
@@ -2145,6 +2283,7 @@ FretMIDIEditor::FretMIDIEditor(FretMIDIProcessor& p)
 
     applyTheme();
     updateVoiceAndHarmStyles();
+    updateEffectsStyles();
     updateMonitoringStyles();
     updateSettingsControlStyles();
     updateHeaderAndDrawerStyles();
@@ -2180,24 +2319,41 @@ void FretMIDIEditor::applyTheme() {
 }
 
 void FretMIDIEditor::updateWindowGeometry() {
-    const int pianoExtra    = showPiano ? 40 : 0;
-    const int fretExtra     = showFretboard ? 132 : 0;
-    const int settingsExtra = showSettings ? 86 : 0;
-    const int totalH        = kBaseHeight + pianoExtra + fretExtra + settingsExtra;
+    const int pianoExtra    = showPiano ? 34 : 0;
+    const int fretExtra     = showFretboard ? 96 : 0;
+    const int totalH        = kBaseHeight + pianoExtra + fretExtra;
 
     const bool instVisible = !showSettings;
+    inputDial.setVisible(instVisible);
+    dryToggleButton.setVisible(instVisible);
+    dryDial.setVisible(instVisible);
+    mixDial.setVisible(instVisible);
+    harmDial.setVisible(instVisible);
+    monitorBlendButton.setVisible(false);
+    for (auto& mb : playModeCells) mb.setVisible(instVisible);
+    swellToggleButton.setVisible(instVisible);
+    swellSlider.setVisible(instVisible);
+    glideToggleButton.setVisible(instVisible);
+    glideSlider.setVisible(instVisible);
+    frontSensSlider.setVisible(instVisible);
     for (auto& vb : voiceToggles) vb.setVisible(instVisible);
+    for (auto& qb : quantCells) qb.setVisible(instVisible);
+    for (auto& ob : frontOctaveCells) ob.setVisible(instVisible);
     harmModeBox.setVisible(instVisible);
     harmKeyBox.setVisible(instVisible);
     harmScaleBox.setVisible(instVisible);
     harmSnapButton.setVisible(instVisible);
     for (auto& ic : harmIntervalCells) ic.setVisible(instVisible);
-    warpPad.setVisible(instVisible);
-    filterPad.setVisible(instVisible);
-    shimmerPad.setVisible(instVisible);
-    drivePad.setVisible(instVisible);
-    delayPad.setVisible(instVisible);
-    reverbPad.setVisible(instVisible);
+
+    for (auto& fb : fxToggleButtons) fb.setVisible(instVisible);
+    warpSlider.setVisible(instVisible);
+    filterSlider.setVisible(instVisible);
+    shimmerSlider.setVisible(instVisible);
+    driveSlider.setVisible(instVisible);
+    delaySlider.setVisible(instVisible);
+    reverbSlider.setVisible(instVisible);
+    splicerSlider.setVisible(instVisible);
+    for (auto& pb : splicerPulseCells) pb.setVisible(instVisible);
 
     const bool setVis = showSettings;
     for (auto& c : profileCells) c.setVisible(setVis);
@@ -2232,6 +2388,19 @@ void FretMIDIEditor::updateVoiceAndHarmStyles() {
         const bool on = (cachedSynthMask & (1u << static_cast<unsigned>(i))) != 0u;
         voiceToggles[static_cast<size_t>(i)].setToggleState(on, juce::dontSendNotification);
     }
+    for (int q = 0; q < 3; ++q) {
+        quantCells[static_cast<size_t>(q)].setToggleState(q == cachedQuantizeIdx, juce::dontSendNotification);
+    }
+    for (int o = 0; o < 5; ++o) {
+        frontOctaveCells[static_cast<size_t>(o)].setToggleState(o == cachedOctaveIdx, juce::dontSendNotification);
+    }
+    const bool effMono  = cachedMonoMode || cachedVocalMode;
+    const bool effSplit = !effMono && cachedBassSplit;
+    playModeCells[0].setToggleState(!effMono && !effSplit, juce::dontSendNotification);
+    playModeCells[0].setEnabled(!cachedVocalMode);
+    playModeCells[1].setToggleState(effSplit, juce::dontSendNotification);
+    playModeCells[1].setEnabled(!cachedVocalMode);
+    playModeCells[2].setToggleState(effMono, juce::dontSendNotification);
 
     const uint16_t effectiveMask =
         (cachedHarmMode == static_cast<int>(fretmidi::MidiHarmonizer::Mode::Custom))
@@ -2248,19 +2417,63 @@ void FretMIDIEditor::updateVoiceAndHarmStyles() {
     harmSnapButton.setButtonText(cachedHarmSnap ? "in-key" : "chrom");
 }
 
+void FretMIDIEditor::updateEffectsStyles() {
+    int actCount = 0;
+    for (int i = 0; i < 7; ++i) {
+        const float val = *apvts.getRawParameterValue(kFxParamIds[i]);
+        const bool active = isFxParamActive(i, val);
+        if (active) {
+            ++actCount;
+            if (i == 1 ? (val < 0.96f) : (val > 0.04f)) {
+                fxSavedValues[static_cast<size_t>(i)] = val;
+            }
+        }
+        fxToggleButtons[static_cast<size_t>(i)].setToggleState(active, juce::dontSendNotification);
+        if (i == 6) cachedSplicerOn = active;
+    }
+    cachedActiveFxCount = actCount;
+
+    cachedSplicerMode = std::clamp(static_cast<int>(std::lround(*apvts.getRawParameterValue("synthSplicerMode"))), 0, 4);
+    for (int m = 0; m < 5; ++m) {
+        auto& pb = splicerPulseCells[static_cast<size_t>(m)];
+        pb.getProperties().set("segMode", cachedSplicerOn ? "ink" : "muted");
+        pb.setToggleState(m == cachedSplicerMode, juce::dontSendNotification);
+        pb.repaint();
+    }
+
+    const float swVal = *apvts.getRawParameterValue("synthSwell");
+    const bool swOn = swVal > 0.008f;
+    if (swVal > 0.04f) swellSavedValue = swVal;
+    cachedSwellOn = swOn;
+    swellToggleButton.setToggleState(swOn, juce::dontSendNotification);
+
+    const float glVal = *apvts.getRawParameterValue("synthGlide");
+    const bool glOn = glVal > 0.008f;
+    if (glVal > 0.04f) glideSavedValue = glVal;
+    cachedGlideOn = glOn;
+    glideToggleButton.setToggleState(glOn, juce::dontSendNotification);
+}
+
 void FretMIDIEditor::updateMonitoringStyles() {
     const bool blendAllowed = !cachedSpeakerSafe;
-    const bool blendOn = blendAllowed && cachedDryThru;
+    const float rawDry = *apvts.getRawParameterValue("dryLevel");
+    if (rawDry > 0.04f) drySavedValue = rawDry;
+    const bool blendOn = blendAllowed && (rawDry > 0.008f || cachedDryThru);
     monitorSynthButton.setToggleState(!blendOn, juce::dontSendNotification);
     monitorBlendButton.setToggleState(blendOn, juce::dontSendNotification);
     monitorBlendButton.setEnabled(blendAllowed);
+    dryToggleButton.setToggleState(blendOn, juce::dontSendNotification);
+    dryToggleButton.setEnabled(blendAllowed);
+    dryDial.setEnabled(blendAllowed);
+    dryDial.repaint();
 
-    const bool holdOn = cachedSustainActive || (*apvts.getRawParameterValue("sustainHold") > 0.5f);
-    holdButton.setToggleState(holdOn, juce::dontSendNotification);
-    holdButton.setButtonText(holdOn ? "hold*" : "hold");
+    const bool freezeOn = (*apvts.getRawParameterValue("padFreeze") > 0.5f);
+    cachedPadFreeze = freezeOn;
+    holdButton.setToggleState(freezeOn, juce::dontSendNotification);
+    holdButton.setButtonText(freezeOn ? "freeze*" : "freeze");
 
     frontSpeakerSafeButton.setToggleState(cachedSpeakerSafe, juce::dontSendNotification);
-    frontSpeakerSafeButton.setButtonText("speaker-safe");
+    frontSpeakerSafeButton.setButtonText("safe");
     frontSilenceButton.setToggleState(false, juce::dontSendNotification);
 }
 
@@ -2278,12 +2491,12 @@ void FretMIDIEditor::updateSettingsControlStyles() {
     liveModeButton.setToggleState(!cachedStudioMode, juce::dontSendNotification);
     studioModeButton.setToggleState(cachedStudioMode, juce::dontSendNotification);
 
-    juce::String spkTxt = "speaker-safe";
+    juce::String spkTxt = "Speaker-Safe";
     if (cachedSpeakerSafe) {
         if (cachedBleedErleDb >= 1.5f) {
-            spkTxt = "speaker-safe (-" + juce::String(static_cast<int>(std::lround(cachedBleedErleDb))) + " dB)";
+            spkTxt = "Safe (-" + juce::String(static_cast<int>(std::lround(cachedBleedErleDb))) + " dB)";
         } else {
-            spkTxt = "speaker-safe (on)";
+            spkTxt = "Safe (On)";
         }
     }
     speakerSafeButton.setButtonText(spkTxt);
@@ -2291,18 +2504,18 @@ void FretMIDIEditor::updateSettingsControlStyles() {
 
     const bool calRun = (cachedCal.phase == fretmidi::AutoCalibrator::Phase::NoiseFloor ||
                          cachedCal.phase == fretmidi::AutoCalibrator::Phase::PlayPrompt);
-    autoLevelsButton.setButtonText(calRun ? "cancel cal" : "auto levels");
+    autoLevelsButton.setButtonText(calRun ? "Cancel" : "Auto Cal");
     autoLevelsButton.setToggleState(calRun, juce::dontSendNotification);
 
-    settingsLearnButton.setButtonText(cachedLearnActive ? "cancel"
-                                                        : (cachedGuitarCalibrated ? "calibrated" : "calibrate"));
+    settingsLearnButton.setButtonText(cachedLearnActive ? "Stop"
+                                                        : (cachedGuitarCalibrated ? "Learned" : "Pickup"));
     settingsLearnButton.setToggleState(cachedLearnActive || cachedGuitarCalibrated, juce::dontSendNotification);
 
     const bool bassOn = cachedBassOctEnabled;
     const bool bassAct = bassOn && cachedBassOct.active;
     bassOctButton.setToggleState(bassOn, juce::dontSendNotification);
-    bassOctButton.setButtonText(bassAct ? ("sub " + midiToNoteName(cachedBassOct.emittedMidiNote))
-                                        : (bassOn ? "bass -1 on" : "bass -1"));
+    bassOctButton.setButtonText(bassAct ? ("Sub " + midiToNoteName(cachedBassOct.emittedMidiNote))
+                                        : (bassOn ? "Bass -1 On" : "Bass -1"));
 }
 
 void FretMIDIEditor::updateHeaderAndDrawerStyles() {
@@ -2315,8 +2528,7 @@ void FretMIDIEditor::updateHeaderAndDrawerStyles() {
     tunerButton.setButtonText(cachedTunerMode ? "tuning" : "tuner");
     tunerButton.setToggleState(cachedTunerMode, juce::dontSendNotification);
 
-    learnLinkButton.setButtonText(cachedLearnActive ? "cancel cal"
-                                                    : (cachedGuitarCalibrated ? "calibrated" : "calibrate"));
+    learnLinkButton.setButtonText(cachedLearnActive ? "stop" : "cal");
     learnLinkButton.setToggleState(!cachedVocalMode && (cachedLearnActive || cachedGuitarCalibrated),
                                    juce::dontSendNotification);
     learnLinkButton.setEnabled(!cachedVocalMode);
@@ -2324,15 +2536,21 @@ void FretMIDIEditor::updateHeaderAndDrawerStyles() {
     fretToggleButton.setToggleState(showFretboard, juce::dontSendNotification);
     keysToggleButton.setToggleState(showPiano, juce::dontSendNotification);
 
+    const bool normalStage = !cachedLearnActive && !cachedTunerMode;
     recButton.setActiveState(cachedMidiRecording, cachedRecNoteCount);
-    const bool hasTake = (cachedRecNoteCount > 0);
+    recButton.setVisible(normalStage);
+
+    const bool hasTake = normalStage && (cachedRecNoteCount > 0);
+    const bool wasVis  = saveMidiButton.isVisible();
     saveMidiButton.setActiveState(hasTake && !cachedMidiRecording, cachedRecNoteCount);
     saveMidiButton.setVisible(hasTake);
+    if (wasVis != hasTake && getWidth() > 0) resized();
 
-    const bool showKey = hasDetectedKey && !cachedLearnActive && !cachedTunerMode;
+    const bool showKey = hasDetectedKey && normalStage;
     detectedKeyButton.setVisible(showKey);
     if (showKey) {
-        detectedKeyButton.setButtonText(juce::String(kKeyNames[detectedKeyRoot]) + (detectedKeyMinor ? " MIN" : " MAJ"));
+        const juce::String rootLow = juce::String(kKeyNames[detectedKeyRoot]).toLowerCase();
+        detectedKeyButton.setButtonText(rootLow + (detectedKeyMinor ? " min | sync" : " maj | sync"));
     }
 
     learnSkipButton.setVisible(cachedLearnActive);
@@ -2341,11 +2559,10 @@ void FretMIDIEditor::updateHeaderAndDrawerStyles() {
 
 void FretMIDIEditor::updateStringMatrixStyles() {
     static constexpr const char* kModeTags[4] = {"0", "-1", "+1", "X"};
-    const int tIdx = std::clamp(cachedTuningIdx, 0, 3);
     for (int s = 0; s < 6; ++s) {
         auto& btn = stringModeCells[static_cast<size_t>(s)];
         const int m = std::clamp(cachedStrModes[static_cast<size_t>(s)], 0, 3);
-        btn.setButtonText(juce::String(kTuningStringNames[tIdx][s]) + " " + kModeTags[m]);
+        btn.setButtonText(midiToNoteName(cachedOpenMidi[static_cast<size_t>(s)]) + " " + kModeTags[m]);
         btn.setToggleState(m != 0, juce::dontSendNotification);
         btn.getProperties().set("warnAccent", m == 3);
     }
@@ -2456,7 +2673,22 @@ void FretMIDIEditor::setSnapshotView(bool isDark, bool pianoOpen, bool fretboard
     showSettings = settingsOpen;
     activePresetIdx = std::clamp(proc.getCurrentProgram(), 0, kNumPresets - 1);
     presetBar.setPresetIndex(activePresetIdx);
+    presetBaselineMask = 0u;
+    for (int i = 0; i < 5; ++i) {
+        if (*apvts.getRawParameterValue(kSynthParamIds[i]) > 0.5f) {
+            presetBaselineMask |= (1u << static_cast<unsigned>(i));
+        }
+    }
+    presetBaselineHarm = std::clamp(static_cast<int>(*apvts.getRawParameterValue("harmMode")), 0, 10);
+    isRandomPatch = false;
+    activeUserPresetIdx = -1;
+    presetDirty = false;
+    presetBar.setActiveUserIndex(-1);
+    presetBar.setDirty(false);
+    presetBar.setOverrideLabel({});
     applyTheme();
+    updateEffectsStyles();
+    updateVoiceAndHarmStyles();
     updateWindowGeometry();
 }
 
@@ -2464,7 +2696,6 @@ void FretMIDIEditor::syncForSnapshot(bool expandAdvanced) {
     showSettings = expandAdvanced;
     updateWindowGeometry();
     timerCallback();
-    // Snap calm VU ballistics to true live RMS for headless static snapshots
     const float snapRawDb = (cachedRms > 1e-6f) ? std::max(-75.0f, 20.0f * std::log10(cachedRms)) : -75.0f;
     smoothMeterDb = snapRawDb;
     shownMeterDb  = snapRawDb;
@@ -2504,7 +2735,6 @@ void FretMIDIEditor::timerCallback() {
     cachedBrightness = proc.getBrightnessNorm();
     proc.resetInputPeak();
 
-    // Real hardware peak-hold clip LED (~800ms hold whenever sample peak hits >= 0.96)
     if (cachedPeak >= 0.96f) {
         clipHoldTicks = 48;
         uiChanged = true;
@@ -2513,22 +2743,28 @@ void FretMIDIEditor::timerCallback() {
         uiChanged = true;
     }
 
-    // Pull live lock-free wet-synth oscilloscope ring buffer (honest real audio only!)
     proc.copySynthScope(synthScopeBuf.data(), FretMIDIProcessor::kScopeSize);
 
     if (fretmidi::standalone::isAvailable()) {
         const int buf = fretmidi::standalone::getCurrentBufferSize();
         if (buf > 0 && buf != cachedStandaloneBuf) {
             cachedStandaloneBuf = buf;
-            audioSetupButton.setButtonText("audio");
-            audioSetupButton.setTooltip("Audio & Mic Settings (" + juce::String(buf) + " smp) - Click to select MacBook Mic or Interface");
+            audioSetupButton.setTooltip("Audio and Mic Settings (" + juce::String(buf) + " smp)");
+            uiChanged = true;
         }
     }
 
     const int curProg = std::clamp(proc.getCurrentProgram(), 0, kNumPresets - 1);
+    const int curUserProg = proc.getActiveUserPresetIndex();
     bool presetJustSwitched = false;
-    if (curProg != activePresetIdx) {
+    if (curUserProg != activeUserPresetIdx) {
+        activeUserPresetIdx = curUserProg;
+        presetBar.setActiveUserIndex(curUserProg);
+        uiChanged = true;
+    }
+    if (curProg != activePresetIdx && curUserProg < 0) {
         activePresetIdx = curProg;
+        isRandomPatch = false;
         presetJustSwitched = true;
         presetBar.setPresetIndex(curProg);
         presetDirty = false;
@@ -2538,28 +2774,11 @@ void FretMIDIEditor::timerCallback() {
     const bool vocalNow = (*apvts.getRawParameterValue("inputMode") > 0.5f);
     if (vocalNow != cachedVocalMode) {
         cachedVocalMode = vocalNow;
-        // Clear pitch ribbon when axis geometry switches between Guitar (E2..E4) and Vocal (C2..C6)
         ribbonCount = 0;
         ribbonHead = 0;
         updateHeaderAndDrawerStyles();
         uiChanged = true;
     }
-
-    // Keep all 6 FX pads' secondary 2D axis synced with preset changes & DAW automation
-    auto syncPadSec = [this](GraphicArtPad& pad, const char* paramId) {
-        if (auto* raw = apvts.getRawParameterValue(paramId)) {
-            const float v = raw->load(std::memory_order_relaxed);
-            if (std::abs(pad.getSecondaryNorm() - v) > 0.005f) {
-                pad.setSecondaryNorm(v);
-            }
-        }
-    };
-    syncPadSec(warpPad,    "synthWarpRate");
-    syncPadSec(filterPad,  "synthRes");
-    syncPadSec(shimmerPad, "synthShimmerColor");
-    syncPadSec(drivePad,   "synthDriveBias");
-    syncPadSec(delayPad,   "synthDelayTime");
-    syncPadSec(reverbPad,  "synthReverbTone");
 
     const bool tunerOn = proc.isTunerMode();
     if (tunerOn != cachedTunerMode) {
@@ -2622,6 +2841,7 @@ void FretMIDIEditor::timerCallback() {
             synMaskNow |= (1u << static_cast<unsigned>(i));
         }
     }
+    const int qIdxNow = std::clamp(static_cast<int>(std::lround(*apvts.getRawParameterValue("pitchQuantize"))), 0, 2);
     const int hModeNow = std::clamp(static_cast<int>(*apvts.getRawParameterValue("harmMode")), 0, 10);
     const uint16_t hMaskNow = static_cast<uint16_t>(
         std::clamp(static_cast<int>(std::lround(*apvts.getRawParameterValue("harmIntervals"))), 0, 1023));
@@ -2630,35 +2850,75 @@ void FretMIDIEditor::timerCallback() {
         presetBaselineMask = synMaskNow;
         presetBaselineHarm = hModeNow;
     }
-    if (synMaskNow != cachedSynthMask || hModeNow != cachedHarmMode ||
-        hMaskNow != cachedHarmIntervals || hSnapNow != cachedHarmSnap) {
+    if (synMaskNow != cachedSynthMask || qIdxNow != cachedQuantizeIdx ||
+        hModeNow != cachedHarmMode || hMaskNow != cachedHarmIntervals || hSnapNow != cachedHarmSnap) {
         cachedSynthMask = synMaskNow;
+        cachedQuantizeIdx = qIdxNow;
         cachedHarmMode = hModeNow;
         cachedHarmIntervals = hMaskNow;
         cachedHarmSnap = hSnapNow;
-        if (synMaskNow != 0u) presetBar.setOverrideLabel({});
+        if (!isRandomPatch && synMaskNow != 0u) presetBar.setOverrideLabel({});
         const bool dirtyNow = (synMaskNow != presetBaselineMask) || (hModeNow != presetBaselineHarm);
         if (dirtyNow != presetDirty) {
             presetDirty = dirtyNow;
             presetBar.setDirty(presetDirty);
         }
         updateVoiceAndHarmStyles();
+        uiChanged = true;
+    }
+
+    const int prevFxCount = cachedActiveFxCount;
+    const bool prevSplOn  = cachedSplicerOn;
+    const int prevSplMode = cachedSplicerMode;
+    const bool prevSwOn   = cachedSwellOn;
+    const bool prevGlOn   = cachedGlideOn;
+    updateEffectsStyles();
+    if (cachedActiveFxCount != prevFxCount || cachedSplicerOn != prevSplOn || cachedSplicerMode != prevSplMode ||
+        cachedSwellOn != prevSwOn || cachedGlideOn != prevGlOn) {
+        uiChanged = true;
+    }
+
+    const bool monoNow    = (static_cast<int>(*apvts.getRawParameterValue("trackingMode")) == 1);
+    const bool splitNow   = (*apvts.getRawParameterValue("bassSplit") > 0.5f);
+    const bool freezeNow  = (*apvts.getRawParameterValue("padFreeze") > 0.5f);
+    const int bpmNow      = std::clamp(juce::roundToInt(apvts.getRawParameterValue("synthBpm")->load()), 60, 180);
+    if (monoNow != cachedMonoMode || splitNow != cachedBassSplit) {
+        cachedMonoMode  = monoNow;
+        cachedBassSplit = splitNow;
+        updateVoiceAndHarmStyles();
+        uiChanged = true;
+    }
+    if (freezeNow != cachedPadFreeze) {
+        cachedPadFreeze = freezeNow;
+        updateMonitoringStyles();
+        uiChanged = true;
+    }
+    if (bpmNow != cachedBpm) {
+        cachedBpm = bpmNow;
+        uiChanged = true;
+    }
+    if (bpmTapFlashTicks > 0) {
+        --bpmTapFlashTicks;
+        uiChanged = true;
     }
 
     const bool spkSafeNow = (*apvts.getRawParameterValue("speakerSafe") > 0.5f);
     const bool dryNow     = (*apvts.getRawParameterValue("dryThru") > 0.5f);
+    const float dryLvlNow = *apvts.getRawParameterValue("dryLevel");
     const float erleNow   = proc.getBleedErleDb();
     const bool lockedNow  = proc.isBleedDelayLocked();
     const bool sustNow    = proc.isSustainActive();
-    if (spkSafeNow != cachedSpeakerSafe || dryNow != cachedDryThru || sustNow != cachedSustainActive ||
-        std::abs(erleNow - cachedBleedErleDb) >= 0.8f || lockedNow != cachedBleedLocked) {
+    if (spkSafeNow != cachedSpeakerSafe || dryNow != cachedDryThru || std::abs(dryLvlNow - cachedDryLevel) >= 0.005f ||
+        sustNow != cachedSustainActive || std::abs(erleNow - cachedBleedErleDb) >= 0.8f || lockedNow != cachedBleedLocked) {
         cachedSpeakerSafe = spkSafeNow;
         cachedDryThru = dryNow;
+        cachedDryLevel = dryLvlNow;
         cachedSustainActive = sustNow;
         cachedBleedErleDb = erleNow;
         cachedBleedLocked = lockedNow;
         updateMonitoringStyles();
         updateSettingsControlStyles();
+        uiChanged = true;
     }
 
     const int octIdx  = std::clamp(static_cast<int>(*apvts.getRawParameterValue("octaveShift")), 0, 4);
@@ -2672,14 +2932,19 @@ void FretMIDIEditor::timerCallback() {
         cachedVelocityIdx = velIdx;
         cachedProfileIdx = profIdx;
         cachedBassOctEnabled = bassEn;
+        updateVoiceAndHarmStyles();
         updateSettingsControlStyles();
+        uiChanged = true;
     }
 
-    const int tuningIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 3);
+    const int tuningIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 9);
+    const auto openNow  = resolveOpenMidi();
     cachedScaleType = std::clamp(static_cast<int>(*apvts.getRawParameterValue("scaleType")), 0, 7);
     cachedScaleRoot = std::clamp(static_cast<int>(*apvts.getRawParameterValue("scaleRoot")), 0, 11);
-    bool strDirty = (tuningIdx != cachedTuningIdx);
+    bool strDirty = (tuningIdx != cachedTuningIdx) || (openNow != cachedOpenMidi);
     cachedTuningIdx = tuningIdx;
+    cachedOpenMidi  = openNow;
+    if (strDirty) uiChanged = true;
     for (int s = 0; s < 6; ++s) {
         const int m = std::clamp(static_cast<int>(*apvts.getRawParameterValue("strMode" + juce::String(s))), 0, 3);
         if (m != cachedStrModes[static_cast<size_t>(s)]) {
@@ -2689,7 +2954,6 @@ void FretMIDIEditor::timerCallback() {
     }
     if (strDirty) updateStringMatrixStyles();
 
-    // Calm studio VU/PPM ballistics on RMS (silky ~300ms release glide, zero jitter/flutter!)
     const float rawDb = (cachedRms > 1e-6f) ? std::max(-75.0f, 20.0f * std::log10(cachedRms)) : -75.0f;
     const float prevSmooth = smoothMeterDb;
     if (rawDb > smoothMeterDb) {
@@ -2740,13 +3004,11 @@ void FretMIDIEditor::timerCallback() {
 }
 
 // ============================================================================
-// Direct Vertical Gate Drag on the Sweet-Spot Meter (-75..-20 dB)
+// Direct Horizontal Gate Drag on Slim Input Bar (-75..-20 dB)
 // ============================================================================
-void FretMIDIEditor::applyGateFromMeterY(float mouseY) {
-    if (sweetTubeRect.getHeight() <= 4.0f) return;
-    const float norm = std::clamp(1.0f - (mouseY - (sweetTubeRect.getY() + 1.0f)) / (sweetTubeRect.getHeight() - 2.0f),
-                                  0.0f, 1.0f);
-    // Tube maps -75 dB (bottom) to 0 dB (top); clamp draggable gate to [-75, -20] dB in 0.5 dB steps
+void FretMIDIEditor::applyGateFromMeterX(float mouseX) {
+    if (sweetTubeRect.getWidth() <= 8.0f) return;
+    const float norm = std::clamp((mouseX - sweetTubeRect.getX()) / sweetTubeRect.getWidth(), 0.0f, 1.0f);
     const float rawDb = -75.0f + norm * 75.0f;
     const float gateDb = std::round(std::clamp(rawDb, -75.0f, -20.0f) * 2.0f) * 0.5f;
     if (auto* p = apvts.getParameter("noiseGateDb")) {
@@ -2755,37 +3017,282 @@ void FretMIDIEditor::applyGateFromMeterY(float mouseY) {
     repaint();
 }
 
+std::array<int, 6> FretMIDIEditor::resolveOpenMidi() const {
+    const int tIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 9);
+    std::array<int, 6> out{};
+    if (tIdx < kNumTuningPresets) {
+        for (int s = 0; s < 6; ++s) out[static_cast<size_t>(s)] = kTuningOpenMidi[tIdx][s];
+    } else {
+        for (int s = 0; s < 6; ++s) {
+            auto* raw = apvts.getRawParameterValue("openMidi" + juce::String(s));
+            out[static_cast<size_t>(s)] = raw
+                ? std::clamp(static_cast<int>(std::lround(raw->load())), 36, 76)
+                : kTuningOpenMidi[0][s];
+        }
+    }
+    return out;
+}
+
+void FretMIDIEditor::applyTuningPreset(int presetIdx) {
+    const int pIdx = std::clamp(presetIdx, 0, kNumTuningPresets - 1);
+    for (int s = 0; s < 6; ++s) {
+        if (auto* pOpen = apvts.getParameter("openMidi" + juce::String(s))) {
+            pOpen->setValueNotifyingHost(pOpen->convertTo0to1(static_cast<float>(kTuningOpenMidi[pIdx][s])));
+        }
+    }
+    if (auto* pTun = apvts.getParameter("tuningRange")) {
+        pTun->setValueNotifyingHost(pTun->convertTo0to1(static_cast<float>(pIdx)));
+    }
+    cachedTuningIdx = pIdx;
+    cachedOpenMidi  = resolveOpenMidi();
+    updateStringMatrixStyles();
+    repaint();
+}
+
+void FretMIDIEditor::applyCustomOpenString(int strIdx, int newMidi) {
+    const int s = std::clamp(strIdx, 0, 5);
+    auto next = resolveOpenMidi();
+    next[static_cast<size_t>(s)] = std::clamp(newMidi, 36, 76);
+
+    for (int k = 0; k < 6; ++k) {
+        if (auto* pOpen = apvts.getParameter("openMidi" + juce::String(k))) {
+            pOpen->setValueNotifyingHost(pOpen->convertTo0to1(static_cast<float>(next[static_cast<size_t>(k)])));
+        }
+    }
+
+    int matchedPreset = 9; // Custom
+    for (int p = 0; p < kNumTuningPresets; ++p) {
+        bool allSame = true;
+        for (int k = 0; k < 6; ++k) {
+            if (next[static_cast<size_t>(k)] != kTuningOpenMidi[p][k]) { allSame = false; break; }
+        }
+        if (allSame) { matchedPreset = p; break; }
+    }
+    if (auto* pTun = apvts.getParameter("tuningRange")) {
+        pTun->setValueNotifyingHost(pTun->convertTo0to1(static_cast<float>(matchedPreset)));
+    }
+    cachedTuningIdx = matchedPreset;
+    cachedOpenMidi  = next;
+    updateStringMatrixStyles();
+    repaint();
+}
+
+void FretMIDIEditor::showStringTuningMenu(int focusStr) {
+    if (cachedVocalMode) return;
+    const auto cur = resolveOpenMidi();
+    juce::PopupMenu menu;
+
+    if (focusStr >= 0 && focusStr < 6) {
+        const int curM = cur[static_cast<size_t>(focusStr)];
+        const juce::String sTitle = "String " + juce::String(6 - focusStr) + " (" + midiToNoteName(curM) + ")";
+        menu.addSectionHeader(sTitle);
+        if (curM < 76) menu.addItem(100 + focusStr * 10 + 1, "Tune Up +1 st (" + midiToNoteName(curM + 1) + ")");
+        if (curM > 36) menu.addItem(100 + focusStr * 10 + 2, "Tune Down -1 st (" + midiToNoteName(curM - 1) + ")");
+
+        juce::PopupMenu noteSub;
+        for (int m = 72; m >= 36; --m) {
+            noteSub.addItem(1000 + focusStr * 100 + (m - 36), midiToNoteName(m), true, m == curM);
+        }
+        menu.addSubMenu("Set Exact Note...", noteSub);
+        menu.addSeparator();
+    } else {
+        menu.addSectionHeader("Per-String Open Notes");
+        for (int s = 0; s < 6; ++s) {
+            const int curM = cur[static_cast<size_t>(s)];
+            juce::PopupMenu noteSub;
+            for (int m = 72; m >= 36; --m) {
+                noteSub.addItem(1000 + s * 100 + (m - 36), midiToNoteName(m), true, m == curM);
+            }
+            menu.addSubMenu("String " + juce::String(6 - s) + ": " + midiToNoteName(curM), noteSub);
+        }
+        menu.addSeparator();
+    }
+
+    menu.addSectionHeader("Guitar Tunings");
+    for (int p = 0; p < kNumTuningPresets; ++p) {
+        menu.addItem(1 + p, kTuningMenuLabels[p], true, cachedTuningIdx == p);
+    }
+
+    menu.showMenuAsync(juce::PopupMenu::Options().withParentComponent(this),
+                       [this](int res) {
+                           if (res <= 0) return;
+                           if (res >= 1 && res <= kNumTuningPresets) {
+                               applyTuningPreset(res - 1);
+                           } else if (res >= 100 && res < 200) {
+                               const int s = (res - 100) / 10;
+                               const int act = (res - 100) % 10;
+                               const auto now = resolveOpenMidi();
+                               if (s >= 0 && s < 6) {
+                                   applyCustomOpenString(s, now[static_cast<size_t>(s)] + (act == 1 ? 1 : -1));
+                               }
+                           } else if (res >= 1000 && res < 1700) {
+                               const int rem = res - 1000;
+                               const int s = rem / 100;
+                               const int m = 36 + (rem % 100);
+                               applyCustomOpenString(s, m);
+                           }
+                       });
+}
+
 void FretMIDIEditor::mouseMove(const juce::MouseEvent& e) {
-    const bool overGate = sweetMeterRect.expanded(4, 2).contains(e.getPosition());
-    if (overGate != hoveringGate) {
+    const auto pt = e.getPosition();
+    const bool overGate = sweetTubeRect.expanded(4.0f, 9.0f).contains(e.position);
+    const bool overBpm  = !showSettings && fxBpmPillRect.contains(pt);
+    int overStr = -1;
+    bool overPill = false;
+    if (!cachedVocalMode && !cachedLearnActive) {
+        if (stageTuningPillRect.contains(pt)) overPill = true;
+        if (!cachedTunerMode) {
+            for (int s = 0; s < 6; ++s) {
+                if (stageStringRects[static_cast<size_t>(s)].contains(pt)) { overStr = s; break; }
+            }
+        } else {
+            for (int s = 0; s < 6; ++s) {
+                if (tunerStringRects[static_cast<size_t>(s)].contains(pt)) { overStr = s; break; }
+            }
+        }
+    }
+    if (overGate != hoveringGate || overStr != hoveredStageString || overPill != hoveringTuningPill || overBpm != hoveringBpmPill) {
         hoveringGate = overGate;
-        setMouseCursor(overGate ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+        hoveredStageString = overStr;
+        hoveringTuningPill = overPill;
+        hoveringBpmPill = overBpm;
+        if (overGate) setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+        else if (overStr >= 0 || overPill || overBpm) setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        else setMouseCursor(juce::MouseCursor::NormalCursor);
         repaint();
     }
 }
 
 void FretMIDIEditor::mouseDown(const juce::MouseEvent& e) {
-    if (sweetMeterRect.expanded(4, 2).contains(e.getPosition())) {
-        draggingGate = true;
-        if (auto* p = apvts.getParameter("noiseGateDb")) {
-            p->beginChangeGesture();
+    const auto pt = e.getPosition();
+    if (!showSettings && fxBpmPillRect.contains(pt)) {
+        if (e.mods.isRightButtonDown() || e.mods.isAltDown()) {
+            bpmTapTimesMs.clear();
+            if (auto* p = apvts.getParameter("synthBpm")) {
+                p->beginChangeGesture();
+                p->setValueNotifyingHost(p->convertTo0to1(132.0f));
+                p->endChangeGesture();
+            }
+            cachedBpm = 132;
+            repaint();
+            return;
         }
-        applyGateFromMeterY(e.position.y);
+        draggingBpm = true;
+        bpmDragMoved = false;
+        bpmDragStartX = e.position.x;
+        bpmDragStartVal = cachedBpm;
+        if (auto* p = apvts.getParameter("synthBpm")) p->beginChangeGesture();
+        return;
+    }
+    if (sweetTubeRect.expanded(4.0f, 9.0f).contains(e.position)) {
+        draggingGate = true;
+        if (auto* p = apvts.getParameter("noiseGateDb")) p->beginChangeGesture();
+        applyGateFromMeterX(e.position.x);
+        return;
+    }
+    if (!cachedVocalMode && !cachedLearnActive) {
+        if (stageTuningPillRect.contains(pt)) {
+            showStringTuningMenu(-1);
+            return;
+        }
+        if (!cachedTunerMode) {
+            for (int s = 0; s < 6; ++s) {
+                if (stageStringRects[static_cast<size_t>(s)].contains(pt)) {
+                    if (e.mods.isRightButtonDown()) {
+                        applyCustomOpenString(s, cachedOpenMidi[static_cast<size_t>(s)] - 1);
+                    } else {
+                        showStringTuningMenu(s);
+                    }
+                    return;
+                }
+            }
+        } else {
+            for (int s = 0; s < 6; ++s) {
+                if (tunerStringRects[static_cast<size_t>(s)].contains(pt)) {
+                    showStringTuningMenu(s);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+void FretMIDIEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+    if (std::abs(wheel.deltaY) < 1e-4f && std::abs(wheel.deltaX) < 1e-4f) return;
+    const auto pt = e.getPosition();
+    if (!showSettings && fxBpmPillRect.contains(pt)) {
+        bpmTapTimesMs.clear();
+        const float d = (std::abs(wheel.deltaY) >= std::abs(wheel.deltaX)) ? wheel.deltaY : wheel.deltaX;
+        const int nextBpm = std::clamp(cachedBpm + (d > 0.0f ? 1 : -1), 60, 180);
+        if (auto* p = apvts.getParameter("synthBpm")) {
+            p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(nextBpm)));
+        }
+        cachedBpm = nextBpm;
+        repaint();
+        return;
+    }
+    if (cachedVocalMode || cachedLearnActive || std::abs(wheel.deltaY) < 1e-4f) return;
+    for (int s = 0; s < 6; ++s) {
+        const auto& r = cachedTunerMode ? tunerStringRects[static_cast<size_t>(s)]
+                                        : stageStringRects[static_cast<size_t>(s)];
+        if (r.contains(pt)) {
+            applyCustomOpenString(s, cachedOpenMidi[static_cast<size_t>(s)] + (wheel.deltaY > 0.0f ? 1 : -1));
+            return;
+        }
     }
 }
 
 void FretMIDIEditor::mouseDrag(const juce::MouseEvent& e) {
-    if (draggingGate) {
-        applyGateFromMeterY(e.position.y);
+    if (draggingBpm) {
+        const float dx = e.position.x - bpmDragStartX;
+        if (!bpmDragMoved && std::abs(dx) < 4.0f) return;
+        bpmDragMoved = true;
+        bpmTapTimesMs.clear();
+        const int nextBpm = std::clamp(bpmDragStartVal + juce::roundToInt(dx / 2.2f), 60, 180);
+        if (nextBpm != cachedBpm) {
+            if (auto* p = apvts.getParameter("synthBpm")) {
+                p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(nextBpm)));
+            }
+            cachedBpm = nextBpm;
+            repaint();
+        }
+        return;
     }
+    if (draggingGate) applyGateFromMeterX(e.position.x);
 }
 
 void FretMIDIEditor::mouseUp(const juce::MouseEvent& e) {
-    if (draggingGate) {
-        draggingGate = false;
-        if (auto* p = apvts.getParameter("noiseGateDb")) {
+    if (draggingBpm) {
+        draggingBpm = false;
+        if (auto* p = apvts.getParameter("synthBpm")) {
+            if (!bpmDragMoved && fxBpmPillRect.expanded(6).contains(e.getPosition())) {
+                const double nowMs = juce::Time::getMillisecondCounterHiRes();
+                if (!bpmTapTimesMs.empty() && (nowMs - bpmTapTimesMs.back()) > 1800.0) {
+                    bpmTapTimesMs.clear();
+                }
+                bpmTapTimesMs.push_back(nowMs);
+                if (bpmTapTimesMs.size() > 5) bpmTapTimesMs.erase(bpmTapTimesMs.begin());
+                bpmTapFlashTicks = 10;
+                if (bpmTapTimesMs.size() >= 2) {
+                    const double avgMs = (bpmTapTimesMs.back() - bpmTapTimesMs.front())
+                                       / static_cast<double>(bpmTapTimesMs.size() - 1);
+                    if (avgMs >= 260.0 && avgMs <= 1650.0) {
+                        const int tappedBpm = std::clamp(juce::roundToInt(60000.0 / avgMs), 60, 180);
+                        p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>(tappedBpm)));
+                        cachedBpm = tappedBpm;
+                    }
+                }
+            }
             p->endChangeGesture();
         }
+        bpmDragMoved = false;
+        repaint();
+        return;
+    }
+    if (draggingGate) {
+        draggingGate = false;
+        if (auto* p = apvts.getParameter("noiseGateDb")) p->endChangeGesture();
         repaint();
         return;
     }
@@ -2795,10 +3302,10 @@ void FretMIDIEditor::mouseUp(const juce::MouseEvent& e) {
 }
 
 void FretMIDIEditor::mouseDoubleClick(const juce::MouseEvent& e) {
-    if (sweetMeterRect.expanded(4, 2).contains(e.getPosition())) {
+    if (sweetTubeRect.expanded(4.0f, 9.0f).contains(e.position)) {
         if (auto* p = apvts.getParameter("noiseGateDb")) {
             p->beginChangeGesture();
-            p->setValueNotifyingHost(p->convertTo0to1(-64.0f));
+            p->setValueNotifyingHost(p->convertTo0to1(-58.5f));
             p->endChangeGesture();
         }
         repaint();
@@ -2806,7 +3313,7 @@ void FretMIDIEditor::mouseDoubleClick(const juce::MouseEvent& e) {
 }
 
 juce::String FretMIDIEditor::midiToNoteName(int midiNote) {
-    static const char* names[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    static const char* names[12] = {"C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
     if (midiNote < 0 || midiNote > 127) return "--";
     const int oct = (midiNote / 12) - 1;
     return juce::String(names[midiNote % 12]) + juce::String(oct);
@@ -2907,64 +3414,13 @@ juce::String FretMIDIEditor::detectChordLabel(
 }
 
 // ============================================================================
-// Paint & Drawing Methods
+// Paint -- Minimalist Architectural Pocket Monolith
 // ============================================================================
 void FretMIDIEditor::paint(juce::Graphics& g) {
-    // Matte bone-aluminum / Field Black chassis
     g.fillAll(theme.bg);
-
     drawHeader(g);
 
-    // Subtle TE machined encoder bays behind Input (left) and Mix/Harm (right)
-    auto drawBay = [&](juce::Rectangle<float> r) {
-        g.setColour(theme.bay);
-        g.fillRoundedRectangle(r, 4.0f);
-        g.setColour(theme.grid);
-        g.drawRoundedRectangle(r.reduced(0.5f), 4.0f, 0.9f);
-    };
-    drawBay(juce::Rectangle<float>(20.0f, 62.0f, 82.0f, 168.0f));
-    drawBay(juce::Rectangle<float>(652.0f, 62.0f, 168.0f, 168.0f));
-
-    // Color-coded TE uppercase encoder labels
-    auto drawEncoderLabel = [&](int cx, int y, const char* txt, juce::Colour dotCol) {
-        const juce::Font f = teMono(8.6f, true);
-        const float tw = measureTextWidth(f, txt);
-        const float startX = static_cast<float>(cx) - (tw + 8.0f) * 0.5f;
-        g.setColour(dotCol);
-        g.fillEllipse(startX, static_cast<float>(y) + 4.5f, 4.5f, 4.5f);
-        g.setColour(theme.inkMuted);
-        g.setFont(f);
-        g.drawText(txt, static_cast<int>(startX + 7.0f), y, static_cast<int>(tw + 4.0f), 14,
-                   juce::Justification::centredLeft);
-    };
-    drawEncoderLabel(61,  72, "INPUT", theme.sage);
-    drawEncoderLabel(694, 72, "MIX",   theme.cobalt);
-    drawEncoderLabel(778, 72, "HARM",  theme.iris);
-
-    // Quiet slashes inside right encoder bay (`synth / blend / hold` and `speaker-safe / silence`)
-    g.setColour(theme.grid);
-    g.setFont(teMono(9.0f, false));
-    g.drawText("/", 701, 174, 9, 18, juce::Justification::centred);
-    g.drawText("/", 751, 174, 9, 18, juce::Justification::centred);
-    g.drawText("/", 748, 198, 9, 19, juce::Justification::centred);
-
-    // Subtle sage LED dot beside `speaker-safe` when active
-    if (cachedSpeakerSafe) {
-        g.setColour(theme.sage);
-        g.fillEllipse(658.0f, 205.5f, 4.4f, 4.4f);
-    }
-
-    // Quiet technical micro-tag under Input encoder (hidden when Standalone `audio` link sits there)
-    if (!fretmidi::standalone::isAvailable()) {
-        g.setColour(theme.inkMuted.withAlpha(0.75f));
-        g.setFont(teMono(7.8f, false));
-        g.drawText("DRAG BAR", 22, 186, 78, 12, juce::Justification::centred);
-        g.drawText("FOR GATE", 22, 198, 78, 12, juce::Justification::centred);
-    }
-
-    drawSweetSpotMeter(g, sweetMeterRect);
-
-    // Center Hero Screen (PURE Pitch & Chord, or Tuner, or Learn Guitar)
+    // Band 2: Split Architectural Stage | Wave + Input
     if (cachedLearnActive) {
         drawLearnGuitarWizard(g, heroCanvasRect);
     } else if (cachedTunerMode) {
@@ -2973,419 +3429,616 @@ void FretMIDIEditor::paint(juce::Graphics& g) {
         drawHeroWaveformAndPitch(g, heroCanvasRect);
     }
 
-    // Auto-Levels Calibration banner stays visible even if Tuner or Calibrate Pickup is open
     if (cachedCal.phase == fretmidi::AutoCalibrator::Phase::NoiseFloor ||
         cachedCal.phase == fretmidi::AutoCalibrator::Phase::PlayPrompt) {
-        drawCalibrationBanner(g, heroCanvasRect.withTrimmedTop(heroCanvasRect.getHeight() - 42).reduced(8, 5));
+        drawCalibrationBanner(g, heroCanvasRect.withTrimmedTop(heroCanvasRect.getHeight() - 38).reduced(12, 4));
     }
 
-    // Optional Flush Architectural 4-Octave Piano Keyboard (toggled via `keys`)
+    g.setColour(theme.grid);
+    g.drawVerticalLine(voicesCanvasRect.getX(), static_cast<float>(stageGlassRect.getY()),
+                       static_cast<float>(stageGlassRect.getBottom()));
+    g.drawHorizontalLine(sweetMeterRect.getY(), static_cast<float>(voicesCanvasRect.getX()),
+                         static_cast<float>(getWidth()));
+    g.drawHorizontalLine(stageGlassRect.getBottom(), 0.0f, static_cast<float>(getWidth()));
+
+    drawVoicesWaveformCanvas(g, voicesCanvasRect);
+    drawHorizontalGateMeter(g, sweetMeterRect);
+
     if (showPiano) {
         drawMiniPianoKeyboard(g, pianoRect);
-    }
-
-    // Quiet right-side status whisper on the `fret  keys  calibrate  tuner` strip
-    const int stripY = (showPiano ? pianoRect.getBottom() : heroCanvasRect.getBottom()) + 4;
-    if (calToastTicksRemaining > 0 && calSummaryToast.isNotEmpty()) {
-        g.setColour(theme.sage);
-        g.setFont(teMono(8.8f, false));
-        g.drawText(calSummaryToast, heroCanvasRect.getX() + 226, stripY,
-                   heroCanvasRect.getWidth() - 226, 17, juce::Justification::centredRight);
-    } else if (cachedSpeakerSafe) {
-        const bool hasErle = (cachedBleedErleDb >= 1.5f);
-        juce::String sf = hasErle
-            ? ("SAFE -" + juce::String(static_cast<int>(std::lround(cachedBleedErleDb))) + "dB")
-            : "SPEAKER-SAFE";
-        const int barW = hasErle ? 34 : 0;
-        const int txtRight = heroCanvasRect.getRight() - (hasErle ? (barW + 6) : 0);
-        g.setColour(theme.sage);
-        g.setFont(teMono(8.5f, true));
-        g.drawText(sf, heroCanvasRect.getX() + 210, stripY,
-                   txtRight - (heroCanvasRect.getX() + 210), 17, juce::Justification::centredRight);
-        if (hasErle) {
-            auto erleBar = juce::Rectangle<float>(static_cast<float>(heroCanvasRect.getRight() - barW),
-                                                  static_cast<float>(stripY + 6),
-                                                  static_cast<float>(barW), 5.0f);
-            g.setColour(theme.grid);
-            g.fillRect(erleBar);
-            const float erleFrac = std::clamp(cachedBleedErleDb / 30.0f, 0.0f, 1.0f);
-            g.setColour(theme.sage);
-            g.fillRect(erleBar.withWidth(std::max(2.0f, erleBar.getWidth() * erleFrac)));
-        }
-    } else if (cachedStudioMode) {
-        g.setColour(theme.inkMuted);
-        g.setFont(teMono(8.4f, false));
-        g.drawText("STUDIO +12ms", heroCanvasRect.getX() + 226, stripY,
-                   heroCanvasRect.getWidth() - 226, 17, juce::Justification::centredRight);
-    }
-
-    // Optional Expandable Gallery 6-String Fretboard Drawer (toggled via `fret`)
-    if (showFretboard) {
         g.setColour(theme.grid);
-        g.drawHorizontalLine(fretboardRect.getY() - 22, 24.0f, static_cast<float>(getWidth() - 24));
-        drawFretboard(g, fretboardRect);
+        g.drawHorizontalLine(pianoRect.getBottom(), 0.0f, static_cast<float>(getWidth()));
     }
 
-    // Crisp 1px hardware seam divider between Upper & Lower Chassis
-    g.setColour(theme.hairline);
-    g.drawHorizontalLine(lowerDividerY, 24.0f, static_cast<float>(getWidth() - 24));
+    // Utility & Status Strip
+    g.setColour(theme.bay);
+    g.fillRect(utilityStripRect);
+    g.setColour(theme.grid);
+    g.drawHorizontalLine(utilityStripRect.getBottom(), 0.0f, static_cast<float>(getWidth()));
+
+    juce::String statusTxt;
+    juce::Colour statusCol = theme.inkMuted;
+    if (calToastTicksRemaining > 0 && calSummaryToast.isNotEmpty()) {
+        statusTxt = calSummaryToast.toLowerCase();
+        statusCol = theme.sage;
+    } else if (cachedMidiRecording) {
+        statusTxt = "recording midi (" + juce::String(cachedRecNoteCount) + " notes)";
+        statusCol = theme.vermilion;
+    } else if (cachedSpeakerSafe && cachedBleedErleDb >= 1.5f) {
+        statusTxt = "speaker-safe -" + juce::String(static_cast<int>(std::lround(cachedBleedErleDb))) + " dB";
+        statusCol = theme.sage;
+    } else {
+        int activeV = 0;
+        for (const auto& v : cachedVoices) if (v.active) ++activeV;
+        if (activeV > 0) {
+            statusTxt = cachedVocalMode ? "singing" : (juce::String(activeV) + (activeV == 1 ? " voice" : " voices"));
+            if (cachedHarmCount > 0) statusTxt += " + " + juce::String(cachedHarmCount) + " harm";
+            statusCol = theme.ink;
+        } else {
+            statusTxt = cachedStudioMode ? "ready (studio +12ms)" : "ready";
+        }
+    }
+    g.setColour(statusCol);
+    g.setFont(teMono(8.0f, statusCol != theme.inkMuted));
+    g.drawText(statusTxt, 14, utilityStripRect.getY(), 354, utilityStripRect.getHeight(),
+               juce::Justification::centredLeft, true);
+
+    if (showFretboard) {
+        drawFretboard(g, fretboardRect);
+        g.setColour(theme.grid);
+        g.drawHorizontalLine(fretboardRect.getBottom(), 0.0f, static_cast<float>(getWidth()));
+    }
 
     if (!showSettings) {
-        g.setColour(theme.inkMuted);
-        g.setFont(teMono(8.8f, true));
-        g.drawText("VOICES", 24, lowerTopY + 1, 64, 18, juce::Justification::centredLeft);
-
-        // ONE honest live wet-synth oscilloscope (dead-flat hairline when silent!)
-        drawVoicesWaveformCanvas(g, voicesCanvasRect);
-
-        // Lower-Left Compact Harmonizer header
-        const int harmTop = voicesCanvasRect.getBottom() + 12;
-        g.setColour(theme.inkMuted);
-        g.setFont(teMono(8.8f, true));
-        g.drawText("HARMONY", 24, harmTop, 74, 22, juce::Justification::centredLeft);
-
+        // Symmetrical 50% / 50% Console Grid (x = 340 center spine aligned with EFFECTS)
         g.setColour(theme.grid);
-        g.drawVerticalLine(430, static_cast<float>(lowerTopY), static_cast<float>(getHeight() - 20));
+        g.drawVerticalLine(harmCardRect.getX(), static_cast<float>(lowerTopY),
+                           static_cast<float>(levelsCardRect.getBottom()));
+        g.drawHorizontalLine(voicesCardRect.getBottom(), 0.0f, static_cast<float>(getWidth()));
+        g.drawHorizontalLine(levelsCardRect.getBottom(), 0.0f, static_cast<float>(getWidth()));
+
+        // Row 3A Headers: VOICES (left 50%) | HARMONIZER (right 50%)
+        g.setColour(theme.ink);
+        g.setFont(teMono(8.0f, true));
+        g.drawText("VOICES",     voicesCardRect.getX() + 14, voicesCardRect.getY() + 6, 90,  14, juce::Justification::centredLeft);
+        g.drawText("HARMONIZER", harmCardRect.getX() + 14,   harmCardRect.getY() + 6,   110, 14, juce::Justification::centredLeft);
+
+        juce::String voiceStat;
+        int voiceCnt = 0;
+        for (int i = 0; i < 5; ++i) {
+            if ((cachedSynthMask & (1u << static_cast<unsigned>(i))) != 0u) {
+                ++voiceCnt;
+                if (voiceCnt <= 2) {
+                    if (voiceStat.isNotEmpty()) voiceStat += " + ";
+                    voiceStat += kVoiceLabels[i];
+                }
+            }
+        }
+        if (voiceCnt == 0) voiceStat = "muted";
+        else if (voiceCnt > 2) voiceStat = juce::String(voiceCnt) + " voices";
+        const int octShift = cachedOctaveIdx - 2;
+        if (octShift != 0) {
+            voiceStat += " | oct " + (octShift > 0 ? ("+" + juce::String(octShift)) : juce::String(octShift));
+        }
+        g.setColour(theme.inkMuted);
+        g.setFont(teMono(7.7f, false));
+        g.drawText(voiceStat, voicesCardRect.getRight() - 164, voicesCardRect.getY() + 6, 150, 14,
+                   juce::Justification::centredRight, true);
+
+        g.setColour(theme.inkMuted);
+        g.setFont(teMono(7.9f, false));
+        g.drawText("quantize", 18, voicesCardRect.getY() + 51, 54, 19, juce::Justification::centredLeft);
+        g.drawText("octave",   18, voicesCardRect.getY() + 73, 54, 19, juce::Justification::centredLeft);
+
+        // Harmonizer active status top-right
+        const uint16_t effHarm =
+            (cachedHarmMode == static_cast<int>(fretmidi::MidiHarmonizer::Mode::Custom))
+                ? cachedHarmIntervals
+                : fretmidi::MidiHarmonizer::presetToIntervals(
+                      static_cast<fretmidi::MidiHarmonizer::Mode>(cachedHarmMode));
+        juce::String harmStat;
+        if (effHarm == 0u) {
+            harmStat = "off";
+        } else {
+            for (int i = 0; i < 10; ++i) {
+                if ((effHarm & kHarmIntervalBits[i]) != 0u) {
+                    if (harmStat.isNotEmpty()) harmStat += " ";
+                    harmStat += kHarmIntervalLabels[i];
+                }
+            }
+        }
+        g.setColour(effHarm == 0u ? theme.inkMuted : theme.sage);
+        g.setFont(teMono(7.7f, effHarm != 0u));
+        g.drawText(harmStat, harmCardRect.getRight() - 154, harmCardRect.getY() + 6, 140, 14,
+                   juce::Justification::centredRight, true);
+
+        // Row 3B Headers & Row Labels: LEVELS (left 50%) | PLAY (right 50%)
+        const int lvlY = levelsCardRect.getY();
+        const int lvlRow0 = lvlY + 23;
+        g.setColour(theme.ink);
+        g.setFont(teMono(8.0f, true));
+        g.drawText("LEVELS", levelsCardRect.getX() + 14, lvlY + 6, 90, 14, juce::Justification::centredLeft);
+        g.drawText("PLAY",   playCardRect.getX() + 14,   lvlY + 6, 90, 14, juce::Justification::centredLeft);
+
+        if (cachedSpeakerSafe) {
+            g.setColour(theme.sage);
+            g.setFont(teMono(7.7f, false));
+            g.drawText("dry muted (safe)", levelsCardRect.getRight() - 144, lvlY + 6, 130, 14,
+                       juce::Justification::centredRight, true);
+        }
+
+        juce::String playStat = cachedVocalMode
+            ? "vocal mono"
+            : (cachedMonoMode ? "mono" : (cachedBassSplit ? "split" : "poly 6"));
+        if (cachedSwellOn) playStat += " | swell";
+        if (cachedGlideOn) playStat += " | glide";
+        g.setColour(theme.inkMuted);
+        g.setFont(teMono(7.7f, false));
+        g.drawText(playStat, playCardRect.getRight() - 174, lvlY + 6, 160, 14,
+                   juce::Justification::centredRight, true);
+
+        g.setColour(theme.inkMuted);
+        g.setFont(teMono(7.9f, false));
+        g.drawText("input",       18,  lvlRow0 + 0 * 21, 56, 18, juce::Justification::centredLeft);
+        g.drawText("synth",       18,  lvlRow0 + 2 * 21, 56, 18, juce::Justification::centredLeft);
+        g.drawText("harmony",     18,  lvlRow0 + 3 * 21, 56, 18, juce::Justification::centredLeft);
+        g.drawText("mode",        358, lvlRow0 + 0 * 21, 56, 18, juce::Justification::centredLeft);
+        g.drawText("sensitivity", 356, lvlRow0 + 3 * 21, 60, 18, juce::Justification::centredLeft);
+
+        // Row 4: Symmetrical 2-Column EFFECTS Bank + Quiet [132 bpm] Tap-Tempo Pill
+        g.setColour(theme.ink);
+        const auto fxHdrFont = teMono(8.0f, true);
+        g.setFont(fxHdrFont);
+        g.drawText("EFFECTS", 14, fxRackRect.getY() + 6, 62, 14, juce::Justification::centredLeft);
+
+        const juce::String bpmLbl = juce::String(cachedBpm) + " bpm";
+        const bool bpmFlash = (bpmTapFlashTicks > 0);
+        const bool bpmAlt   = (cachedBpm != 132);
+        const auto bpmFont  = teSans(8.8f, bpmAlt || bpmFlash);
+        const int bpmPillW  = std::max(46, juce::roundToInt(measureTextWidth(bpmFont, bpmLbl)) + 12);
+        const int fxHdrW    = juce::roundToInt(measureTextWidth(fxHdrFont, "EFFECTS"));
+        fxBpmPillRect = juce::Rectangle<int>(14 + fxHdrW + 7, fxRackRect.getY() + 5, bpmPillW, 15);
+        g.setColour(bpmFlash ? theme.vermilionWash
+                             : (bpmAlt ? theme.sageWash : (hoveringBpmPill ? theme.recessed : theme.panel)));
+        g.fillRoundedRectangle(fxBpmPillRect.toFloat(), 2.5f);
+        g.setColour(bpmFlash ? theme.vermilion
+                             : (bpmAlt ? theme.sage : (hoveringBpmPill ? theme.ink : theme.grid)));
+        g.drawRoundedRectangle(fxBpmPillRect.toFloat(), 2.5f, 1.0f);
+        g.setColour(bpmFlash ? theme.vermilion
+                             : (bpmAlt ? theme.sage : (hoveringBpmPill ? theme.ink : theme.inkMuted)));
+        g.setFont(bpmFont);
+        g.drawText(bpmLbl, fxBpmPillRect, juce::Justification::centred, false);
+
+        g.setColour(theme.inkMuted);
+        g.setFont(teMono(7.8f, false));
+        g.drawText(juce::String(cachedActiveFxCount) + " active", getWidth() - 94, fxRackRect.getY() + 6, 80, 14,
+                   juce::Justification::centredRight);
+
+        const int pulseY = fxRackRect.getY() + 23 + 3 * 21;
+        g.setColour(cachedSplicerOn ? theme.inkMuted : theme.inkMuted.withAlpha(0.55f));
+        g.setFont(teMono(7.9f, false));
+        g.drawText("pulse", 358, pulseY, 54, 18, juce::Justification::centredLeft);
     } else {
         drawSettingsBackdrop(g, settingsAreaRect);
     }
+
+    // Crisp 1px outer architectural frame
+    g.setColour(theme.hairline);
+    g.drawRect(getLocalBounds(), 1);
 }
 
 void FretMIDIEditor::drawHeader(juce::Graphics& g) {
-    // Pure geometric Teenage Engineering wordmark: `Felt` + single Vermilion hardware dot
-    g.setColour(theme.ink);
-    g.setFont(teSans(26.0f, true));
-    g.drawText("Felt", 24, 8, 60, 34, juce::Justification::centredLeft);
+    g.setColour(theme.bay);
+    g.fillRect(0, 0, getWidth(), 38);
+    g.setColour(theme.grid);
+    g.drawHorizontalLine(38, 0.0f, static_cast<float>(getWidth()));
 
+    // Minimalist Persimmon Dot + "Felt" Wordmark
     g.setColour(theme.vermilion);
-    g.fillEllipse(78.0f, 16.0f, 6.2f, 6.2f);
+    g.fillEllipse(14.0f, 15.8f, 6.4f, 6.4f);
+
+    g.setColour(theme.ink);
+    g.setFont(teSans(16.2f, true).withExtraKerningFactor(-0.025f));
+    g.drawText("Felt", 25, 4, 44, 30, juce::Justification::centredLeft);
 }
 
-void FretMIDIEditor::drawSweetSpotMeter(juce::Graphics& g, juce::Rectangle<int> area) {
-    // Driven purely from calm VU/PPM-smoothed RMS + true peak-hold clip LED (ZERO jittery fluttering!)
+void FretMIDIEditor::drawHorizontalGateMeter(juce::Graphics& g, juce::Rectangle<int> area) {
     const float db     = smoothMeterDb;
     const float gateDb = *apvts.getRawParameterValue("noiseGateDb");
     const bool clip    = (clipHoldTicks > 0) || (db > -2.5f);
 
-    auto tube = juce::Rectangle<float>(static_cast<float>(area.getX() + 6),
-                                       static_cast<float>(area.getY() + 2),
-                                       11.0f, static_cast<float>(area.getHeight() - 20));
-    sweetTubeRect = tube;
+    g.setColour(theme.inkMuted);
+    g.setFont(teMono(7.7f, false));
+    g.drawText("INPUT", area.getX() + 12, area.getY() + 6, 46, 13, juce::Justification::centredLeft);
 
-    g.setColour(theme.panel);
-    g.fillRect(tube);
+    const juce::String lvlStr = (shownMeterDb < -68.0f) ? "--" : juce::String::formatted("%.0f dB", shownMeterDb);
+    const juce::String gtStr  = juce::String::formatted("gate %.0f", gateDb);
+    const juce::Font fGate = teMono(7.6f, true);
+    const float wGate = measureTextWidth(fGate, gtStr);
 
-    auto dbToY = [&](float d) -> float {
-        const float n = std::clamp((d + 75.0f) / 75.0f, 0.0f, 1.0f);
-        return tube.getBottom() - 1.0f - n * (tube.getHeight() - 2.0f);
-    };
-
-    // Shaded sweet-spot target band (-28..-6 dBFS)
-    const float sweetTop = dbToY(-6.0f);
-    const float sweetBot = dbToY(-28.0f);
-    g.setColour(theme.sageWash.withAlpha(theme.dark ? 0.65f : 0.92f));
-    g.fillRect(tube.getX() + 1.0f, sweetTop, tube.getWidth() - 2.0f, sweetBot - sweetTop);
-
-    // Rising calm VU level bar
-    const float lvlY  = dbToY(db);
-    const float fillH = tube.getBottom() - 1.0f - lvlY;
-    if (fillH > 0.5f) {
-        g.setColour(clip ? theme.vermilion : theme.sage);
-        g.fillRect(tube.getX() + 1.5f, lvlY, tube.getWidth() - 3.0f, fillH);
-    }
-    // Crisp top-of-tube hardware peak-hold clip LED (lights for 800ms whenever sample peak >= 0.96)
-    if (clipHoldTicks > 0) {
-        g.setColour(theme.vermilion);
-        g.fillRect(tube.getX() + 1.0f, tube.getY() + 1.0f, tube.getWidth() - 2.0f, 4.0f);
-    }
-
-    // Crisp hardware tube frame
-    g.setColour(draggingGate ? theme.vermilion : theme.hairline);
-    g.drawRect(tube, 1.0f);
-
-    // DRAGGABLE Vermilion Noise Gate threshold bar + left/right tactile tick chevrons
-    const float gateY = dbToY(gateDb);
-    const bool activeGate = draggingGate || hoveringGate;
     g.setColour(theme.vermilion);
-    g.drawLine(tube.getX() - 4.0f, gateY, tube.getRight() + 4.0f, gateY, activeGate ? 2.0f : 1.5f);
+    g.setFont(fGate);
+    g.drawText(gtStr, area.getRight() - 14 - static_cast<int>(std::ceil(wGate)) - 2, area.getY() + 6,
+               static_cast<int>(std::ceil(wGate)) + 2, 13, juce::Justification::centredRight);
 
-    juce::Path lTick, rTick;
-    lTick.startNewSubPath(tube.getX() - 5.5f, gateY - 2.8f);
-    lTick.lineTo(tube.getX() - 1.5f, gateY);
-    lTick.lineTo(tube.getX() - 5.5f, gateY + 2.8f);
-    lTick.closeSubPath();
-    rTick.startNewSubPath(tube.getRight() + 5.5f, gateY - 2.8f);
-    rTick.lineTo(tube.getRight() + 1.5f, gateY);
-    rTick.lineTo(tube.getRight() + 5.5f, gateY + 2.8f);
-    rTick.closeSubPath();
-    g.fillPath(lTick);
-    g.fillPath(rTick);
-
-    // Crisp TE bracket + monospace `SWEET` / `SPOT`
-    const float bx = tube.getRight() + 4.0f;
     g.setColour(theme.inkMuted);
-    g.drawLine(bx, sweetTop, bx + 4.0f, sweetTop, 0.85f);
-    g.drawLine(bx + 4.0f, sweetTop, bx + 4.0f, sweetBot, 0.85f);
-    g.drawLine(bx, sweetBot, bx + 4.0f, sweetBot, 0.85f);
+    g.setFont(teMono(7.6f, false));
+    g.drawText(lvlStr, area.getX() + 58, area.getY() + 6,
+               area.getWidth() - 78 - static_cast<int>(std::ceil(wGate)), 13, juce::Justification::centredRight);
 
-    const float midY = 0.5f * (sweetTop + sweetBot);
-    g.setColour(theme.inkMuted);
-    g.setFont(teMono(7.5f, false));
-    g.drawText("SWEET", static_cast<int>(bx + 7.0f), static_cast<int>(midY - 10.0f), 36, 10, juce::Justification::centredLeft);
-    g.drawText("SPOT",  static_cast<int>(bx + 7.0f), static_cast<int>(midY + 0.0f),  36, 10, juce::Justification::centredLeft);
+    // Slim Precision Horizontal Meter + Draggable Persimmon Gate Tick
+    auto bar = juce::Rectangle<float>(static_cast<float>(area.getX() + 12),
+                                      static_cast<float>(area.getY() + 27),
+                                      static_cast<float>(area.getWidth() - 26), 4.0f);
+    sweetTubeRect = bar;
 
-    // Calm throttled (~6 Hz) numeric readout directly below tube (zero flicker!)
-    const bool showGateTxt = draggingGate || hoveringGate;
-    g.setColour(draggingGate ? theme.vermilion : (clip ? theme.vermilion : theme.inkMuted));
-    g.setFont(teMono(7.8f, draggingGate));
-    juce::String botStr;
-    if (showGateTxt) {
-        botStr = juce::String::formatted("G %.0f", gateDb);
-    } else if (shownMeterDb < -68.0f) {
-        botStr = "--";
-    } else {
-        botStr = juce::String::formatted("%.0f dB", shownMeterDb);
+    g.setColour(theme.grid);
+    g.fillRoundedRectangle(bar, 2.0f);
+
+    const float lvlNorm  = std::clamp((db + 75.0f) / 75.0f, 0.0f, 1.0f);
+    const float gateNorm = std::clamp((gateDb + 75.0f) / 75.0f, 0.0f, 1.0f);
+    if (lvlNorm > 0.008f) {
+        const juce::Colour fillCol = clip ? theme.vermilion
+                                          : (lvlNorm >= gateNorm ? theme.sage : theme.inkMuted.withAlpha(0.55f));
+        g.setColour(fillCol);
+        g.fillRoundedRectangle(bar.getX(), bar.getY(), std::max(3.0f, bar.getWidth() * lvlNorm), bar.getHeight(), 2.0f);
     }
-    g.drawText(botStr, area.getX(), area.getBottom() - 14, area.getWidth(), 13, juce::Justification::centredLeft);
+
+    const float gx = bar.getX() + gateNorm * bar.getWidth();
+    const float tickW = (draggingGate || hoveringGate) ? 2.6f : 2.0f;
+    g.setColour(theme.vermilion);
+    g.fillRoundedRectangle(gx - tickW * 0.5f, bar.getCentreY() - 5.2f, tickW, 10.4f, 1.0f);
+
+    // Bottom Input Source Row
+    const int srcY = area.getY() + 44;
+    const bool hasIn = (cachedActiveInputCh > 0);
+    g.setColour(hasIn ? theme.sage : theme.hairline);
+    g.fillEllipse(static_cast<float>(area.getX() + 13), static_cast<float>(srcY + 6), 4.8f, 4.8f);
+
+    juce::String srcLabel;
+    if (fretmidi::standalone::isAvailable()) {
+        srcLabel = hasIn ? "audio input" : "no mic input";
+        if (hasIn && cachedStandaloneBuf > 0) srcLabel += " (" + juce::String(cachedStandaloneBuf) + ")";
+    } else {
+        srcLabel = "daw bus (" + juce::String(std::max(1, cachedActiveInputCh)) + " ch)";
+    }
+    const int rightTrim = fretmidi::standalone::isAvailable() ? 60 : 14;
+    g.setColour(hasIn ? theme.ink : theme.vermilion);
+    g.setFont(teMono(7.8f, !hasIn));
+    g.drawText(srcLabel, area.getX() + 23, srcY, area.getWidth() - 23 - rightTrim, 17,
+               juce::Justification::centredLeft, true);
 }
 
 void FretMIDIEditor::drawHeroWaveformAndPitch(juce::Graphics& g, juce::Rectangle<int> area) {
-    // PURE, CALM Real-Time Pitch & Chord Screen (NO competing input wave, ZERO idle wiggle, NO cluttered right-edge boxes!)
-    auto frame = area.toFloat();
-    g.setColour(theme.panel);
-    g.fillRect(frame);
+    juce::Graphics::ScopedSaveState ssClip(g);
+    g.reduceClipRegion(area);
 
-    const float axisRight = frame.getX() + 26.0f;
-    const float nowX      = frame.getRight() - 14.0f;
-    const float plotTop   = frame.getY() + 18.0f;
-    const float plotBot   = frame.getBottom() - 14.0f;
-    const float plotH     = plotBot - plotTop;
-    const float plotW     = nowX - axisRight;
+    stageTuningPillRect = {};
+    for (auto& r : stageStringRects) r = {};
 
-    // Adaptive axis: 6 evenly spaced open guitar strings in Guitar Mode,
-    // or 5 evenly spaced linear octaves (C2..C6) in Vocal Mode!
-    const int tuningIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 3);
-    const auto& openStr = kTuningOpenMidi[tuningIdx];
-    const float e4TopY  = plotTop + plotH * 0.14f;  // clean headroom above high E4 / C6
-    const float e2BotY  = plotBot;
-    const float strSpan = (e2BotY - e4TopY) / 5.0f; // exact equal spacing between all 6 guitar strings
-    const float vocSpan = (e2BotY - e4TopY) / 4.0f; // exact equal spacing across C2, C3, C4, C5, C6
+    g.setColour(theme.inkMuted);
+    g.setFont(teMono(7.7f, false));
+    g.drawText(cachedVocalMode ? "VOCAL STAGE" : "STAGE",
+               area.getX() + 14, area.getY() + 6, 80, 13, juce::Justification::centredLeft);
+
+    if (!cachedVocalMode) {
+        const int tIdx = std::clamp(cachedTuningIdx, 0, 9);
+        const juce::String tLbl = kTuningPillLabels[tIdx];
+        const auto pFont = teSans(8.8f, tIdx != 0);
+        const int pillW = std::max(44, juce::roundToInt(measureTextWidth(pFont, tLbl)) + 12);
+        const int stageW = juce::roundToInt(measureTextWidth(teMono(7.7f, false), "STAGE"));
+        stageTuningPillRect = juce::Rectangle<int>(area.getX() + 14 + stageW + 6, area.getY() + 5, pillW, 15);
+        const bool isAlt = (tIdx != 0);
+        g.setColour(isAlt ? theme.sageWash : (hoveringTuningPill ? theme.recessed : theme.panel));
+        g.fillRoundedRectangle(stageTuningPillRect.toFloat(), 2.5f);
+        g.setColour(isAlt ? theme.sage : (hoveringTuningPill ? theme.ink : theme.grid));
+        g.drawRoundedRectangle(stageTuningPillRect.toFloat(), 2.5f, 1.0f);
+        g.setColour(isAlt ? theme.sage : (hoveringTuningPill ? theme.ink : theme.inkMuted));
+        g.setFont(pFont);
+        g.drawText(tLbl, stageTuningPillRect, juce::Justification::centred, false);
+    }
+
+    auto plotBox = juce::Rectangle<float>(static_cast<float>(area.getX() + 30),
+                                          static_cast<float>(area.getY() + 25),
+                                          static_cast<float>(area.getWidth() - 42),
+                                          static_cast<float>(area.getHeight() - 34));
+    g.setColour(theme.oledBg);
+    g.fillRoundedRectangle(plotBox, 2.5f);
+    g.setColour(theme.oledBorder);
+    g.drawRoundedRectangle(plotBox, 2.5f, 1.0f);
+
+    const float axisLeft = plotBox.getX() + 4.0f;
+    const float nowX     = plotBox.getRight() - 8.0f;
+    const float plotTop  = plotBox.getY() + 8.0f;
+    const float plotBot  = plotBox.getBottom() - 8.0f;
+    const float plotW    = nowX - axisLeft;
+
+    const auto& openStr = cachedOpenMidi;
+    const int intervals = cachedVocalMode ? 4 : 5;
+    const float axisStep = std::max(8.0f, std::floor((plotBot - plotTop - 2.0f) / static_cast<float>(intervals)));
+    const float spanTotal = axisStep * static_cast<float>(intervals);
+    const float e4TopY  = std::round(plotBox.getCentreY() - spanTotal * 0.5f) + 0.5f;
+    const float e2BotY  = e4TopY + spanTotal;
+    const float strSpan = axisStep;
+    const float vocSpan = axisStep;
+
+    bool monotonic = true;
+    for (int s = 0; s < 5; ++s) {
+        if (openStr[static_cast<size_t>(s + 1)] <= openStr[static_cast<size_t>(s)]) { monotonic = false; break; }
+    }
 
     auto midiToY = [&](float m) -> float {
         if (cachedVocalMode) {
-            constexpr float vLo = 36.0f;  // C2
-            constexpr float vHi = 84.0f;  // C6
-            if (m <= vLo) {
-                return std::min(plotBot + 6.0f, e2BotY + (vLo - m) * (vocSpan / 12.0f));
-            }
+            constexpr float vLo = 36.0f;
+            constexpr float vHi = 84.0f;
+            if (m <= vLo) return std::min(plotBox.getBottom() - 3.0f, e2BotY + (vLo - m) * (vocSpan / 12.0f));
             if (m >= vHi) {
                 const float nHi = std::clamp((m - vHi) / 12.0f, 0.0f, 1.0f);
-                return e4TopY - nHi * (e4TopY - (frame.getY() + 8.0f));
+                return e4TopY - nHi * (e4TopY - (plotBox.getY() + 3.0f));
             }
             return e2BotY - ((m - vLo) / (vHi - vLo)) * (e2BotY - e4TopY);
         }
+        if (!monotonic) {
+            int minM = openStr[0], maxM = openStr[0];
+            for (int s = 1; s < 6; ++s) {
+                minM = std::min(minM, openStr[static_cast<size_t>(s)]);
+                maxM = std::max(maxM, openStr[static_cast<size_t>(s)]);
+            }
+            const float spanM = static_cast<float>(std::max(12, maxM - minM));
+            return std::clamp(e2BotY - ((m - static_cast<float>(minM)) / spanM) * spanTotal,
+                              plotBox.getY() + 3.0f, plotBox.getBottom() - 3.0f);
+        }
         const float lo = static_cast<float>(openStr[0]);
         const float hi = static_cast<float>(openStr[5]);
-        if (m <= lo) {
-            return std::min(plotBot + 6.0f, e2BotY + (lo - m) * (strSpan / 5.0f));
-        }
+        if (m <= lo) return std::min(plotBox.getBottom() - 3.0f, e2BotY + (lo - m) * (strSpan / 5.0f));
         if (m >= hi) {
             const float nHi = std::clamp((m - hi) / 24.0f, 0.0f, 1.0f);
-            return e4TopY - nHi * (e4TopY - (frame.getY() + 8.0f));
+            return e4TopY - nHi * (e4TopY - (plotBox.getY() + 3.0f));
         }
         for (int s = 0; s < 5; ++s) {
-            const float a = static_cast<float>(openStr[s]);
-            const float b = static_cast<float>(openStr[s + 1]);
+            const float a = static_cast<float>(openStr[static_cast<size_t>(s)]);
+            const float b = static_cast<float>(openStr[static_cast<size_t>(s + 1)]);
             if (m <= b) {
                 const float frac = (b > a) ? ((m - a) / (b - a)) : 0.0f;
-                const float yA = e2BotY - static_cast<float>(s) * strSpan;
-                const float yB = e2BotY - static_cast<float>(s + 1) * strSpan;
-                return yA + frac * (yB - yA);
+                return (e2BotY - static_cast<float>(s) * strSpan) - frac * strSpan;
             }
         }
         return e4TopY;
     };
 
     if (cachedVocalMode) {
-        static constexpr const char* kVocalOctNames[5] = {"C2", "C3", "C4", "C5", "C6"};
+        static constexpr const char* kVocLabels[5] = {"C2", "C3", "C4", "C5", "C6"};
         for (int o = 0; o < 5; ++o) {
-            const float gy = e2BotY - static_cast<float>(o) * vocSpan;
-            g.setColour(theme.gridLight);
-            g.drawHorizontalLine(static_cast<int>(std::lround(gy)), axisRight, frame.getRight() - 4.0f);
-
-            g.setColour(theme.inkMuted.withAlpha(0.84f));
-            g.setFont(teMono(7.6f, false));
-            g.drawText(kVocalOctNames[o], static_cast<int>(frame.getX() + 3.0f), static_cast<int>(std::lround(gy)) - 5,
-                       20, 10, juce::Justification::centredRight);
+            const float y = e2BotY - static_cast<float>(o) * vocSpan;
+            g.setColour(theme.oledGrid);
+            g.drawLine(axisLeft, y, nowX, y, 0.9f);
+            g.setColour(theme.inkMuted);
+            g.setFont(teMono(7.3f, false));
+            g.drawText(kVocLabels[o], area.getX() + 6, juce::roundToInt(y - 6.0f),
+                       21, 12, juce::Justification::centredRight);
         }
     } else {
         for (int s = 0; s < 6; ++s) {
-            const float gy = e2BotY - static_cast<float>(s) * strSpan;
-            g.setColour(theme.gridLight);
-            g.drawHorizontalLine(static_cast<int>(std::lround(gy)), axisRight, frame.getRight() - 4.0f);
-
-            g.setColour(theme.inkMuted.withAlpha(0.84f));
-            g.setFont(teMono(7.6f, false));
-            g.drawText(kTuningStringNames[tuningIdx][s], static_cast<int>(frame.getX() + 3.0f), static_cast<int>(std::lround(gy)) - 5,
-                       20, 10, juce::Justification::centredRight);
+            const float y = e2BotY - static_cast<float>(s) * strSpan;
+            g.setColour(theme.oledGrid);
+            g.drawLine(axisLeft, y, nowX, y, 0.9f);
+            const auto sr = juce::Rectangle<int>(area.getX() + 4, juce::roundToInt(y - 6.0f), 24, 12);
+            stageStringRects[static_cast<size_t>(s)] = sr;
+            const bool hov = (hoveredStageString == s);
+            const bool altNote = (openStr[static_cast<size_t>(s)] != kTuningOpenMidi[0][s]);
+            if (hov) {
+                g.setColour(theme.recessed);
+                g.fillRoundedRectangle(sr.toFloat(), 2.0f);
+                g.setColour(theme.hairline);
+                g.drawRoundedRectangle(sr.toFloat(), 2.0f, 0.8f);
+            }
+            g.setColour(hov ? theme.ink : (altNote ? theme.sage : theme.inkMuted));
+            g.setFont(teMono(7.3f, hov || altNote));
+            g.drawText(midiToNoteName(openStr[static_cast<size_t>(s)]), sr.withTrimmedRight(1),
+                       juce::Justification::centredRight);
         }
     }
 
     int activeVoices = 0;
-    for (const auto& v : cachedVoices) {
-        if (v.active) ++activeVoices;
-    }
+    for (const auto& v : cachedVoices) if (v.active) ++activeVoices;
 
-    // Minimal clean screen corner stamp
-    g.setColour(theme.inkMuted.withAlpha(0.60f));
-    g.setFont(teMono(7.5f, false));
-    g.drawText(cachedVocalMode ? "VOCAL PITCH" : "PITCH",
-               static_cast<int>(axisRight + 6.0f), area.getY() + 6, 78, 10, juce::Justification::centredLeft);
-
-    // Subtle vertical playhead hairline on right
-    g.setColour(theme.grid);
-    g.drawVerticalLine(static_cast<int>(nowX), frame.getY() + 6.0f, frame.getBottom() - 6.0f);
-
-    // Draw clean scrolling pitch & harmony contour lines (ONLY when active notes exist!)
+    bool anyRibbonDrawn = false;
     {
-        juce::Graphics::ScopedSaveState ss(g);
-        g.reduceClipRegion(juce::Rectangle<float>(axisRight, frame.getY() + 2.0f,
-                                                  nowX - axisRight + 2.0f, frame.getHeight() - 4.0f).toNearestInt());
+        juce::Graphics::ScopedSaveState ssPlot(g);
+        g.reduceClipRegion(plotBox.reduced(1.0f).toNearestInt());
 
-        const float stepX = plotW / static_cast<float>(kRibbonFrames - 1);
-        const int nFrames = ribbonCount;
-        bool anyRibbonDrawn = false;
+        if (ribbonCount >= 2) {
+            const float dx = plotW / static_cast<float>(kRibbonFrames - 1);
+            const int firstOffset = kRibbonFrames - ribbonCount;
 
-        if (nFrames >= 2) {
-            // Harmony trails (Soft Iris)
-            for (int f = 1; f < nFrames; ++f) {
-                const int idxPrev = (ribbonHead - nFrames + f - 1 + kRibbonFrames) % kRibbonFrames;
-                const int idxCurr = (ribbonHead - nFrames + f + kRibbonFrames) % kRibbonFrames;
-                const auto& frPrev = ribbonRing[static_cast<size_t>(idxPrev)];
-                const auto& frCurr = ribbonRing[static_cast<size_t>(idxCurr)];
-                if (frPrev.harmCount == 0 || frCurr.harmCount == 0) continue;
+            // 1. Deep Pine Harmony Pitch Trails
+            for (int f = 1; f < ribbonCount; ++f) {
+                const int idx0 = (ribbonHead - ribbonCount + f - 1 + kRibbonFrames * 2) % kRibbonFrames;
+                const int idx1 = (ribbonHead - ribbonCount + f + kRibbonFrames * 2) % kRibbonFrames;
+                const auto& r0 = ribbonRing[static_cast<size_t>(idx0)];
+                const auto& r1 = ribbonRing[static_cast<size_t>(idx1)];
+                if (r0.harmCount <= 0 || r1.harmCount <= 0) continue;
 
-                const float x0 = nowX - static_cast<float>(nFrames - f) * stepX;
-                const float x1 = nowX - static_cast<float>(nFrames - 1 - f) * stepX;
-                const float fade = std::clamp(static_cast<float>(f) / 30.0f, 0.0f, 1.0f);
+                const float x0 = axisLeft + static_cast<float>(firstOffset + f - 1) * dx;
+                const float x1 = axisLeft + static_cast<float>(firstOffset + f) * dx;
+                const float fade = std::clamp(static_cast<float>(f) / 36.0f, 0.0f, 1.0f);
 
-                for (int h = 0; h < frCurr.harmCount; ++h) {
-                    const int note = frCurr.harmNotes[static_cast<size_t>(h)];
-                    bool existedPrev = false;
-                    for (int p = 0; p < frPrev.harmCount; ++p) {
-                        if (frPrev.harmNotes[static_cast<size_t>(p)] == note) { existedPrev = true; break; }
+                for (int h1 = 0; h1 < r1.harmCount; ++h1) {
+                    const int hn = r1.harmNotes[static_cast<size_t>(h1)];
+                    bool matched = false;
+                    for (int h0 = 0; h0 < r0.harmCount; ++h0) {
+                        if (r0.harmNotes[static_cast<size_t>(h0)] == hn) { matched = true; break; }
                     }
-                    if (!existedPrev) continue;
-                    const float y = midiToY(static_cast<float>(note));
-                    g.setColour(theme.iris.withAlpha(0.14f * fade));
-                    g.drawLine(x0, y, x1, y, 5.0f);
-                    g.setColour(theme.iris.withAlpha(0.75f * fade));
-                    g.drawLine(x0, y, x1, y, 1.6f);
-                    anyRibbonDrawn = true;
+                    if (matched) {
+                        const float hy = midiToY(static_cast<float>(hn));
+                        g.setColour(theme.sage.withAlpha(0.55f * fade));
+                        g.drawLine(x0, hy, x1, hy, 1.9f);
+                        anyRibbonDrawn = true;
+                    }
                 }
             }
 
-            // Guitar voice pitch trails (Field Sage, warming to Vermilion on pitch bends)
-            for (int vSlot = 0; vSlot < fretmidi::MidiStateMachine::MAX_VOICES; ++vSlot) {
-                for (int f = 1; f < nFrames; ++f) {
-                    const int idxPrev = (ribbonHead - nFrames + f - 1 + kRibbonFrames) % kRibbonFrames;
-                    const int idxCurr = (ribbonHead - nFrames + f + kRibbonFrames) % kRibbonFrames;
-                    const auto& s0 = ribbonRing[static_cast<size_t>(idxPrev)].voices[static_cast<size_t>(vSlot)];
-                    const auto& s1 = ribbonRing[static_cast<size_t>(idxCurr)].voices[static_cast<size_t>(vSlot)];
+            // 2. Carbon Ink / Persimmon Polyphonic Lead Ribbons
+            for (int vIdx = 0; vIdx < fretmidi::MidiStateMachine::MAX_VOICES; ++vIdx) {
+                for (int f = 1; f < ribbonCount; ++f) {
+                    const int idx0 = (ribbonHead - ribbonCount + f - 1 + kRibbonFrames * 2) % kRibbonFrames;
+                    const int idx1 = (ribbonHead - ribbonCount + f + kRibbonFrames * 2) % kRibbonFrames;
+                    const auto& s0 = ribbonRing[static_cast<size_t>(idx0)].voices[static_cast<size_t>(vIdx)];
+                    const auto& s1 = ribbonRing[static_cast<size_t>(idx1)].voices[static_cast<size_t>(vIdx)];
                     if (!s0.active || !s1.active) continue;
-                    if (std::abs(s1.midiNote - s0.midiNote) > 2) continue;
+                    if (std::abs(s1.contMidi - s0.contMidi) > 3.2f) continue;
 
-                    const float x0 = nowX - static_cast<float>(nFrames - f) * stepX;
-                    const float x1 = nowX - static_cast<float>(nFrames - 1 - f) * stepX;
+                    const float x0 = axisLeft + static_cast<float>(firstOffset + f - 1) * dx;
+                    const float x1 = axisLeft + static_cast<float>(firstOffset + f) * dx;
                     const float y0 = midiToY(s0.contMidi);
                     const float y1 = midiToY(s1.contMidi);
                     const float fade = std::clamp(static_cast<float>(f) / 30.0f, 0.0f, 1.0f);
-                    const float velScale = 0.62f + 0.38f * std::clamp(s1.velocity, 0.0f, 1.0f);
-
-                    const float bendAmt = std::clamp(std::abs(s1.bendSemis) / 1.5f, 0.0f, 1.0f);
+                    const float bendAmt = std::clamp(std::abs(s1.bendSemis) / 1.2f, 0.0f, 1.0f);
                     const juce::Colour col = s1.latched
-                        ? theme.iris
-                        : ((std::abs(s1.bendSemis) > 0.16f)
-                               ? theme.sage.interpolatedWith(theme.vermilion, bendAmt)
-                               : theme.sage);
+                        ? theme.sage
+                        : ((std::abs(s1.bendSemis) > 0.14f)
+                               ? theme.ink.interpolatedWith(theme.vermilion, bendAmt)
+                               : theme.ink);
 
-                    g.setColour(col.withAlpha(0.14f * fade * velScale));
-                    g.drawLine(x0, y0, x1, y1, 6.2f * velScale);
-                    g.setColour(col.withAlpha(0.95f * fade));
-                    g.drawLine(x0, y0, x1, y1, 2.2f);
+                    g.setColour(col.withAlpha(0.92f * fade));
+                    g.drawLine(x0, y0, x1, y1, 2.0f);
                     anyRibbonDrawn = true;
                 }
             }
         }
 
-        // Completely calm, still idle state (ZERO wiggling!)
         if (!anyRibbonDrawn && activeVoices == 0) {
-            const float midY = frame.getCentreY();
             const bool noMic = fretmidi::standalone::isAvailable() && (cachedActiveInputCh == 0);
-            const float promptW = noMic ? 220.0f : 114.0f;
-            auto promptRect = juce::Rectangle<float>(axisRight + (plotW - promptW) * 0.5f,
-                                                     midY - 11.0f, promptW, 22.0f);
-            g.setColour(theme.panel);
-            g.fillRect(promptRect);
-            g.setColour(noMic ? theme.vermilion : theme.inkMuted.withAlpha(0.70f));
-            g.setFont(noMic ? teMono(9.6f, true) : teSans(12.5f, false));
-            g.drawText(noMic ? "no mic input - click audio"
-                             : (cachedVocalMode ? "sing a note..." : "play a note..."),
-                       promptRect.toNearestInt(), juce::Justification::centred);
+            if (noMic) {
+                g.setColour(theme.vermilion);
+                g.setFont(teMono(8.5f, true));
+                g.drawText("no mic input - click setup",
+                           plotBox.toNearestInt(), juce::Justification::centred);
+            }
+        }
+
+        for (int h = 0; h < cachedHarmCount; ++h) {
+            const float hy = midiToY(static_cast<float>(cachedHarmNotes[static_cast<size_t>(h)]));
+            g.setColour(theme.sage);
+            g.fillEllipse(nowX - 2.4f, hy - 2.4f, 4.8f, 4.8f);
+        }
+        for (const auto& v : cachedVoices) {
+            if (!v.active) continue;
+            const int n = (v.emittedMidiNote > 0) ? v.emittedMidiNote : v.midiNote;
+            const float vy = midiToY(static_cast<float>(n) + v.bendSemitones);
+            const juce::Colour col = v.latched ? theme.sage : theme.vermilion;
+            g.setColour(col);
+            g.fillEllipse(nowX - 3.2f, vy - 3.2f, 6.4f, 6.4f);
+            g.setColour(theme.oledBg);
+            g.fillEllipse(nowX - 1.2f, vy - 1.2f, 2.4f, 2.4f);
         }
     }
 
-    // Crisp clean playhead dots (ZERO redundant E2/B2/E3/G#3/B3/E4 boxes cluttering the right edge!)
-    for (int h = 0; h < cachedHarmCount; ++h) {
-        const float hy = midiToY(static_cast<float>(cachedHarmNotes[static_cast<size_t>(h)]));
-        g.setColour(theme.iris);
-        g.fillEllipse(nowX - 2.6f, hy - 2.6f, 5.2f, 5.2f);
-    }
+    // Inline Live Chord / Vocal Note Badge next to STAGE heading
     const FretMIDIProcessor::VoiceUI* primaryVocalVoice = nullptr;
     for (const auto& v : cachedVoices) {
-        if (!v.active) continue;
-        if (!primaryVocalVoice) primaryVocalVoice = &v;
-        const int n = (v.emittedMidiNote > 0) ? v.emittedMidiNote : v.midiNote;
-        const float vy = midiToY(static_cast<float>(n) + v.bendSemitones);
-        const float bendAmt = std::clamp(std::abs(v.bendSemitones) / 1.5f, 0.0f, 1.0f);
-        const juce::Colour col = v.latched ? theme.iris
-                                           : (std::abs(v.bendSemitones) > 0.16f
-                                                  ? theme.sage.interpolatedWith(theme.vermilion, bendAmt)
-                                                  : theme.sage);
-        g.setColour(col);
-        g.fillEllipse(nowX - 3.6f, vy - 3.6f, 7.2f, 7.2f);
-        g.setColour(theme.panel);
-        g.fillEllipse(nowX - 1.3f, vy - 1.3f, 2.6f, 2.6f);
+        if (v.active) { primaryVocalVoice = &v; break; }
     }
-
-    // Bold clean geometric live ChordLab chord readout top-right (or live sung note + cents in Vocal Mode)
     const juce::String chordStr = detectChordLabel(cachedVoices);
     if (chordStr.isNotEmpty()) {
+        const juce::Font cf = teMono(8.2f, true);
+        const float cw = std::max(34.0f, measureTextWidth(cf, chordStr) + 12.0f);
+        const float pillX = !stageTuningPillRect.isEmpty()
+            ? static_cast<float>(stageTuningPillRect.getRight() + 6)
+            : static_cast<float>(area.getX() + 56);
+        auto pill = juce::Rectangle<float>(pillX,
+                                           static_cast<float>(area.getY() + 4), cw, 16.0f);
         g.setColour(theme.ink);
-        g.setFont(teSans(20.0f, true));
-        g.drawText(chordStr, area.getRight() - 124, area.getY() + 6, 112, 24, juce::Justification::centredRight);
-        g.setColour(theme.cobalt);
-        g.fillRect(static_cast<float>(area.getRight() - 48), static_cast<float>(area.getY() + 30), 36.0f, 2.0f);
+        g.fillRoundedRectangle(pill, 3.0f);
+        g.setColour(theme.panel);
+        g.setFont(cf);
+        g.drawText(chordStr, pill.toNearestInt(), juce::Justification::centred);
     } else if (cachedVocalMode && primaryVocalVoice != nullptr) {
         const int vn = (primaryVocalVoice->emittedMidiNote > 0) ? primaryVocalVoice->emittedMidiNote : primaryVocalVoice->midiNote;
         const int cts = static_cast<int>(std::lround(primaryVocalVoice->bendSemitones * 100.0f));
-        g.setColour(theme.ink);
-        g.setFont(teSans(19.0f, true));
-        g.drawText(midiToNoteName(vn), area.getRight() - 96, area.getY() + 5, 84, 22, juce::Justification::centredRight);
+        const juce::String str = midiToNoteName(vn) + juce::String::formatted(" %+dct", cts);
+        auto pill = juce::Rectangle<float>(static_cast<float>(area.getX() + 92),
+                                           static_cast<float>(area.getY() + 4), 68.0f, 16.0f);
+        g.setColour(std::abs(cts) <= 10 ? theme.sageWash : theme.vermilionWash);
+        g.fillRoundedRectangle(pill, 3.0f);
         g.setColour(std::abs(cts) <= 10 ? theme.sage : theme.vermilion);
-        g.setFont(teMono(8.0f, true));
-        g.drawText(juce::String::formatted("%+d ct", cts), area.getRight() - 96, area.getY() + 26, 84, 12,
-                   juce::Justification::centredRight);
+        g.drawRoundedRectangle(pill, 3.0f, 1.0f);
+        g.setFont(teMono(7.8f, true));
+        g.drawText(str, pill.toNearestInt(), juce::Justification::centred);
     }
+}
 
-    // Crisp TE 1.1px instrument screen bezel
-    g.setColour(theme.hairline);
-    g.drawRect(frame.reduced(0.5f), 1.1f);
+void FretMIDIEditor::drawVoicesWaveformCanvas(juce::Graphics& g, juce::Rectangle<int> area) {
+    juce::Graphics::ScopedSaveState ss(g);
+    g.reduceClipRegion(area);
+
+    g.setColour(theme.inkMuted);
+    g.setFont(teMono(7.7f, false));
+    g.drawText("WAVE", area.getX() + 12, area.getY() + 6, 42, 13, juce::Justification::centredLeft);
+
+    juce::String stackLabel;
+    for (int i = 0; i < 5; ++i) {
+        if ((cachedSynthMask & (1u << static_cast<unsigned>(i))) != 0u) {
+            if (stackLabel.isNotEmpty()) stackLabel += "+";
+            stackLabel += kVoiceLabels[i];
+        }
+    }
+    if (stackLabel.isEmpty()) stackLabel = "midi only";
+    g.setColour(theme.inkMuted);
+    g.setFont(teMono(7.5f, false));
+    g.drawText(stackLabel, area.getX() + 56, area.getY() + 6, area.getWidth() - 70, 13,
+               juce::Justification::centredRight, true);
+
+    auto scopeBox = juce::Rectangle<float>(static_cast<float>(area.getX() + 12),
+                                           static_cast<float>(area.getY() + 23),
+                                           static_cast<float>(area.getWidth() - 26),
+                                           static_cast<float>(area.getHeight() - 31));
+    g.setColour(theme.oledBg);
+    g.fillRoundedRectangle(scopeBox, 2.5f);
+    g.setColour(theme.oledBorder);
+    g.drawRoundedRectangle(scopeBox, 2.5f, 1.0f);
+
+    const float midY = scopeBox.getCentreY();
+    const float x0   = scopeBox.getX() + 4.0f;
+    const float w    = scopeBox.getWidth() - 8.0f;
+    const float ampH = (scopeBox.getHeight() - 6.0f) * 0.45f;
+
+    float synthPeak = 0.0f;
+    for (float s : synthScopeBuf) synthPeak = std::max(synthPeak, std::abs(s));
+
+    if (synthPeak >= 0.0015f) {
+        int trig = 0;
+        for (int i = 1; i < 160; ++i) {
+            if (synthScopeBuf[static_cast<size_t>(i - 1)] <= 0.0f &&
+                synthScopeBuf[static_cast<size_t>(i)] > 0.0f) {
+                trig = i;
+                break;
+            }
+        }
+        const int drawLen = std::min(280, FretMIDIProcessor::kScopeSize - trig);
+        const float scale = std::min(1.0f / std::max(0.04f, synthPeak), 12.0f) * ampH * 0.94f;
+
+        juce::Path mainWave;
+        for (int i = 0; i < drawLen; ++i) {
+            const float u   = static_cast<float>(i) / static_cast<float>(drawLen - 1);
+            const float win = std::min(1.0f, std::min(u, 1.0f - u) * 12.0f);
+            const float px  = x0 + u * w;
+            const float py  = midY - std::clamp(synthScopeBuf[static_cast<size_t>(trig + i)] * scale * win,
+                                                -ampH, ampH);
+            if (i == 0) mainWave.startNewSubPath(px, py);
+            else mainWave.lineTo(px, py);
+        }
+        g.setColour(theme.ink);
+        g.strokePath(mainWave, juce::PathStrokeType(1.35f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    } else {
+        g.setColour(theme.inkMuted.withAlpha(0.35f));
+        g.drawLine(x0, midY, x0 + w, midY, 1.0f);
+    }
 }
 
 void FretMIDIEditor::drawMiniPianoKeyboard(juce::Graphics& g, juce::Rectangle<int> area) {
-    constexpr int kFirstMidi = 36;  // C2 (covers Drop C & Drop D!)
-    constexpr int kLastMidi  = 88;  // E6
+    constexpr int kFirstMidi = 36;
+    constexpr int kLastMidi  = 88;
     constexpr int kNumWhite  = 31;
     static constexpr bool kIsBlack[12] = {
         false, true, false, true, false, false, true, false, true, false, true, false
@@ -3410,10 +4063,10 @@ void FretMIDIEditor::drawMiniPianoKeyboard(juce::Graphics& g, juce::Rectangle<in
     g.setColour(theme.keyWhite);
     g.fillRect(frame);
 
-    const float x0     = frame.getX() + 1.0f;
-    const float y0     = frame.getY() + 1.0f;
-    const float totalW = frame.getWidth() - 2.0f;
-    const float keyH   = frame.getHeight() - 2.0f;
+    const float x0     = frame.getX();
+    const float y0     = frame.getY();
+    const float totalW = frame.getWidth();
+    const float keyH   = frame.getHeight();
     const float wkW    = totalW / static_cast<float>(kNumWhite);
 
     int wIdx = 0;
@@ -3428,36 +4081,36 @@ void FretMIDIEditor::drawMiniPianoKeyboard(juce::Graphics& g, juce::Rectangle<in
         const bool isHrm = !isGtr && harmActive[static_cast<size_t>(m)];
 
         if (isGtr) {
-            const juce::Colour col = guitarLatch[static_cast<size_t>(m)] ? theme.iris : theme.sage;
-            g.setColour(col.withAlpha(theme.dark ? 0.42f : 0.26f));
+            const juce::Colour col = guitarLatch[static_cast<size_t>(m)] ? theme.sage : theme.ink;
+            g.setColour(col.withAlpha(0.18f));
             g.fillRect(kr);
             const float pulseH = std::max(4.0f, keyH * (0.20f + 0.35f * vel));
-            g.setColour(col);
+            g.setColour(guitarLatch[static_cast<size_t>(m)] ? theme.sage : theme.vermilion);
             g.fillRect(kr.getX(), kr.getBottom() - pulseH, kr.getWidth(), pulseH);
         } else if (isHrm) {
-            g.setColour(theme.iris.withAlpha(theme.dark ? 0.38f : 0.24f));
+            g.setColour(theme.sage.withAlpha(0.20f));
             g.fillRect(kr);
-            g.setColour(theme.iris);
+            g.setColour(theme.sage);
             g.fillRect(kr.getX(), kr.getBottom() - 4.0f, kr.getWidth(), 4.0f);
         }
 
-        if (m == 36 || m == 48 || m == 60 || m == 72 || m == 88) {
-            g.setColour(isGtr ? theme.bg : (isHrm ? theme.ink : theme.inkMuted.withAlpha(0.78f)));
-            g.setFont(teMono(7.0f, m == 60 || isGtr));
-            g.drawText(midiToNoteName(m), kr.toNearestInt().withTrimmedTop(static_cast<int>(keyH) - 11),
+        if (m == 36 || m == 48 || m == 60 || m == 72 || m == 84) {
+            g.setColour(isGtr ? theme.vermilion : theme.inkMuted);
+            g.setFont(teMono(6.8f, m == 60 || isGtr));
+            g.drawText(midiToNoteName(m), kr.toNearestInt().withTrimmedTop(static_cast<int>(keyH) - 10),
                        juce::Justification::centred, false);
         }
         ++wIdx;
     }
 
-    g.setColour(theme.keyDivider.withAlpha(0.75f));
+    g.setColour(theme.keyDivider);
     for (int i = 1; i < kNumWhite; ++i) {
         const float vx = std::round(x0 + static_cast<float>(i) * wkW) + 0.5f;
         g.drawLine(vx, y0, vx, y0 + keyH, 0.85f);
     }
 
-    const float bkW = wkW * 0.62f;
-    const float bkH = keyH * 0.60f;
+    const float bkW = wkW * 0.60f;
+    const float bkH = keyH * 0.58f;
     wIdx = 0;
     for (int m = kFirstMidi; m <= kLastMidi; ++m) {
         if (!kIsBlack[m % 12]) { ++wIdx; continue; }
@@ -3469,234 +4122,91 @@ void FretMIDIEditor::drawMiniPianoKeyboard(juce::Graphics& g, juce::Rectangle<in
         const bool isHrm = !isGtr && harmActive[static_cast<size_t>(m)];
 
         if (isGtr) {
-            g.setColour(guitarLatch[static_cast<size_t>(m)] ? theme.iris : theme.sage);
-            g.fillRect(br);
-            g.setColour(theme.hairline);
-            g.drawRect(br, 0.8f);
+            g.setColour(guitarLatch[static_cast<size_t>(m)] ? theme.sage : theme.vermilion);
+            g.fillRoundedRectangle(br, 1.5f);
         } else if (isHrm) {
-            g.setColour(theme.iris);
-            g.fillRect(br);
-            g.setColour(theme.hairline);
-            g.drawRect(br, 0.8f);
+            g.setColour(theme.sage);
+            g.fillRoundedRectangle(br, 1.5f);
         } else {
             g.setColour(theme.keyBlack);
-            g.fillRect(br);
-            if (theme.dark) {
-                g.setColour(theme.hairline);
-                g.drawRect(br, 0.7f);
-            }
+            g.fillRoundedRectangle(br, 1.5f);
         }
     }
-
-    g.setColour(theme.hairline);
-    g.drawRect(frame.reduced(0.5f), 1.0f);
-}
-
-void FretMIDIEditor::drawVoicesWaveformCanvas(juce::Graphics& g, juce::Rectangle<int> area) {
-    // ONE HONEST Real-Time Wet-Synth Oscilloscope:
-    // DEAD-FLAT still horizontal hairline when silent; real live audio waveform ONLY when playing!
-    auto frame = area.toFloat();
-    g.setColour(theme.panel);
-    g.fillRect(frame);
-
-    const float midY = frame.getCentreY();
-    const float x0   = frame.getX() + 10.0f;
-    const float w    = frame.getWidth() - 20.0f;
-    const float ampH = frame.getHeight() * 0.40f;
-
-    // Subtle TE oscilloscope graticule marks (zero idle animation!)
-    g.setColour(theme.gridLight);
-    for (int q = 1; q <= 3; ++q) {
-        const float gx = frame.getX() + frame.getWidth() * (static_cast<float>(q) * 0.25f);
-        g.drawVerticalLine(static_cast<int>(gx), frame.getY() + 6.0f, frame.getBottom() - 6.0f);
-    }
-    g.drawHorizontalLine(static_cast<int>(std::lround(midY)), frame.getX() + 2.0f, frame.getRight() - 2.0f);
-
-    // Subtle TE micro-stamps inside screen corners
-    g.setColour(theme.inkMuted.withAlpha(0.55f));
-    g.setFont(teMono(7.5f, false));
-    g.drawText("SCOPE", area.getX() + 8, area.getY() + 6, 56, 10, juce::Justification::centredLeft);
-
-    // Measure REAL wet-synth audio buffer
-    float synthPeak = 0.0f;
-    for (float s : synthScopeBuf) synthPeak = std::max(synthPeak, std::abs(s));
-
-    {
-        juce::Graphics::ScopedSaveState ss(g);
-        g.reduceClipRegion(frame.reduced(2.0f).toNearestInt());
-
-        if (synthPeak >= 0.0015f) {
-            // Lock onto rising zero-crossing for crisp jitter-free hardware oscilloscope waveform
-            int trig = 0;
-            for (int i = 1; i < 160; ++i) {
-                if (synthScopeBuf[static_cast<size_t>(i - 1)] <= 0.0f &&
-                    synthScopeBuf[static_cast<size_t>(i)] > 0.0f) {
-                    trig = i;
-                    break;
-                }
-            }
-            const int drawLen = std::min(300, FretMIDIProcessor::kScopeSize - trig);
-            const float scale = std::min(1.0f / std::max(0.04f, synthPeak), 12.0f) * ampH * 0.96f;
-
-            juce::Path mainWave;
-            juce::Path mainFill;
-            for (int i = 0; i < drawLen; ++i) {
-                const float u   = static_cast<float>(i) / static_cast<float>(drawLen - 1);
-                const float win = std::min(1.0f, std::min(u, 1.0f - u) * 14.0f);
-                const float px  = x0 + u * w;
-                const float py  = midY - std::clamp(synthScopeBuf[static_cast<size_t>(trig + i)] * scale * win,
-                                                    -ampH * 1.10f, ampH * 1.10f);
-                if (i == 0) {
-                    mainWave.startNewSubPath(px, py);
-                    mainFill.startNewSubPath(px, midY);
-                    mainFill.lineTo(px, py);
-                } else {
-                    mainWave.lineTo(px, py);
-                    mainFill.lineTo(px, py);
-                }
-            }
-            mainFill.lineTo(x0 + w, midY);
-            mainFill.closeSubPath();
-
-            g.setColour(theme.sage.withAlpha(theme.dark ? 0.16f : 0.12f));
-            g.fillPath(mainFill);
-            g.setColour(theme.sage);
-            g.strokePath(mainWave, juce::PathStrokeType(1.85f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        } else {
-            // HONEST SILENT STATE: crisp, calm, dead-flat horizontal hairline (ZERO fake wiggle!)
-            g.setColour(theme.sage.withAlpha(0.60f));
-            g.drawLine(x0, midY, x0 + w, midY, 1.25f);
-        }
-    }
-
-    // Bottom-right monospace active voice stack stamp
-    juce::String stackLabel;
-    for (int i = 0; i < 5; ++i) {
-        if ((cachedSynthMask & (1u << static_cast<unsigned>(i))) != 0u) {
-            if (stackLabel.isNotEmpty()) stackLabel += " + ";
-            stackLabel += juce::String(kVoiceLabels[i]).toUpperCase();
-        }
-    }
-    if (stackLabel.isEmpty()) stackLabel = "MIDI ONLY";
-    g.setColour(theme.inkMuted.withAlpha(0.72f));
-    g.setFont(teMono(8.2f, false));
-    g.drawText(stackLabel, area.getX() + 10, area.getBottom() - 17, area.getWidth() - 18, 12,
-               juce::Justification::centredRight);
-
-    g.setColour(theme.hairline);
-    g.drawRect(frame.reduced(0.5f), 1.1f);
 }
 
 void FretMIDIEditor::drawFretboard(juce::Graphics& g, juce::Rectangle<int> area) {
-    const int hdrY = area.getY() - 18;
-    g.setColour(theme.inkMuted);
-    g.setFont(teMono(8.8f, true));
-    g.drawText("FRETBOARD", area.getX(), hdrY, 74, 15, juce::Justification::centredLeft);
     fretLearnClickRect = {};
 
-    const int tuningIdx = std::clamp(static_cast<int>(*apvts.getRawParameterValue("tuningRange")), 0, 3);
+    g.setColour(theme.oledBg);
+    g.fillRect(area);
 
-    auto frame = area.toFloat();
-    g.setColour(theme.panel);
-    g.fillRect(frame);
-
-    const int nutX     = area.getX() + 12;
-    const int rightX   = area.getRight() - 10;
-    const int numFrets = 22;
+    const int nutX     = area.getX() + 16;
+    const int rightX   = area.getRight() - 16;
+    const int numFrets = 20;
     const int boardTop = area.getY() + 8;
-    const int boardBot = area.getBottom() - 16;
+    const int boardBot = area.getBottom() - 15;
     const int boardH   = boardBot - boardTop;
     const float fretW  = static_cast<float>(rightX - nutX) / static_cast<float>(numFrets);
-
-    g.setColour(theme.bay.withAlpha(0.45f));
-    g.fillRect(static_cast<float>(nutX), static_cast<float>(boardTop),
-               static_cast<float>(rightX - nutX), static_cast<float>(boardH));
 
     for (int f = 0; f <= numFrets; ++f) {
         const float x = static_cast<float>(nutX) + static_cast<float>(f) * fretW;
         if (f == 0) {
             g.setColour(theme.ink);
-            g.fillRect(x - 1.5f, static_cast<float>(boardTop), 3.0f, static_cast<float>(boardH));
+            g.fillRect(x - 1.2f, static_cast<float>(boardTop), 2.4f, static_cast<float>(boardH));
         } else {
-            g.setColour(theme.grid);
+            g.setColour(theme.oledGrid);
             g.drawLine(x, static_cast<float>(boardTop), x, static_cast<float>(boardBot), 0.9f);
         }
     }
 
-    static constexpr int kInlays[] = {3, 5, 7, 9, 12, 15, 17, 19, 21};
+    static constexpr int kInlays[] = {3, 5, 7, 9, 12, 15, 17, 19};
     for (int f : kInlays) {
         const float cx = static_cast<float>(nutX) + (static_cast<float>(f) - 0.5f) * fretW;
         const float cy = static_cast<float>(boardTop) + static_cast<float>(boardH) * 0.5f;
-        g.setColour(theme.inkMuted.withAlpha(0.42f));
+        g.setColour(theme.hairline);
         if (f == 12) {
-            g.drawEllipse(cx - 2.3f, cy - 13.0f, 4.6f, 4.6f, 0.9f);
-            g.drawEllipse(cx - 2.3f, cy + 8.4f,  4.6f, 4.6f, 0.9f);
+            g.fillEllipse(cx - 2.0f, cy - 11.0f, 4.0f, 4.0f);
+            g.fillEllipse(cx - 2.0f, cy + 7.0f,  4.0f, 4.0f);
         } else {
-            g.drawEllipse(cx - 2.3f, cy - 2.3f, 4.6f, 4.6f, 0.9f);
+            g.fillEllipse(cx - 2.0f, cy - 2.0f, 4.0f, 4.0f);
         }
-        g.setColour(theme.inkMuted.withAlpha(0.75f));
-        g.setFont(teMono(7.6f, false));
+        g.setColour(theme.inkMuted);
+        g.setFont(teMono(7.2f, false));
         g.drawText(juce::String(f), static_cast<int>(cx - 9.0f), boardBot + 1, 18, 12, juce::Justification::centred);
     }
 
     const bool preferHex = (*apvts.getRawParameterValue("hexStringMpe") > 0.5f);
-    auto placed = solveSixStringFingering(cachedVoices, kTuningOpenMidi[tuningIdx], numFrets, preferHex);
+    auto placed = solveSixStringFingering(cachedVoices, cachedOpenMidi.data(), numFrets, preferHex);
     std::array<const PlacedFretNote*, 6> stringVoice{};
     for (const auto& pn : placed) stringVoice[static_cast<size_t>(pn.strIdx)] = &pn;
 
     float stringY[6];
     for (int s = 0; s < 6; ++s) {
         const int row = 5 - s;
-        const float y = static_cast<float>(boardTop) + 6.5f +
-                        static_cast<float>(row) * (static_cast<float>(boardH - 13) / 5.0f);
+        const float y = static_cast<float>(boardTop) + 5.5f +
+                        static_cast<float>(row) * (static_cast<float>(boardH - 11) / 5.0f);
         stringY[s] = y;
         const auto* pn = stringVoice[static_cast<size_t>(s)];
         const bool lit = (pn != nullptr);
-
-        const float thick = 0.70f + static_cast<float>(5 - s) * 0.19f;
-        const float x0 = static_cast<float>(nutX);
-        const float x1 = static_cast<float>(rightX);
-
-        if (lit && !pn->voice.latched && std::abs(pn->voice.bendSemitones) > 0.12f) {
-            const float fretX = (pn->fret == 0) ? (x0 + 4.0f) : (x0 + (static_cast<float>(pn->fret) - 0.5f) * fretW);
-            const float dir = (s <= 1) ? 1.0f : -1.0f;
-            const float dy  = dir * std::clamp(pn->voice.bendSemitones, -2.5f, 2.5f) * 3.0f;
-            const float by  = std::clamp(y + dy, static_cast<float>(boardTop + 3), static_cast<float>(boardBot - 3));
-            juce::Path p;
-            p.startNewSubPath(x0, y);
-            p.lineTo(std::max(x0, fretX - fretW * 0.45f), y + dy * 0.15f);
-            p.quadraticTo(fretX, by, std::min(x1, fretX + fretW * 0.75f), by * 0.75f + y * 0.25f);
-            p.lineTo(x1, y);
-            g.setColour(theme.vermilion);
-            g.strokePath(p, juce::PathStrokeType(thick + 0.35f));
-        } else {
-            g.setColour(lit ? (pn->voice.latched ? theme.iris : theme.sage) : theme.inkMuted.withAlpha(0.45f));
-            g.drawLine(x0, y, x1, y, lit ? (thick + 0.35f) : thick);
-        }
+        const float thick = 0.75f + static_cast<float>(5 - s) * 0.17f;
+        g.setColour(lit ? (pn->voice.latched ? theme.sage : theme.vermilion) : theme.ink.withAlpha(0.24f));
+        g.drawLine(static_cast<float>(nutX), y, static_cast<float>(rightX), y, lit ? (thick + 0.35f) : thick);
     }
 
     for (const auto& pn : placed) {
         const auto& v = pn.voice;
-        const float cx = (pn.fret == 0) ? (static_cast<float>(nutX) + 12.0f)
+        const float cx = (pn.fret == 0) ? (static_cast<float>(nutX) + 11.0f)
                                         : (static_cast<float>(nutX) + (static_cast<float>(pn.fret) - 0.5f) * fretW);
-        float cy = stringY[pn.strIdx];
-        if (!v.latched && std::abs(v.bendSemitones) > 0.12f) {
-            const float dir = (pn.strIdx <= 1) ? 1.0f : -1.0f;
-            cy = std::clamp(cy + dir * std::clamp(v.bendSemitones, -2.5f, 2.5f) * 3.0f,
-                            static_cast<float>(boardTop + 6), static_cast<float>(boardBot - 6));
-        }
-        const juce::Colour col = v.latched ? theme.iris
-                                           : (std::abs(v.bendSemitones) > 0.16f ? theme.vermilion : theme.sage);
-        auto cap = juce::Rectangle<float>(cx - 12.0f, cy - 6.0f, 24.0f, 12.0f);
-        g.setColour(col);
+        const float cy = stringY[pn.strIdx];
+        auto cap = juce::Rectangle<float>(cx - 11.5f, cy - 6.0f, 23.0f, 12.0f);
+        g.setColour(v.latched ? theme.sage : theme.ink);
         g.fillRoundedRectangle(cap, 6.0f);
-        g.setColour(theme.bg);
-        g.setFont(teMono(7.4f, true));
+        g.setColour(v.latched ? theme.sage : theme.vermilion);
+        g.drawRoundedRectangle(cap, 6.0f, 1.1f);
+        g.setColour(theme.panel);
+        g.setFont(teMono(7.1f, true));
         g.drawText(midiToNoteName(v.midiNote), cap.toNearestInt(), juce::Justification::centred);
     }
-
-    g.setColour(theme.hairline);
-    g.drawRect(frame.reduced(0.5f), 1.0f);
 }
 
 void FretMIDIEditor::drawProTuner(juce::Graphics& g, juce::Rectangle<int> area) {
@@ -3705,46 +4215,45 @@ void FretMIDIEditor::drawProTuner(juce::Graphics& g, juce::Rectangle<int> area) 
     const bool inTune = det && (std::abs(cents) <= 3.0f);
     const juce::Colour col = !det ? theme.inkMuted : (inTune ? theme.sage : theme.vermilion);
 
-    auto frame = area.toFloat();
-    g.setColour(theme.panel);
-    g.fillRect(frame);
+    juce::Graphics::ScopedSaveState ss(g);
+    g.reduceClipRegion(area);
 
     g.setColour(theme.inkMuted);
-    g.setFont(teMono(8.2f, false));
-    g.drawText("TUNER / A4 = 440 HZ", area.getX() + 12, area.getY() + 7, 170, 14, juce::Justification::centredLeft);
+    g.setFont(teMono(7.7f, true));
+    g.drawText("STROBE TUNER  |  A4 = 440 HZ", area.getX() + 14, area.getY() + 6, 190, 13, juce::Justification::centredLeft);
 
     g.setColour(theme.vermilion);
-    g.setFont(teMono(8.2f, true));
-    g.drawText("MIDI MUTED", area.getRight() - 90, area.getY() + 7, 78, 14, juce::Justification::centredRight);
+    g.setFont(teMono(7.7f, true));
+    g.drawText("MIDI MUTED", area.getRight() - 94, area.getY() + 6, 80, 13, juce::Justification::centredRight);
 
     const int cx = area.getCentreX();
     g.setColour(det ? (inTune ? theme.sage : theme.ink) : theme.inkMuted.withAlpha(0.45f));
-    g.setFont(teSans(40.0f, true));
+    g.setFont(teSans(29.0f, true));
     g.drawText(det ? midiToNoteName(cachedTuner.midiNote) : "--",
-               cx - 65, area.getY() + 26, 130, 46, juce::Justification::centred);
+               cx - 60, area.getY() + 19, 120, 34, juce::Justification::centred);
 
     if (det) {
         const juce::String info = juce::String::formatted("%.1f HZ  ", cachedTuner.freqHz)
                                 + (inTune ? "IN TUNE" : juce::String::formatted("%+.1f CT", cents));
         g.setColour(col);
-        g.setFont(teMono(9.2f, inTune));
-        g.drawText(info, cx - 100, area.getY() + 73, 200, 15, juce::Justification::centred);
+        g.setFont(teMono(8.2f, true));
+        g.drawText(info, cx - 105, area.getY() + 53, 210, 13, juce::Justification::centred);
     } else {
-        g.setColour(theme.inkMuted.withAlpha(0.75f));
-        g.setFont(teSans(11.5f, false));
+        g.setColour(theme.inkMuted);
+        g.setFont(teSans(10.5f, false));
         g.drawText(cachedVocalMode ? "sing a steady note..." : "pluck any open string...",
-                   cx - 100, area.getY() + 73, 200, 16, juce::Justification::centred);
+                   cx - 105, area.getY() + 53, 210, 14, juce::Justification::centred);
     }
 
     const float sx0 = static_cast<float>(area.getX() + 34);
     const float sx1 = static_cast<float>(area.getRight() - 34);
     const float sw  = sx1 - sx0;
     const float smid = 0.5f * (sx0 + sx1);
-    const float sy  = static_cast<float>(area.getY() + 105);
+    const float sy  = static_cast<float>(area.getY() + 81);
 
     const float sweetHalf = (3.5f / 50.0f) * (sw * 0.5f);
-    g.setColour(theme.sageWash.withAlpha(inTune ? 0.95f : 0.65f));
-    g.fillRect(smid - sweetHalf, sy - 7.0f, sweetHalf * 2.0f, 14.0f);
+    g.setColour(theme.sage.withAlpha(inTune ? 0.25f : 0.12f));
+    g.fillRoundedRectangle(smid - sweetHalf, sy - 6.0f, sweetHalf * 2.0f, 12.0f, 3.0f);
 
     g.setColour(theme.hairline);
     g.drawLine(sx0, sy, sx1, sy, 1.0f);
@@ -3752,72 +4261,61 @@ void FretMIDIEditor::drawProTuner(juce::Graphics& g, juce::Rectangle<int> area) 
     static constexpr int kTicks[7] = {-50, -25, -10, 0, 10, 25, 50};
     for (int tv : kTicks) {
         const float tx = smid + (static_cast<float>(tv) / 50.0f) * (sw * 0.5f);
-        g.setColour(tv == 0 ? theme.sage : theme.inkMuted.withAlpha(0.55f));
-        g.drawLine(tx, sy - (tv == 0 ? 7.0f : 4.0f), tx, sy + (tv == 0 ? 7.0f : 4.0f), tv == 0 ? 1.5f : 0.9f);
-        g.setFont(teMono(7.6f, tv == 0));
+        g.setColour(tv == 0 ? theme.sage : theme.inkMuted);
+        g.drawLine(tx, sy - (tv == 0 ? 6.0f : 3.5f), tx, sy + (tv == 0 ? 6.0f : 3.5f), tv == 0 ? 1.4f : 0.9f);
+        g.setFont(teMono(7.0f, tv == 0));
         const juce::String lbl = (tv == 0) ? "0" : ((tv > 0 ? "+" : "") + juce::String(tv));
-        g.drawText(lbl, static_cast<int>(tx - 14.0f), static_cast<int>(sy + 8.0f), 28, 11, juce::Justification::centred);
+        g.drawText(lbl, static_cast<int>(tx - 13.0f), static_cast<int>(sy + 7.0f), 26, 10, juce::Justification::centred);
     }
 
     if (det) {
         const float nx = smid + std::clamp(cents / 50.0f, -1.0f, 1.0f) * (sw * 0.5f);
         juce::Path needle;
-        needle.startNewSubPath(nx, sy - 9.0f);
-        needle.lineTo(nx + 5.0f, sy);
-        needle.lineTo(nx, sy + 9.0f);
-        needle.lineTo(nx - 5.0f, sy);
+        needle.startNewSubPath(nx, sy - 7.5f);
+        needle.lineTo(nx + 4.2f, sy);
+        needle.lineTo(nx, sy + 7.5f);
+        needle.lineTo(nx - 4.2f, sy);
         needle.closeSubPath();
         g.setColour(col);
         g.fillPath(needle);
     }
 
-    const int rowY = area.getBottom() - 30;
-    if (cachedVocalMode) {
-        static constexpr const char* kVocalOctNames[5] = {"C2", "C3", "C4", "C5", "C6"};
-        const int activeOct = det ? std::clamp((cachedTuner.midiNote - 36) / 12, 0, 4) : -1;
-        const int cellW = 64;
-        const int rowX = cx - (5 * cellW) / 2;
-        for (int o = 0; o < 5; ++o) {
-            auto cr = juce::Rectangle<float>(static_cast<float>(rowX + o * cellW), static_cast<float>(rowY),
-                                             static_cast<float>(cellW + (o < 4 ? 1 : 0)), 21.0f);
-            const bool isT = (o == activeOct);
-            g.setColour(isT ? (inTune ? theme.sage : theme.ink) : theme.panel);
-            g.fillRect(cr);
-            g.setColour(theme.hairline);
-            g.drawRect(cr.reduced(0.5f), 1.0f);
-            g.setColour(isT ? theme.bg : theme.inkMuted);
-            g.setFont(teMono(8.8f, isT));
-            g.drawText(kVocalOctNames[o], cr.toNearestInt(), juce::Justification::centred);
-        }
-    } else {
-        const int tIdx = std::clamp(cachedTuningIdx, 0, 3);
-        int nearestStr = -1;
-        if (det) {
+    for (auto& r : tunerStringRects) r = {};
+    const int rowY = area.getBottom() - 22;
+    const int nItems = cachedVocalMode ? 5 : 6;
+    static constexpr const char* kVocalOctNames[5] = {"C2", "C3", "C4", "C5", "C6"};
+    int nearestIdx = -1;
+    if (det) {
+        if (cachedVocalMode) {
+            nearestIdx = std::clamp((cachedTuner.midiNote - 36) / 12, 0, 4);
+        } else {
             int bestD = 999;
             for (int s = 0; s < 6; ++s) {
-                const int d = std::abs(cachedTuner.midiNote - kTuningOpenMidi[tIdx][s]);
-                if (d < bestD) { bestD = d; nearestStr = s; }
+                const int d = std::abs(cachedTuner.midiNote - cachedOpenMidi[static_cast<size_t>(s)]);
+                if (d < bestD) { bestD = d; nearestIdx = s; }
             }
-            if (bestD > 2) nearestStr = -1;
-        }
-        const int cellW = 54;
-        const int rowX = cx - (6 * cellW) / 2;
-        for (int s = 0; s < 6; ++s) {
-            auto cr = juce::Rectangle<float>(static_cast<float>(rowX + s * cellW), static_cast<float>(rowY),
-                                             static_cast<float>(cellW + (s < 5 ? 1 : 0)), 21.0f);
-            const bool isT = (s == nearestStr);
-            g.setColour(isT ? (inTune ? theme.sage : theme.ink) : theme.panel);
-            g.fillRect(cr);
-            g.setColour(theme.hairline);
-            g.drawRect(cr.reduced(0.5f), 1.0f);
-            g.setColour(isT ? theme.bg : theme.inkMuted);
-            g.setFont(teMono(8.8f, isT));
-            g.drawText(kTuningStringNames[tIdx][s], cr.toNearestInt(), juce::Justification::centred);
+            if (bestD > 2) nearestIdx = -1;
         }
     }
-
-    g.setColour(inTune ? theme.sage : theme.hairline);
-    g.drawRect(frame.reduced(0.5f), 1.1f);
+    const int cellW = 44;
+    const int gap = 5;
+    const int rowX = cx - (nItems * cellW + (nItems - 1) * gap) / 2;
+    for (int i = 0; i < nItems; ++i) {
+        auto cr = juce::Rectangle<float>(static_cast<float>(rowX + i * (cellW + gap)), static_cast<float>(rowY),
+                                         static_cast<float>(cellW), 16.0f);
+        if (!cachedVocalMode && i < 6) tunerStringRects[static_cast<size_t>(i)] = cr.toNearestInt();
+        const bool isT = (i == nearestIdx);
+        const bool hov = (!cachedVocalMode && hoveredStageString == i);
+        g.setColour(isT ? (inTune ? theme.sageWash : theme.vermilionWash) : (hov ? theme.recessed : theme.panel));
+        g.fillRoundedRectangle(cr, 3.0f);
+        g.setColour(isT ? (inTune ? theme.sage : theme.vermilion) : (hov ? theme.ink : theme.hairline));
+        g.drawRoundedRectangle(cr, 3.0f, 1.0f);
+        g.setColour(isT ? (inTune ? theme.sage : theme.vermilion) : (hov ? theme.ink : theme.inkMuted));
+        g.setFont(teMono(7.8f, isT || hov));
+        g.drawText(cachedVocalMode ? juce::String(kVocalOctNames[i])
+                                   : midiToNoteName(cachedOpenMidi[static_cast<size_t>(i)]),
+                   cr.toNearestInt(), juce::Justification::centred);
+    }
 }
 
 void FretMIDIEditor::drawLearnGuitarWizard(juce::Graphics& g, juce::Rectangle<int> area) {
@@ -3825,24 +4323,22 @@ void FretMIDIEditor::drawLearnGuitarWizard(juce::Graphics& g, juce::Rectangle<in
     const bool capturing = (cachedLearn.state == fretmidi::GuitarFingerprintWizard::State::Capturing);
     const bool cooldown  = (cachedLearn.state == fretmidi::GuitarFingerprintWizard::State::NextCooldown);
 
-    auto frame = area.toFloat();
-    g.setColour(theme.panel);
-    g.fillRect(frame);
+    juce::Graphics::ScopedSaveState ss(g);
+    g.reduceClipRegion(area);
 
-    g.setColour(theme.ink);
-    g.setFont(teMono(9.2f, true));
-    g.drawText("CALIBRATE PICKUP", area.getX() + 14, area.getY() + 8, 130, 15, juce::Justification::centredLeft);
+    g.setColour(theme.vermilion);
+    g.setFont(teMono(8.0f, true));
+    g.drawText("CALIBRATE PICKUP", area.getX() + 14, area.getY() + 6, 120, 14, juce::Justification::centredLeft);
 
     g.setColour(theme.inkMuted);
-    g.setFont(teMono(8.0f, false));
-    g.drawText("5S PICKUP PROFILE / MIDI MUTED", area.getX() + 144, area.getY() + 9, 240, 14,
+    g.setFont(teMono(7.5f, false));
+    g.drawText("5S PROFILE  |  MIDI MUTED", area.getX() + 136, area.getY() + 6, 180, 14,
                juce::Justification::centredLeft);
 
-    static constexpr const char* kStrNames[6] = {"E2", "A2", "D3", "G3", "B3", "E4"};
-    const int gap = 8;
+    const int gap = 6;
     const int cardW = (area.getWidth() - 28 - 5 * gap) / 6;
-    const int cardY = area.getY() + 34;
-    const int cardH = 74;
+    const int cardY = area.getY() + 26;
+    const int cardH = 60;
 
     for (int s = 0; s < 6; ++s) {
         const bool done  = ((cachedLearn.capturedMask & (1 << s)) != 0);
@@ -3850,56 +4346,55 @@ void FretMIDIEditor::drawLearnGuitarWizard(juce::Graphics& g, juce::Rectangle<in
         auto cr = juce::Rectangle<float>(static_cast<float>(area.getX() + 14 + s * (cardW + gap)),
                                          static_cast<float>(cardY),
                                          static_cast<float>(cardW), static_cast<float>(cardH));
-        g.setColour(done ? theme.sageWash : (isCur ? theme.bay : theme.panel));
-        g.fillRect(cr);
-        g.setColour(done ? theme.sage : (isCur ? theme.ink : theme.grid));
-        g.drawRect(cr, isCur ? 1.3f : 1.0f);
+        g.setColour(done ? theme.sageWash : (isCur ? theme.vermilionWash : theme.panel));
+        g.fillRoundedRectangle(cr, 3.5f);
+        g.setColour(done ? theme.sage : (isCur ? theme.vermilion : theme.hairline));
+        g.drawRoundedRectangle(cr, 3.5f, isCur ? 1.25f : 1.0f);
 
         g.setColour(done ? theme.sage : (isCur ? theme.ink : theme.inkMuted));
-        g.setFont(teSans(18.0f, true));
-        g.drawText(kStrNames[s], cr.toNearestInt().withHeight(36).translated(0, 8), juce::Justification::centred);
+        g.setFont(teSans(15.0f, true));
+        g.drawText(midiToNoteName(cachedOpenMidi[static_cast<size_t>(s)]),
+                   cr.toNearestInt().withHeight(30).translated(0, 6), juce::Justification::centred);
 
-        auto bar = juce::Rectangle<float>(cr.getX() + 8.0f, cr.getBottom() - 16.0f, cr.getWidth() - 16.0f, 6.0f);
+        auto bar = juce::Rectangle<float>(cr.getX() + 7.0f, cr.getBottom() - 13.0f, cr.getWidth() - 14.0f, 4.0f);
         if (done) {
             g.setColour(theme.sage);
-            g.setFont(teMono(8.0f, true));
-            g.drawText("DONE", cr.toNearestInt().withTrimmedTop(46), juce::Justification::centred);
+            g.setFont(teMono(7.3f, true));
+            g.drawText("DONE", cr.toNearestInt().withTrimmedTop(38), juce::Justification::centred);
         } else if (isCur) {
             g.setColour(theme.grid);
-            g.fillRect(bar);
+            g.fillRoundedRectangle(bar, 2.0f);
             if (capturing && cachedLearn.progress > 0.0f) {
                 const float frac = std::clamp(cachedLearn.progress, 0.0f, 1.0f);
-                g.setColour(theme.sage);
-                g.fillRect(bar.withWidth(bar.getWidth() * frac));
+                g.setColour(theme.vermilion);
+                g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * frac), 2.0f);
             }
         } else {
-            g.setColour(theme.inkMuted.withAlpha(0.5f));
-            g.setFont(teMono(7.8f, false));
-            g.drawText("WAIT", cr.toNearestInt().withTrimmedTop(46), juce::Justification::centred);
+            g.setColour(theme.inkMuted.withAlpha(0.6f));
+            g.setFont(teMono(7.1f, false));
+            g.drawText("WAIT", cr.toNearestInt().withTrimmedTop(38), juce::Justification::centred);
         }
     }
 
-    juce::String prompt = cooldown
-        ? "let the string quiet slightly, then pluck the next string..."
+    const juce::String curStrNote = midiToNoteName(cachedOpenMidi[static_cast<size_t>(curStr)]);
+    const juce::String prompt = cooldown
+        ? "Let string quiet slightly, then pluck next string..."
         : (capturing
-               ? ("hold open " + juce::String(kStrNames[curStr]) + " ringing cleanly...")
-               : ("step " + juce::String(curStr + 1) + " of 6: pluck open " + juce::String(kStrNames[curStr]) + " once"));
+               ? ("Hold open " + curStrNote + " ringing cleanly...")
+               : ("Step " + juce::String(curStr + 1) + " of 6: pluck open " + curStrNote + " once"));
 
     g.setColour(theme.ink);
-    g.setFont(teMedium(11.5f));
-    g.drawText(prompt, area.getX() + 14, area.getBottom() - 44, area.getWidth() - 120, 18,
+    g.setFont(teMedium(10.5f));
+    g.drawText(prompt, area.getX() + 14, area.getBottom() - 43, area.getWidth() - 28, 16,
                juce::Justification::centredLeft);
 
     const juce::String sub = cachedLearn.hasDetectedPitch
-        ? ("HEARING " + midiToNoteName(cachedLearn.detectedMidi))
-        : "SAVED AUTOMATICALLY ACROSS SESSIONS";
+        ? ("hearing " + midiToNoteName(cachedLearn.detectedMidi))
+        : "saved automatically across sessions";
     g.setColour(theme.inkMuted);
-    g.setFont(teMono(8.0f, false));
-    g.drawText(sub, area.getX() + 14, area.getBottom() - 24, area.getWidth() - 120, 14,
+    g.setFont(teMono(7.4f, false));
+    g.drawText(sub, area.getX() + 14, area.getBottom() - 24, area.getWidth() - 28, 13,
                juce::Justification::centredLeft);
-
-    g.setColour(theme.hairline);
-    g.drawRect(frame.reduced(0.5f), 1.1f);
 }
 
 void FretMIDIEditor::drawCalibrationBanner(juce::Graphics& g, juce::Rectangle<int> area) {
@@ -3907,25 +4402,25 @@ void FretMIDIEditor::drawCalibrationBanner(juce::Graphics& g, juce::Rectangle<in
     const juce::Colour col = phaseA ? theme.sage : theme.vermilion;
     auto r = area.toFloat();
     g.setColour(theme.panel);
-    g.fillRect(r);
+    g.fillRoundedRectangle(r, 3.5f);
     g.setColour(col);
-    g.drawRect(r, 1.0f);
+    g.drawRoundedRectangle(r, 3.5f, 1.0f);
 
-    g.setFont(teMono(8.2f, true));
+    g.setFont(teMono(7.6f, true));
     g.drawText(phaseA ? "LEVELS 1/2: HANDS OFF STRINGS"
                       : "LEVELS 2/2: PLAY A FIRM CHORD & SOFT NOTE",
-               area.getX() + 8, area.getY() + 3, area.getWidth() - 72, 13, juce::Justification::centredLeft);
+               area.getX() + 8, area.getY() + 3, area.getWidth() - 68, 12, juce::Justification::centredLeft);
     g.setColour(theme.ink);
     g.drawText(juce::String::formatted("%.1f dB", cachedCal.liveRawDb),
-               area.getRight() - 62, area.getY() + 3, 54, 13, juce::Justification::centredRight);
+               area.getRight() - 58, area.getY() + 3, 50, 12, juce::Justification::centredRight);
 
-    auto bar = juce::Rectangle<float>(r.getX() + 8.0f, r.getBottom() - 10.0f, r.getWidth() - 16.0f, 5.0f);
+    auto bar = juce::Rectangle<float>(r.getX() + 8.0f, r.getBottom() - 9.0f, r.getWidth() - 16.0f, 4.0f);
     g.setColour(theme.grid);
-    g.fillRect(bar);
+    g.fillRoundedRectangle(bar, 2.0f);
     const float prog = std::clamp(cachedCal.totalProgress, 0.0f, 1.0f);
     if (prog > 0.0f) {
         g.setColour(col);
-        g.fillRect(bar.withWidth(bar.getWidth() * prog));
+        g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * prog), 2.0f);
     }
 }
 
@@ -3934,223 +4429,375 @@ void FretMIDIEditor::drawSettingsBackdrop(juce::Graphics& g, juce::Rectangle<int
     const int y1 = area.getBottom();
 
     g.setColour(theme.grid);
-    g.drawVerticalLine(280, static_cast<float>(y0), static_cast<float>(y1));
-    g.drawVerticalLine(552, static_cast<float>(y0), static_cast<float>(y1));
+    g.drawVerticalLine(231, static_cast<float>(lowerTopY), static_cast<float>(getHeight()));
+    g.drawVerticalLine(457, static_cast<float>(lowerTopY), static_cast<float>(getHeight()));
 
     auto drawHeading = [&](int x, int y, int w, const char* txt) {
         g.setColour(theme.inkMuted);
-        g.setFont(teMono(8.2f, true));
-        g.drawText(txt, x, y, w, 13, juce::Justification::centredLeft);
+        g.setFont(teMono(7.6f, true));
+        g.drawText(txt, x, y, w, 12, juce::Justification::centredLeft);
     };
 
-    // Col 1 (x = 24..266)
-    drawHeading(24, y0,       120, "INPUT PROFILE");
-    drawHeading(24, y0 + 44,  120, "SENSITIVITY");
+    // Col 1 (x = 14..222, w = 208)
+    drawHeading(14, y0,       120, "INPUT PROFILE");
+    drawHeading(14, y0 + 39,  120, "SENSITIVITY");
     const int sensPct = static_cast<int>(std::lround(*apvts.getRawParameterValue("sensitivity") * 100.0f));
     g.setColour(theme.ink);
-    g.setFont(teMono(8.4f, false));
-    g.drawText(juce::String(sensPct) + "%", 210, y0 + 44, 56, 13, juce::Justification::centredRight);
+    g.setFont(teMono(7.8f, true));
+    g.drawText(juce::String(sensPct) + "%", 174, y0 + 39, 48, 12, juce::Justification::centredRight);
 
-    drawHeading(24, y0 + 86,  140, "ACOUSTIC SAFETY");
-    drawHeading(24, y0 + 130, 140, "ENGINE LATENCY");
-    drawHeading(24, y0 + 174, 140, "OCTAVE TRANSPOSE");
-    drawHeading(24, y0 + 218, 140, "VELOCITY CURVE");
+    drawHeading(14, y0 + 76,  140, "ACOUSTIC SAFETY");
+    drawHeading(14, y0 + 115, 140, "ENGINE LATENCY");
+    drawHeading(14, y0 + 154, 140, "OCTAVE TRANSPOSE");
+    drawHeading(14, y0 + 193, 140, "VELOCITY CURVE");
 
-    // Col 2 (x = 294..538)
-    drawHeading(294, y0,       116, "PLAY MODE");
-    drawHeading(418, y0,       116, "LOWEST NOTE");
-    drawHeading(294, y0 + 50,  116, "NECK SPLIT");
-    drawHeading(418, y0 + 50,  116, "BEND STYLE");
-    drawHeading(294, y0 + 100, 116, "BEND RANGE");
-    drawHeading(418, y0 + 100, 116, "PITCH STABILITY");
-    drawHeading(294, y0 + 150, 116, "SCALE LOCK");
-    drawHeading(418, y0 + 150, 116, "SCALE KEY");
-    drawHeading(294, y0 + 200, 116, "MPE PRESSURE");
-    drawHeading(418, y0 + 200, 116, "SUB-BASS");
+    // Col 2 (x = 240..448, two 101px columns at 240 and 347)
+    drawHeading(240, y0,       100, "PLAY MODE");
+    drawHeading(347, y0,       100, "TUNING");
+    drawHeading(240, y0 + 45,  100, "NECK SPLIT");
+    drawHeading(347, y0 + 45,  100, "BEND STYLE");
+    drawHeading(240, y0 + 90,  100, "BEND RANGE");
+    drawHeading(347, y0 + 90,  100, "STABILITY");
+    drawHeading(240, y0 + 135, 100, "SCALE LOCK");
+    drawHeading(347, y0 + 135, 100, "SCALE KEY");
+    drawHeading(240, y0 + 180, 100, "MPE PRESSURE");
+    drawHeading(347, y0 + 180, 100, "SUB-BASS");
 
-    // Col 3 (x = 566..816)
+    // Col 3 (x = 466..666, w = 200)
     if (fretmidi::standalone::isAvailable()) {
-        drawHeading(566, y0, 78, "MIDI CH");
-        drawHeading(650, y0, 76, "INPUT CH");
+        drawHeading(466, y0, 58, "MIDI CH");
+        drawHeading(530, y0, 62, "IN CH");
+        drawHeading(598, y0, 66, "DEVICE");
     } else {
-        drawHeading(566, y0, 116, "MIDI CHANNEL");
-        drawHeading(690, y0, 126, "INPUT CHANNEL");
+        drawHeading(466, y0, 96, "MIDI CHANNEL");
+        drawHeading(569, y0, 96, "INPUT CH");
     }
-    drawHeading(566, y0 + 56,  180, "MPE & EXPRESSION");
-    drawHeading(566, y0 + 144, 180, "VIRTUAL HEX STRING MATRIX");
+    drawHeading(466, y0 + 46,  180, "MPE & EXPRESSION");
+    drawHeading(466, y0 + 118, 180, "HEX STRING MATRIX");
 
     const bool mpeLive = proc.isVirtualMidiActive();
-    const juce::String status = (mpeLive ? "COREMIDI MPE OUT" : "VST3 MIDI")
-                              + juce::String::formatted("  |  %.0f%% CPU", cachedCpu);
+    const juce::String status = (mpeLive ? "coremidi mpe out" : "vst3 midi")
+                              + juce::String::formatted("  |  %.0f%% cpu", cachedCpu);
     g.setColour(theme.inkMuted);
-    g.setFont(teMono(8.0f, false));
-    g.drawText(status, 566, y1 - 14, 250, 13, juce::Justification::centredLeft);
+    g.setFont(teMono(7.5f, false));
+    g.drawText(status, 466, y1 - 12, 200, 12, juce::Justification::centredLeft);
+}
+
+void FretMIDIEditor::randomizeSoundscape() {
+    auto& rng = juce::Random::getSystemRandom();
+    auto rr = [&rng](float lo, float hi) -> float {
+        const float v = lo + rng.nextFloat() * (hi - lo);
+        return std::round(v * 100.0f) * 0.01f;
+    };
+    auto setPlain = [this](const char* id, float plainVal) {
+        if (auto* p = apvts.getParameter(id)) {
+            p->setValueNotifyingHost(p->convertTo0to1(plainVal));
+        }
+    };
+
+    // 1. Stack 1 to 3 distinct studio voices (guaranteed different timbre from previous click)
+    std::array<int, 5> order{{0, 1, 2, 3, 4}};
+    for (int i = 4; i > 0; --i) {
+        const int j = rng.nextInt(i + 1);
+        std::swap(order[static_cast<size_t>(i)], order[static_cast<size_t>(j)]);
+    }
+    const float rCnt = rng.nextFloat();
+    const int layerCount = (rCnt < 0.34f) ? 1 : ((rCnt < 0.84f) ? 2 : 3);
+    uint32_t nextMask = 0u;
+    for (int k = 0; k < layerCount; ++k) {
+        nextMask |= (1u << static_cast<unsigned>(order[static_cast<size_t>(k)]));
+    }
+    if (nextMask == cachedSynthMask) {
+        if (layerCount == 1) {
+            nextMask = (1u << static_cast<unsigned>(order[1]));
+        } else {
+            nextMask = (nextMask ^ (1u << static_cast<unsigned>(order[static_cast<size_t>(layerCount)])))
+                     | (1u << static_cast<unsigned>(order[0]));
+        }
+    }
+    for (int i = 0; i < 5; ++i) {
+        const bool on = (nextMask & (1u << static_cast<unsigned>(i))) != 0u;
+        setPlain(kSynthParamIds[i], on ? 1.0f : 0.0f);
+    }
+
+    // 2. Musical pitch quantize (mostly off or soft magnetic pull, occasional lock)
+    const float qr = rng.nextFloat();
+    const int nextQuant = (qr < 0.46f) ? 0 : ((qr < 0.86f) ? 1 : 2);
+    setPlain("pitchQuantize", static_cast<float>(nextQuant));
+
+    // 3. Balanced, playable effects + rhythmic stereo splicer
+    float warp    = (rng.nextFloat() < 0.78f) ? rr(0.18f, 0.82f) : 0.0f;
+    float filter  = (rng.nextFloat() < 0.82f) ? rr(0.36f, 0.90f) : 1.0f;
+    float shimmer = (rng.nextFloat() < 0.68f) ? rr(0.12f, 0.74f) : 0.0f;
+    float drive   = (rng.nextFloat() < 0.72f) ? rr(0.12f, 0.66f) : 0.0f;
+    float delay   = (rng.nextFloat() < 0.70f) ? rr(0.14f, 0.60f) : 0.0f;
+    float reverb  = (rng.nextFloat() < 0.86f) ? rr(0.22f, 0.82f) : 0.0f;
+    float splicer = (rng.nextFloat() < 0.42f) ? rr(0.62f, 0.94f) : 0.0f;
+    const int spMode = rng.nextInt(5);
+    float swell   = (splicer <= 0.0f && rng.nextFloat() < 0.36f) ? rr(0.24f, 0.68f) : 0.0f;
+    float glide   = (rng.nextFloat() < 0.28f) ? rr(0.20f, 0.58f) : 0.0f;
+
+    const int activeFx = (warp > 0.0f ? 1 : 0) + (filter < 0.99f ? 1 : 0)
+                       + (shimmer > 0.0f ? 1 : 0) + (drive > 0.0f ? 1 : 0)
+                       + (delay > 0.0f ? 1 : 0) + (reverb > 0.0f ? 1 : 0)
+                       + (splicer > 0.0f ? 1 : 0);
+    if (activeFx < 2) {
+        warp   = rr(0.32f, 0.64f);
+        reverb = rr(0.38f, 0.68f);
+    }
+
+    setPlain("synthMix",          rr(0.90f, 1.00f));
+    setPlain("synthWarp",         warp);
+    setPlain("synthWarpRate",     rr(0.20f, 0.78f));
+    setPlain("synthTone",         filter);
+    setPlain("synthRes",          rr(0.10f, 0.44f));
+    setPlain("synthShimmer",      shimmer);
+    setPlain("synthShimmerColor", rr(0.25f, 0.85f));
+    setPlain("synthDrive",        drive);
+    setPlain("synthDriveBias",    rr(0.20f, 0.72f));
+    setPlain("synthDelay",        delay);
+    setPlain("synthDelayTime",    rr(0.20f, 0.82f));
+    setPlain("synthSpace",        reverb);
+    setPlain("synthReverbTone",   rr(0.30f, 0.80f));
+    setPlain("synthSplicer",      splicer);
+    setPlain("synthSplicerMode",  static_cast<float>(spMode));
+    setPlain("synthSwell",        swell);
+    setPlain("synthGlide",        glide);
+
+    // 4. Consonant in-key harmonizer voicing (preserves current key so live playing stays in tune)
+    struct HarmChoice { int mode; uint16_t mask; };
+    static constexpr HarmChoice kVocalPool[6] = {
+        {0, 0u}, {9, 0u}, {10, 0u}, {3, 0u}, {7, 0u}, {5, 0u}
+    };
+    static constexpr HarmChoice kGuitarPool[11] = {
+        {0, 0u}, {0, 0u}, {1, 0u}, {2, 0u}, {3, 0u}, {4, 0u}, {5, 0u}, {6, 0u}, {7, 0u},
+        {8, fretmidi::MidiHarmonizer::IntervalSubOct},
+        {8, static_cast<uint16_t>(fretmidi::MidiHarmonizer::IntervalSubOct | fretmidi::MidiHarmonizer::IntervalOctUp)}
+    };
+    const HarmChoice hc = cachedVocalMode
+        ? kVocalPool[static_cast<size_t>(rng.nextInt(6))]
+        : kGuitarPool[static_cast<size_t>(rng.nextInt(11))];
+    const uint16_t effMask = (hc.mode == 8)
+        ? hc.mask
+        : fretmidi::MidiHarmonizer::presetToIntervals(static_cast<fretmidi::MidiHarmonizer::Mode>(hc.mode));
+
+    setPlain("harmMode",      static_cast<float>(hc.mode));
+    setPlain("harmIntervals", static_cast<float>(effMask));
+    setPlain("harmSnap",      1.0f);
+    setPlain("harmMix",       rr(0.52f, 0.84f));
+
+    cachedSynthMask     = nextMask;
+    cachedQuantizeIdx   = nextQuant;
+    cachedHarmMode      = hc.mode;
+    cachedHarmIntervals = effMask;
+    cachedHarmSnap      = true;
+    presetBaselineMask  = nextMask;
+    presetBaselineHarm  = hc.mode;
+    isRandomPatch       = true;
+    activeUserPresetIdx = -1;
+    proc.clearActiveUserPresetIndex();
+    presetDirty         = false;
+    presetBar.setActiveUserIndex(-1);
+    presetBar.setDirty(false);
+    presetBar.setOverrideLabel("Random");
+
+    updateVoiceAndHarmStyles();
+    updateEffectsStyles();
+    repaint();
 }
 
 // ============================================================================
-// Responsive Layout (Zero Overlaps, Clean Symmetric TE Hardware Grid)
+// Layout -- Compact Pocket Monolith (680 x 404 Base)
 // ============================================================================
 void FretMIDIEditor::resized() {
-    // Header (y = 0..48): Felt.  [guitar|vocal]  [presetBar]  [rec][save]  [theme][setup]
-    inputGuitarButton.setBounds(96, 11, 61, 26);
-    inputVocalButton.setBounds(156, 11, 61, 26);
-    presetBar.setBounds(232, 10, 336, 28);
-    recButton.setBounds(574, 10, 28, 28);
-    saveMidiButton.setBounds(606, 10, 28, 28);
-    themeButton.setBounds(722, 12, 24, 24);
-    settingsButton.setBounds(752, 10, 64, 28);
+    // Band 1: Header (y = 0..38)
+    inputGuitarButton.setBounds(68, 8, 46, 22);
+    inputVocalButton.setBounds(114, 8, 44, 22);
+    presetBar.setBounds(215, 8, 204, 22);
+    randomButton.setBounds(423, 8, 42, 22);
+    settingsButton.setBounds(590, 8, 48, 22);
+    themeButton.setBounds(644, 8, 22, 22);
 
-    // Upper Hero Stage: Left Encoder Bay, Draggable Gate/Sweet-Spot Meter, Center Screen, Right Encoder Bay
-    inputDial.setBounds(25, 92, 72, 72);
-    audioSetupButton.setBounds(24, 186, 74, 22);
+    // Band 2: Split Stage | Wave + Input (y = 38..176)
+    stageGlassRect   = juce::Rectangle<int>(0, 38, kEditorWidth, 138);
+    heroCanvasRect   = juce::Rectangle<int>(0, 38, 456, 138);
+    voicesCanvasRect = juce::Rectangle<int>(456, 38, 224, 65);
+    sweetMeterRect   = juce::Rectangle<int>(456, 103, 224, 73);
 
-    sweetMeterRect = juce::Rectangle<int>(108, 62, 62, 182);
-    heroCanvasRect = juce::Rectangle<int>(178, 62, 464, 168);
+    int stageRx = heroCanvasRect.getRight() - 12;
+    recButton.setBounds(stageRx - 42, 42, 42, 18);
+    stageRx -= 46;
+    if (saveMidiButton.isVisible()) {
+        saveMidiButton.setBounds(stageRx - 38, 42, 38, 18);
+        stageRx -= 42;
+    }
+    detectedKeyButton.setBounds(stageRx - 78, 42, 78, 18);
 
-    // Auto-detected key link top-left beside PITCH / VOCAL PITCH stamp (ZERO collision!)
-    detectedKeyButton.setBounds(heroCanvasRect.getX() + 96, heroCanvasRect.getY() + 3, 62, 16);
+    learnSkipButton.setBounds(heroCanvasRect.getRight() - 96, 42, 40, 18);
+    learnResetButton.setBounds(heroCanvasRect.getRight() - 52, 42, 40, 18);
+    audioSetupButton.setBounds(kEditorWidth - 58, sweetMeterRect.getY() + 44, 44, 17);
 
-    // Learn Guitar inline wizard buttons inside bottom-right of hero canvas
-    learnSkipButton.setBounds(heroCanvasRect.getRight() - 102, heroCanvasRect.getBottom() - 32, 42, 20);
-    learnResetButton.setBounds(heroCanvasRect.getRight() - 54, heroCanvasRect.getBottom() - 32, 44, 20);
-
-    // Optional Flush Architectural Piano Keyboard (C2-E6)
-    int canvasBottom = heroCanvasRect.getBottom();
+    int cursorY = stageGlassRect.getBottom();
     if (showPiano) {
-        pianoRect = juce::Rectangle<int>(heroCanvasRect.getX(), heroCanvasRect.getBottom() - 1,
-                                         heroCanvasRect.getWidth(), 39);
-        canvasBottom = pianoRect.getBottom();
+        pianoRect = juce::Rectangle<int>(0, cursorY, kEditorWidth, 34);
+        cursorY = pianoRect.getBottom();
     } else {
         pianoRect = {};
     }
 
-    // Inline Utility Strip directly below Hero Screen: `fret`  `keys`  `calibrate`  `tuner` (equal visual gaps!)
-    const int microY = canvasBottom + 4;
-    fretToggleButton.setBounds(heroCanvasRect.getX(),       microY, 28, 18);
-    keysToggleButton.setBounds(heroCanvasRect.getX() + 38,  microY, 32, 18);
-    learnLinkButton.setBounds(heroCanvasRect.getX() + 80,   microY, 58, 18);
-    tunerButton.setBounds(heroCanvasRect.getX() + 144,      microY, 44, 18);
+    // Utility & Status Strip (height = 24)
+    utilityStripRect = juce::Rectangle<int>(0, cursorY, kEditorWidth, 24);
+    const int utilY = cursorY + 3;
+    fretToggleButton.setBounds(370,       utilY, 34, 18);
+    keysToggleButton.setBounds(406,       utilY, 34, 18);
+    learnLinkButton.setBounds(442,        utilY, 32, 18);
+    tunerButton.setBounds(476,            utilY, 40, 18);
+    holdButton.setBounds(518,             utilY, 48, 18);
+    frontSpeakerSafeButton.setBounds(569, utilY, 44, 18);
+    frontSilenceButton.setBounds(616,     utilY, 50, 18);
 
-    // Right Machined Encoder Bay: `MIX` + `HARM` dials + `synth / blend / hold` + `speaker-safe / silence`
-    mixDial.setBounds(658, 92, 72, 72);
-    harmDial.setBounds(742, 92, 72, 72);
-    monitorSynthButton.setBounds(660, 174, 40, 18);
-    monitorBlendButton.setBounds(710, 174, 40, 18);
-    holdButton.setBounds(760, 174, 46, 18);
-    frontSpeakerSafeButton.setBounds(664, 198, 82, 19);
-    frontSilenceButton.setBounds(758, 198, 52, 19);
-
-    int cursorY = microY + 28;  // 262 in default clean view
-
+    cursorY = utilityStripRect.getBottom();
     if (showFretboard) {
-        fretboardRect = juce::Rectangle<int>(24, cursorY + 22, getWidth() - 48, 98);
-        cursorY = fretboardRect.getBottom() + 12;
+        fretboardRect = juce::Rectangle<int>(0, cursorY, kEditorWidth, 96);
+        cursorY = fretboardRect.getBottom();
     } else {
         fretboardRect = {};
     }
 
     lowerDividerY = cursorY;
-    lowerTopY     = lowerDividerY + 11;
+    lowerTopY     = cursorY;
 
     if (!showSettings) {
-        const int vWidths[5] = {46, 52, 50, 48, 46};
-        int vx = 414;
-        for (int i = 4; i >= 0; --i) {
-            vx -= vWidths[i];
-            voiceToggles[static_cast<size_t>(i)].setBounds(vx, lowerTopY - 2, vWidths[i], 20);
-            vx -= 6;
+        // Row 3A: Symmetrical 50% / 50% VOICES (0..340) | HARMONIZER (340..680), height = 98
+        voicesCardRect = juce::Rectangle<int>(0,   lowerTopY, 340, 98);
+        harmCardRect   = juce::Rectangle<int>(340, lowerTopY, 340, 98);
+
+        for (int i = 0; i < 5; ++i) {
+            voiceToggles[static_cast<size_t>(i)].setBounds(14 + i * 63, lowerTopY + 25, 60, 21);
+        }
+        quantCells[0].setBounds(76,       lowerTopY + 51, 83, 19);
+        quantCells[1].setBounds(76 + 83,  lowerTopY + 51, 84, 19);
+        quantCells[2].setBounds(76 + 167, lowerTopY + 51, 83, 19);
+
+        for (int o = 0; o < 5; ++o) {
+            frontOctaveCells[static_cast<size_t>(o)].setBounds(76 + o * 50, lowerTopY + 73, 50, 19);
         }
 
-        // Compact sleek lower section (~86px tighter!)
-        voicesCanvasRect = juce::Rectangle<int>(24, lowerTopY + 21, 390, 108);
+        const int hx = harmCardRect.getX() + 14; // 354..666 (width = 312)
+        harmModeBox.setBounds(hx,        lowerTopY + 25, 104, 21);
+        harmKeyBox.setBounds(hx + 108,   lowerTopY + 25, 48,  21);
+        harmScaleBox.setBounds(hx + 160, lowerTopY + 25, 94,  21);
+        harmSnapButton.setBounds(hx + 258, lowerTopY + 25, 54, 21);
 
-        const int harmTop = voicesCanvasRect.getBottom() + 10;
-        harmModeBox.setBounds(102, harmTop, 114, 21);
-        harmKeyBox.setBounds(222, harmTop, 50, 21);
-        harmScaleBox.setBounds(278, harmTop, 84, 21);
-        harmSnapButton.setBounds(368, harmTop, 46, 21);
-
-        const int cellY = harmTop + 26;
-        const int cellH = 30;
-        const int totalW = 390;
+        static constexpr int kColOffsets[5] = {0, 62, 125, 187, 250};
+        static constexpr int kColWidths[5]  = {62, 63, 62, 63, 62};
         for (int i = 0; i < 10; ++i) {
-            const int x0 = 24 + (i * totalW) / 10;
-            const int x1 = 24 + ((i + 1) * totalW) / 10;
-            harmIntervalCells[static_cast<size_t>(i)].setBounds(x0, cellY, (x1 - x0) + (i < 9 ? 1 : 0), cellH);
+            const int col = i % 5;
+            const int row = i / 5;
+            harmIntervalCells[static_cast<size_t>(i)].setBounds(hx + kColOffsets[col],
+                                                                lowerTopY + 52 + row * 20,
+                                                                kColWidths[col], 20);
         }
 
-        // 2x3 Compact TE Landscape Micro-Instrument FX Screens (114x78 sleek OLED proportion!)
-        const int padX[3] = {446, 574, 702};
-        const int padY[2] = {lowerTopY, lowerTopY + 102};
-        const int padW = 114;
-        const int padH = 94;
+        // Row 3B: Symmetrical 50% / 50% LEVELS (0..340) | PLAY (340..680), height = 110
+        const int lvlTop = voicesCardRect.getBottom();
+        levelsCardRect = juce::Rectangle<int>(0,   lvlTop, 340, 110);
+        playCardRect   = juce::Rectangle<int>(340, lvlTop, 340, 110);
 
-        warpPad.setBounds(padX[0], padY[0], padW, padH);
-        filterPad.setBounds(padX[1], padY[0], padW, padH);
-        shimmerPad.setBounds(padX[2], padY[0], padW, padH);
+        const int lvlRow0 = lvlTop + 23;
+        const int rowStep = 21;
+        inputDial.setBounds(76,       lvlRow0 + 0 * rowStep, 250, 18);
+        dryToggleButton.setBounds(14, lvlRow0 + 1 * rowStep, 58,  18);
+        dryDial.setBounds(76,         lvlRow0 + 1 * rowStep, 250, 18);
+        mixDial.setBounds(76,         lvlRow0 + 2 * rowStep, 250, 18);
+        harmDial.setBounds(76,        lvlRow0 + 3 * rowStep, 250, 18);
 
-        drivePad.setBounds(padX[0], padY[1], padW, padH);
-        delayPad.setBounds(padX[1], padY[1], padW, padH);
-        reverbPad.setBounds(padX[2], padY[1], padW, padH);
+        playModeCells[0].setBounds(416,       lvlRow0 + 0 * rowStep, 83,  18);
+        playModeCells[1].setBounds(416 + 83,  lvlRow0 + 0 * rowStep, 84,  18);
+        playModeCells[2].setBounds(416 + 167, lvlRow0 + 0 * rowStep, 83,  18);
+        swellToggleButton.setBounds(354,      lvlRow0 + 1 * rowStep, 58,  18);
+        swellSlider.setBounds(416,            lvlRow0 + 1 * rowStep, 250, 18);
+        glideToggleButton.setBounds(354,      lvlRow0 + 2 * rowStep, 58,  18);
+        glideSlider.setBounds(416,            lvlRow0 + 2 * rowStep, 250, 18);
+        frontSensSlider.setBounds(416,        lvlRow0 + 3 * rowStep, 250, 18);
+
+        // Row 4: Symmetrical 50% / 50% EFFECTS Bank (height = 110, identical slider geometry!)
+        const int rackY = levelsCardRect.getBottom();
+        fxRackRect = juce::Rectangle<int>(0, rackY, kEditorWidth, 110);
+
+        const int row0Y = rackY + 23;
+        StudioRibbonFader* leftSliders[4]  = {&warpSlider, &filterSlider, &shimmerSlider, &driveSlider};
+        StudioRibbonFader* rightSliders[3] = {&delaySlider, &reverbSlider, &splicerSlider};
+
+        for (int r = 0; r < 4; ++r) {
+            const int ry = row0Y + r * rowStep;
+            fxToggleButtons[static_cast<size_t>(r)].setBounds(14, ry, 58, 18);
+            leftSliders[r]->setBounds(76, ry, 250, 18);
+        }
+        for (int r = 0; r < 3; ++r) {
+            const int ry = row0Y + r * rowStep;
+            fxToggleButtons[static_cast<size_t>(4 + r)].setBounds(354, ry, 58, 18);
+            rightSliders[r]->setBounds(416, ry, 250, 18);
+        }
+        const int pulseY = row0Y + 3 * rowStep;
+        for (int m = 0; m < 5; ++m) {
+            splicerPulseCells[static_cast<size_t>(m)].setBounds(416 + m * 50, pulseY, 50, 18);
+        }
     } else {
-        settingsAreaRect = juce::Rectangle<int>(24, lowerTopY, getWidth() - 48, 286);
+        settingsAreaRect = juce::Rectangle<int>(14, lowerTopY + 8, kEditorWidth - 28, 228);
         const int y0 = settingsAreaRect.getY();
 
-        auto placeJoinedBar = [](auto& arr, int count, int x, int y, int totalW, int h) {
+        auto placeJoinedSeg = [](auto& arr, int count, int x, int y, int totalW, int h) {
+            int curX = x;
             for (int i = 0; i < count; ++i) {
-                const int cx0 = x + (i * totalW) / count;
-                const int cx1 = x + ((i + 1) * totalW) / count;
-                arr[static_cast<size_t>(i)].setBounds(cx0, y, (cx1 - cx0) + (i < count - 1 ? 1 : 0), h);
+                const int nextX = x + ((i + 1) * totalW) / count;
+                arr[static_cast<size_t>(i)].setBounds(curX, y, nextX - curX, h);
+                curX = nextX;
             }
         };
 
-        // Col 1 (x = 24..266, w = 242) — includes minimalist `sensitivity` hairline slider!
-        placeJoinedBar(profileCells, 3, 24, y0 + 16, 242, 22);
-        sensitivitySlider.setBounds(24, y0 + 59, 242, 20);
-        speakerSafeButton.setBounds(24, y0 + 101, 242, 22);
-        liveModeButton.setBounds(24, y0 + 145, 122, 22);
-        studioModeButton.setBounds(145, y0 + 145, 121, 22);
-        placeJoinedBar(octaveCells, 5, 24, y0 + 189, 242, 22);
-        placeJoinedBar(velocityCells, 4, 24, y0 + 233, 242, 22);
+        // Col 1 (x = 14..222, w = 208)
+        placeJoinedSeg(profileCells, 3, 14, y0 + 14, 208, 20);
+        sensitivitySlider.setBounds(14, y0 + 53, 208, 18);
+        speakerSafeButton.setBounds(14, y0 + 90, 136, 20);
+        panicButton.setBounds(154, y0 + 90, 68, 20);
+        liveModeButton.setBounds(14, y0 + 129, 46, 20);
+        studioModeButton.setBounds(63, y0 + 129, 48, 20);
+        autoLevelsButton.setBounds(114, y0 + 129, 54, 20);
+        settingsLearnButton.setBounds(171, y0 + 129, 51, 20);
+        placeJoinedSeg(octaveCells, 5, 14, y0 + 168, 208, 20);
+        placeJoinedSeg(velocityCells, 4, 14, y0 + 207, 208, 20);
 
-        settingsLearnButton.setBounds(24,  y0 + 263, 84, 22);
-        autoLevelsButton.setBounds(112,    y0 + 263, 82, 22);
-        panicButton.setBounds(198,         y0 + 263, 68, 22);
+        // Col 2 (x = 240..448, two 101px columns at 240 and 347)
+        modeBox.setBounds(240, y0 + 14, 101, 20);
+        tuningBox.setBounds(347, y0 + 14, 101, 20);
+        splitZoneBox.setBounds(240, y0 + 59, 101, 20);
+        bendModeBox.setBounds(347, y0 + 59, 101, 20);
+        bendRangeBox.setBounds(240, y0 + 104, 101, 20);
+        deadzoneBox.setBounds(347, y0 + 104, 101, 20);
+        scaleTypeBox.setBounds(240, y0 + 149, 101, 20);
+        scaleRootBox.setBounds(347, y0 + 149, 101, 20);
+        pressureModeBox.setBounds(240, y0 + 194, 101, 20);
+        bassOctButton.setBounds(347, y0 + 194, 101, 20);
 
-        // Col 2
-        modeBox.setBounds(294, y0 + 16, 116, 24);
-        tuningBox.setBounds(418, y0 + 16, 116, 24);
-        splitZoneBox.setBounds(294, y0 + 66, 116, 24);
-        bendModeBox.setBounds(418, y0 + 66, 116, 24);
-        bendRangeBox.setBounds(294, y0 + 116, 116, 24);
-        deadzoneBox.setBounds(418, y0 + 116, 116, 24);
-        scaleTypeBox.setBounds(294, y0 + 166, 116, 24);
-        scaleRootBox.setBounds(418, y0 + 166, 116, 24);
-        pressureModeBox.setBounds(294, y0 + 216, 116, 24);
-        bassOctButton.setBounds(418, y0 + 216, 116, 24);
-
-        // Col 3
+        // Col 3 (x = 466..666, w = 200)
         if (fretmidi::standalone::isAvailable()) {
-            midiChannelBox.setBounds(566, y0 + 16, 78, 24);
-            inputChannelBox.setBounds(650, y0 + 16, 76, 24);
-            setupAudioDeviceButton.setBounds(732, y0 + 16, 84, 24);
+            midiChannelBox.setBounds(466, y0 + 14, 60, 20);
+            inputChannelBox.setBounds(530, y0 + 14, 64, 20);
+            setupAudioDeviceButton.setBounds(598, y0 + 14, 68, 20);
         } else {
-            midiChannelBox.setBounds(566, y0 + 16, 116, 24);
-            inputChannelBox.setBounds(690, y0 + 16, 126, 24);
-            setupAudioDeviceButton.setBounds(0, 0, 0, 0);
+            midiChannelBox.setBounds(466, y0 + 14, 97, 20);
+            inputChannelBox.setBounds(569, y0 + 14, 97, 20);
         }
-        timbreButton.setBounds(566, y0 + 73, 120, 22);
-        hexMpeButton.setBounds(692, y0 + 73, 120, 22);
-        virtualMpeButton.setBounds(566, y0 + 101, 160, 22);
+        timbreButton.setBounds(466, y0 + 61, 98, 18);
+        hexMpeButton.setBounds(568, y0 + 61, 98, 18);
+        virtualMpeButton.setBounds(466, y0 + 84, 98, 18);
+        bassPadSplitButton.setBounds(568, y0 + 83, 98, 20);
 
         for (int s = 0; s < 6; ++s) {
             const int col = s % 3;
             const int row = s / 3;
-            const int sx0 = 566 + (col * 250) / 3;
-            const int sx1 = 566 + ((col + 1) * 250) / 3;
-            stringModeCells[static_cast<size_t>(s)].setBounds(
-                sx0, y0 + 162 + row * 25, (sx1 - sx0) + (col < 2 ? 1 : 0), 26);
+            stringModeCells[static_cast<size_t>(s)].setBounds(466 + col * 68, y0 + 133 + row * 24, 64, 20);
         }
-        bassPadSplitButton.setBounds(566, y0 + 220, 120, 24);
     }
 }

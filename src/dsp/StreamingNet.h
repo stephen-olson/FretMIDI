@@ -859,7 +859,9 @@ public:
             const int m = CausalFrontend::MIDI_MIN + s;
             for (int k = 0; k < 6; ++k) {
                 const int lo = (k == 0) ? (kOpenMidi[k] - 4) : kOpenMidi[k];
-                reachMask[static_cast<size_t>(s)][static_cast<size_t>(k)] = (m >= lo && m <= kOpenMidi[k] + 24);
+                const bool ok = (m >= lo && m <= kOpenMidi[k] + 24);
+                reachMask[static_cast<size_t>(s)][static_cast<size_t>(k)] = ok;
+                strOutReachMask[static_cast<size_t>(s)][static_cast<size_t>(k)] = ok;
             }
         }
 
@@ -1082,6 +1084,18 @@ public:
 
     bool isLoaded() const { return loaded; }
     int getArchVersion() const { return archVersion; }
+
+    /** Update 24-fret output reachability mask for custom open/alternate tunings (bit-identical for standard tuning). */
+    void setOpenStrings(const int openMidi[6]) noexcept {
+        if (!openMidi) return;
+        for (int s = 0; s < F_SEMI; ++s) {
+            const int m = CausalFrontend::MIDI_MIN + s;
+            for (int k = 0; k < 6; ++k) {
+                const int lo = (k == 0) ? std::min(36, openMidi[0]) : openMidi[k];
+                strOutReachMask[static_cast<size_t>(s)][static_cast<size_t>(k)] = (m >= lo && m <= openMidi[k] + 24);
+            }
+        }
+    }
     int getInputChannels() const {
         if (archVersion >= 10) return CausalFrontend::N_CHANNELS_V7;
         if (archVersion >= 8) return CausalFrontend::N_CHANNELS_V6;
@@ -1387,7 +1401,7 @@ public:
                     float* dst = stringOut + static_cast<size_t>(s * 6);
                     float mx = -1e30f;
                     for (int k = 0; k < 6; ++k) {
-                        const bool ok = reachMask[static_cast<size_t>(s)][static_cast<size_t>(k)];
+                        const bool ok = strOutReachMask[static_cast<size_t>(s)][static_cast<size_t>(k)];
                         const float v = ok ? bufStrLogits[static_cast<size_t>(k * F_SEMI + s)] : -1e4f;
                         dst[k] = v;
                         if (v > mx) mx = v;
@@ -1395,7 +1409,7 @@ public:
                     if (applySigmoid) {
                         float sum = 0.0f;
                         for (int k = 0; k < 6; ++k) {
-                            const bool ok = reachMask[static_cast<size_t>(s)][static_cast<size_t>(k)];
+                            const bool ok = strOutReachMask[static_cast<size_t>(s)][static_cast<size_t>(k)];
 #if FRETMIDI_USE_NEON
                             const float e = ok ? exp1Neon(dst[k] - mx) : 0.0f;
 #else
@@ -1941,6 +1955,7 @@ private:
     std::array<std::array<float, F_SEMI>, 5> preFrameRing{};
     int pfRingPos{0};
     std::array<std::array<bool, 6>, F_SEMI> reachMask{};
+    std::array<std::array<bool, 6>, F_SEMI> strOutReachMask{};
 
     std::array<std::vector<float>, MAX_T_RINGS> tRing;
     std::array<int, MAX_T_RINGS> tRingLen{};

@@ -32,7 +32,7 @@ public:
     double getTailLengthSeconds() const override { return 0.0; }
 
     int getNumPrograms() override { return 8; }
-    int getCurrentProgram() override { return currentPresetIndex; }
+    int getCurrentProgram() override { return currentPresetIndex.load(std::memory_order_relaxed); }
     void setCurrentProgram(int index) override { applyPreset(index); }
     const juce::String getProgramName(int index) override;
     void changeProgramName(int, const juce::String&) override {}
@@ -42,6 +42,20 @@ public:
 
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts; }
     void applyPreset(int presetIndex);
+
+    struct UserPresetInfo {
+        juce::String code;      // "U1" .. "U8"
+        juce::String name;      // e.g. "Tape + Glass"
+        bool vocal{false};
+        juce::String xmlState;
+    };
+    const std::vector<UserPresetInfo>& getUserPresets() const { return userPresets; }
+    int saveCurrentAsUserPreset(int overwriteSlot = -1);
+    bool applyUserPreset(int userIdx);
+    void deleteUserPreset(int userIdx);
+    int getActiveUserPresetIndex() const { return activeUserPresetIndex.load(std::memory_order_relaxed); }
+    void clearActiveUserPresetIndex() { activeUserPresetIndex.store(-1, std::memory_order_relaxed); }
+
     bool isVocalMode() const {
         return params.inputMode != nullptr && params.inputMode->load(std::memory_order_relaxed) > 0.5f;
     }
@@ -104,8 +118,8 @@ public:
 
     void triggerPanic() { panicRequested.store(true, std::memory_order_release); }
 
-    // Lock-free Zero-Alloc Live MIDI Take Recorder + Standard .mid Exporter
-    static constexpr int kMaxRecordedEvents = 8192;
+    // Lock-free Zero-Alloc Live MIDI Take Recorder + Standard .mid Exporter (262,144 events = 12+ min full MPE!)
+    static constexpr int kMaxRecordedEvents = 262144;
     void startMidiRecording();
     void stopMidiRecording();
     bool isMidiRecording() const { return midiRecording.load(std::memory_order_acquire); }
@@ -142,6 +156,9 @@ private:
     void loadGuitarProfileFromDisk();
     void saveGuitarProfileToDisk(const fretmidi::GuitarProfile& p);
     static juce::File getGuitarProfileFile();
+    void loadUserPresetsFromDisk();
+    void saveUserPresetsToDisk();
+    static juce::File getUserPresetsFile();
 
     juce::AudioProcessorValueTreeState apvts;
     struct CachedParams {
@@ -150,6 +167,7 @@ private:
         std::atomic<float>* noiseGateDb{nullptr};
         std::atomic<float>* sensitivity{nullptr};
         std::atomic<float>* tuningRange{nullptr};
+        std::array<std::atomic<float>*, 6> openMidi{};
         std::atomic<float>* splitZone{nullptr};
         std::atomic<float>* inputProfile{nullptr};
         std::atomic<float>* bendMode{nullptr};
@@ -160,6 +178,7 @@ private:
         std::atomic<float>* emitPressure{nullptr};
         std::atomic<float>* virtualMpeOut{nullptr};
         std::atomic<float>* dryThru{nullptr};
+        std::atomic<float>* dryLevel{nullptr};
         std::atomic<float>* speakerSafe{nullptr};
         std::atomic<float>* previewSynthPatch{nullptr};
         std::array<std::atomic<float>*, 5> synthLayer{};
@@ -175,7 +194,15 @@ private:
         std::atomic<float>* synthWarpRate{nullptr};
         std::atomic<float>* synthDelay{nullptr};
         std::atomic<float>* synthDelayTime{nullptr};
+        std::atomic<float>* synthSplicer{nullptr};
+        std::atomic<float>* synthSplicerMode{nullptr};
+        std::atomic<float>* synthSwell{nullptr};
+        std::atomic<float>* synthGlide{nullptr};
+        std::atomic<float>* synthBpm{nullptr};
         std::atomic<float>* synthMix{nullptr};
+        std::atomic<float>* bassSplit{nullptr};
+        std::atomic<float>* padFreeze{nullptr};
+        std::atomic<float>* pitchQuantize{nullptr};
         std::atomic<float>* harmMode{nullptr};
         std::atomic<float>* harmKey{nullptr};
         std::atomic<float>* harmScale{nullptr};
@@ -203,7 +230,9 @@ private:
     fretmidi::MidiHarmonizer harmonizer;
     fretmidi::PreviewSynth previewSynth;
     fretmidi::SynthBleedCanceller bleedCanceller;
-    int currentPresetIndex{0};
+    std::atomic<int> currentPresetIndex{0};
+    std::atomic<int> activeUserPresetIndex{-1};
+    std::vector<UserPresetInfo> userPresets{};
     double lastSampleRate{44100.0};
     bool lastLatencyStudioMode{false};
     bool wasLearnMode{false};
@@ -217,6 +246,7 @@ private:
                fretmidi::GuitarMidiEngine::MAX_OUT_EVENTS> harmEventScratch{};
 
     float smoothedInputGain{1.0f};
+    float smoothedDryGain{0.0f};
     float inCh0Env{0.0f};
     float inCh1Env{0.0f};
     float inChWeightL{0.5f};
@@ -230,7 +260,7 @@ private:
     std::atomic<int> pendingLatencySamples{-1};
     std::atomic<int> uiActiveInputChannels{2};
 
-    // Zero-allocation fixed-capacity full-MPE MIDI take recorder
+    // Zero-allocation fixed-capacity full-MPE MIDI take recorder (heap-allocated once in constructor)
     struct RecordedMidiEvent {
         uint64_t sampleTime{0};
         uint8_t type{0};      // 0=NoteOn, 1=NoteOff, 2=PitchBend, 3=CC74, 4=Pressure
@@ -238,7 +268,7 @@ private:
         uint16_t data1{60};   // note / cc / 14-bit pitch wheel
         uint8_t data2{0};     // velocity / value
     };
-    std::array<RecordedMidiEvent, kMaxRecordedEvents> recEvents{};
+    std::vector<RecordedMidiEvent> recEvents{};
     std::atomic<bool> midiRecording{false};
     std::atomic<bool> recResetRequested{false};
     std::atomic<uint32_t> recWriteInFlight{0};

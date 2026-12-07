@@ -77,7 +77,7 @@ public:
         int legatoHopoConfirmFrames{2};
         int legatoHopoWindowFrames{6};       // ~35 ms causal transition window
         int legatoHopoMaxInterval{5};        // max 5 semitones H/O & P/O span
-        float frameOffThresh{0.48f};    // v18 flutter-reopen & OOF1 Val-tuned
+        float frameOffThresh{0.48f};    // v18 Zero-Leakage Val-tuned
         float offsetThresh{0.54f};      // Dedicated Offset Head crisp damping release
         float offsetFrameCap{0.55f};
         int offsetHoldFrames{2};
@@ -98,6 +98,7 @@ public:
         float maxBendSemitones{3.2f};
         float bendSmoothAlpha{0.45f};
         float bendDeadzoneCents{0.0f};  // 0 = raw (eval), 18.0 = Smart Ableton Deadzone!
+        float pitchQuantize{0.0f};      // 0 = natural MPE, 0.78 = Soft magnetic note pull, 1.0 = Hard semitone lock
         bool suppressAdjacentOnset{true};
         float harmonicGhostMargin{0.46f};    // v9 Decoder v8 Val-tuned harmonic ghost suppression
         float harmonicGhostOpCap{0.52f};     // v8 Cycle-2 Val-tuned chord-octave protection
@@ -153,7 +154,7 @@ public:
         float articMuteReleaseBoost{0.06f};  // Crisp offset-head assist when ArticHead detects Palm-Mute
         // FretMIDI v13/v14: Val-tuned Co-Strum Chord Completeness & Kalman Dual-Head Params
         float chordStrumFrameDrop{0.04f};
-        float reattackProbThresh{0.38f};     // v15/v18 dedicated Kalman reattack head threshold
+        float reattackProbThresh{0.38f};     // v18 Zero-Leakage Val-tuned (probability-fused Kalman reattack head)
         float reattackProbCrossBoost{0.12f}; // v15/v18 cross-string bleed margin when 1..2 other strings fire
         float ageScale{1.10f};               // v18 sub-hop onset age pullback scale (Live 1.10 / Studio 0.88)
         float studioConfirmVetoFp{0.34f};    // v14 Studio 2-hop blip veto threshold (Native Studio 0.24 / Web Studio 0.40)
@@ -206,6 +207,10 @@ public:
 
     void setConfig(const Config& c) { cfg = c; }
     const Config& getConfig() const { return cfg; }
+    void setDynamicGateFloor(float noiseFloorRms, float releaseFloorRms) noexcept {
+        dynNoiseFloorRms = std::max(0.0f, noiseFloorRms);
+        dynReleaseFloorRms = std::max(0.0f, releaseFloorRms);
+    }
     void setGuitarProfile(const GuitarProfile& p) { guitarProfile = p; }
     const GuitarProfile& getGuitarProfile() const { return guitarProfile; }
 
@@ -219,6 +224,9 @@ public:
         for (auto& row : onsetHist) row.fill(0.0f);
         for (auto& row : fpHist3) row.fill(0.0f);
         for (auto& row : fpHist6) row.fill(0.0f);
+        for (auto& row : pitchHarmHist3) row.fill(0.0f);
+        hasPitchHarmData = false;
+        harmTopDb = -10.0f;
         prevOnset.fill(0.0f);
         prevReatt.fill(0.0f);
         prevFrame.fill(0.0f);
@@ -256,9 +264,16 @@ public:
         return n;
     }
 
+    bool hasActiveUnlatchedVoices() const {
+        for (const auto& v : voices) {
+            if (v.active && !v.latched) return true;
+        }
+        return false;
+    }
+
     /**
      * Process one 5.8ms hop of probabilities and append MIDI events into outEvents.
-     * offsetProb, stringProbs ([53*6]), and velPred ([53]) are optional for v5..v8 models.
+     * offsetProb, stringProbs ([53*6]), velPred ([53]), and pitchHarm53 ([53] un-leveled harmonic amplitude) are optional.
      * brightnessNorm in [0..1] drives MPE CC74 (Timbre/Slide) when enabled.
      */
     int processFrame(const float* frameProb,
@@ -276,9 +291,30 @@ public:
                      const float* reattackProb = nullptr,
                      const float* ageProb = nullptr,
                      const float* reattackProbNext = nullptr,
-                     float expressionRms = -1.0f) {
+                     float expressionRms = -1.0f,
+                     const float* pitchHarm53 = nullptr) {
         int evCount = 0;
+        hasPitchHarmData = (pitchHarm53 != nullptr);
+        if (pitchHarm53 != nullptr) {
+            const int hSlot = frameCounter % 3;
+            float maxH = 0.0f;
+            for (int s = 0; s < N_SEMITONES; ++s) {
+                const float hv = pitchHarm53[s];
+                pitchHarmHist3[static_cast<size_t>(hSlot)][static_cast<size_t>(s)] = hv;
+                if (hv > maxH) maxH = hv;
+            }
+            if (maxH > 0.0005f) {
+                const float curMaxDb = 20.0f * std::log10(maxH + 1e-7f);
+                if (curMaxDb > harmTopDb) {
+                    harmTopDb = std::min(-5.0f, 0.75f * harmTopDb + 0.25f * (curMaxDb + 2.5f));
+                } else {
+                    harmTopDb = std::max(-14.0f, 0.9992f * harmTopDb + 0.0008f * -10.0f);
+                }
+            }
+        }
         const float expRms = (expressionRms >= 0.0f) ? expressionRms : curRms;
+        const float effNoiseGate = std::max(cfg.noiseGateRms, dynNoiseFloorRms);
+        const float effReleaseGate = std::max(cfg.releaseGateRms, dynReleaseFloorRms);
         float prevMinRms6 = rmsHist6[0];
         for (int k = 1; k < 6; ++k) prevMinRms6 = std::min(prevMinRms6, rmsHist6[static_cast<size_t>(k)]);
         const int maxV = (cfg.monoMode || cfg.vocalMode) ? 1 : std::clamp(cfg.maxVoices, 1, MAX_VOICES);
@@ -338,7 +374,7 @@ public:
             }
         }
         int nOtherAttacks = 0;
-        if (curRms >= cfg.noiseGateRms && anyActive) {
+        if (curRms >= effNoiseGate && anyActive) {
             for (int s = 0; s < N_SEMITONES; ++s) {
                 if (!activeOnsetMask[s] && onsetProb[s] >= cfg.onsetThresh && frameProb[s] >= cfg.frameOnThresh * 0.8f) {
                     nOtherAttacks++;
@@ -399,26 +435,25 @@ public:
             float curSupport = frameProb[sOnset];
             int sCur = sOnset;
 
-            if (bendEnabled) {
+            const bool stepBendsActive = cfg.stepSettledBend || (!bendEnabled && !cfg.vocalMode);
+            if (bendEnabled || stepBendsActive) {
                 float fineVal = 0.0f;
-                const float fineRadius = cfg.stepSettledBend ? 1.35f : 0.85f;
+                const float fineRadius = stepBendsActive ? 1.35f : 0.85f;
+                const float maxExcur = bendEnabled ? cfg.maxBendSemitones : 2.5f;
                 float estMidi = refineFinePitch(fineProb, v.curMidi, fineRadius, fineVal);
                 if (fineVal >= cfg.frameOffThresh * 0.85f &&
-                    std::abs(estMidi - static_cast<float>(v.midiOnset)) <= cfg.maxBendSemitones) {
+                    std::abs(estMidi - static_cast<float>(v.midiOnset)) <= maxExcur) {
                     if (age == 0) v.curMidi = estMidi;
                     else v.curMidi += cfg.bendSmoothAlpha * (estMidi - v.curMidi);
                 }
                 sCur = std::clamp(static_cast<int>(std::lround(v.curMidi)) - MIDI_MIN, 0, N_SEMITONES - 1);
                 curSupport = std::max({frameProb[sOnset], frameProb[sCur], fineVal});
 
-                // Smooth melodic/vocal/fret-slide pitch-step transition: when pitch moves >= 0.72 semitones away,
-                // settles near the new semitone center, old pitch fades (<0.35), and new pitch holds steadily, step cleanly!
-                // In Vocal Mode, the Vibrato-Aware Vocal Tracker holds frameProb[sOnset] high during vibrato so
-                // stepSettledBend requires decisive old-note release (<0.25) and strong new-note lock (>=0.72).
+                // Smooth melodic/vocal/fret-slide pitch-step transition (also active when BendMode::Off for Piano/Organ!):
                 const float distToNewCenter = std::abs(v.curMidi - static_cast<float>(MIDI_MIN + sCur));
                 const float oldFadeCap = cfg.vocalMode ? 0.25f : 0.35f;
                 const float newLockMin = cfg.vocalMode ? 0.72f : 0.44f;
-                if (cfg.stepSettledBend && sCur != sOnset &&
+                if (stepBendsActive && sCur != sOnset &&
                     std::abs(v.curMidi - static_cast<float>(v.midiOnset)) >= 0.72f &&
                     distToNewCenter <= 0.36f &&
                     frameProb[sOnset] < oldFadeCap && frameProb[sCur] >= newLockMin) {
@@ -476,13 +511,18 @@ public:
                 v.onsetArmed = true;
             }
 
-            // Same-note re-attack detection: Dedicated Kalman Re-Attack Head (v18: clean bleed guard + strong-body re-pick rescue)
+            // Same-note re-attack detection: Dedicated Kalman Re-Attack Head (chord-strum oMem + polyphonic repick rescue)
             bool isReattack = false;
             if (reattackProb != nullptr) {
-                const float effRp = cfg.reattackProbThresh + (nOtherAttacks >= 1 ? cfg.reattackProbCrossBoost : 0.0f);
                 const bool peakOk = (reattackProbNext != nullptr)
                                         ? (curRa >= reattackProbNext[sOnset])
                                         : (curRa >= prevRa);
+                const bool chordStrumReattack =
+                    (nOtherAttacks >= 3) &&
+                    (std::max({curRa, prevRa * 0.85f, oMem[sOnset] * 0.85f}) >=
+                     std::max(0.24f, cfg.reattackProbThresh - cfg.chordChangeReattackDrop)) &&
+                    (frameProb[sOnset] >= cfg.frameOffThresh);
+                const float effRp = cfg.reattackProbThresh + (nOtherAttacks >= 1 ? cfg.reattackProbCrossBoost : 0.0f);
                 const bool stdReattack =
                     (curRa >= effRp) &&
                     peakOk &&
@@ -498,15 +538,15 @@ public:
                 isReattack =
                     v.onsetArmed &&
                     age >= cfg.reattackMinAgeFrames &&
-                    curRms >= cfg.noiseGateRms &&
-                    (stdReattack || bodyRepickRescue);
+                    curRms >= effNoiseGate &&
+                    (chordStrumReattack || stdReattack || bodyRepickRescue);
             } else if (nOtherAttacks >= 3) {
                 const float effReatt = std::max(0.24f, cfg.reattackThresh - cfg.chordChangeReattackDrop);
                 // Full chord change (0ms-gap common tones): allow peak-hold oMem & frameOff support!
                 isReattack =
                     v.onsetArmed &&
                     age >= cfg.reattackMinAgeFrames &&
-                    curRms >= cfg.noiseGateRms &&
+                    curRms >= effNoiseGate &&
                     oMem[sOnset] >= effReatt &&
                     frameProb[sOnset] >= cfg.frameOffThresh;
             } else {
@@ -514,7 +554,7 @@ public:
                 isReattack =
                     v.onsetArmed &&
                     age >= cfg.reattackMinAgeFrames &&
-                    curRms >= cfg.noiseGateRms &&
+                    curRms >= effNoiseGate &&
                     curOn >= effReatt &&
                     curOn >= prevOnset[sOnset] &&
                     (curOn - v.minOnsetSincePeak) >= cfg.reattackValleyDelta * 0.80f &&
@@ -562,11 +602,11 @@ public:
                                        ? std::min(cfg.frameOffThresh, cfg.attackFrameOffThresh)
                                        : cfg.frameOffThresh;
 
-            if (curRms < cfg.releaseGateRms) {
+            if (curRms < effReleaseGate) {
                 v.silentCount++;
                 v.offCount++;
                 v.offsetHeadCount = 0;
-            } else if (curRms < cfg.releaseGateRms * 1.25f && v.silentCount > 0) {
+            } else if (curRms < effReleaseGate * 1.25f && v.silentCount > 0) {
                 v.silentCount++;
                 v.offCount++;
                 v.offsetHeadCount = 0;
@@ -607,9 +647,11 @@ public:
             } else {
                 if (bendEnabled && (mpeEnabled || vi == stdBendOwnerIdx)) {
                     float rawBend = v.curMidi - static_cast<float>(v.midiOnset);
-                    float effBend = applyBendDeadzone(rawBend, v.bendUnlocked);
+                    float effBend = (cfg.pitchQuantize > 0.001f)
+                                        ? applyPitchQuantize(static_cast<float>(v.midiOnset), rawBend)
+                                        : applyBendDeadzone(rawBend, v.bendUnlocked);
                     int pbVal = semitonesToPitchWheel(effBend);
-                    if (std::abs(pbVal - v.lastPitchWheel) >= 8) {
+                    if (std::abs(pbVal - v.lastPitchWheel) >= 2) {
                         pushEvent(outEvents, evCount, maxEvents,
                                   {EventType::PitchBend, v.channel, pbVal, 0});
                         v.lastPitchWheel = pbVal;
@@ -670,7 +712,7 @@ public:
         // ------------------------------------------------------------------
         // 2. Detect confirmed new note onsets (strictly noise-gated!)
         // ------------------------------------------------------------------
-        if (curRms >= cfg.noiseGateRms) {
+        if (curRms >= effNoiseGate) {
             struct Cand { float score; int semi; bool isLegato; float onsetPeak; };
             std::array<Cand, N_SEMITONES> cands{};
             int nCands = 0;
@@ -783,13 +825,14 @@ public:
 
                 const bool pickedReady =
                     ((oVal >= cfg.onsetThresh) &&
+                     (!bendClaimed[s] || oVal >= 0.38f) &&
                      (frameStreak[s] >= cfg.confirmFrames ||
                       fastJointOk ||
                       strumAssistOk ||
                       (frameStreak[s] >= 1 && oVal >= cfg.fastOnsetThresh && fVal >= effFrameOn + 0.04f) ||
                       (oVal >= 0.88f && fVal >= 0.82f)) &&
                      (!recentlyClosed || onsetProb[s] >= cfg.reattackThresh)) ||
-                    softRiseReady;
+                    (softRiseReady && !bendClaimed[s]);
 
                 // Decoder v5: Same-string H/O & P/O fast-path (blocked near active bends/slides!)
                 bool nearbyHopoSrc = false;
@@ -928,13 +971,19 @@ public:
                     }
                 }
 
-                // Decoder v6/v7: 6-String Chord-Safe Harmonic Ghost Filter + Causal Strum-Delay Exemption
+                // Decoder v6/v7: 6-String Chord-Safe Harmonic Ghost Filter + Causal Strum-Delay & True Octave-Dyad Exemption
                 if (!cfg.vocalMode && cfg.harmonicGhostMargin > 0.0f) {
                     bool isWeakGhost = false;
                     static constexpr int kHarmIvs[2] = {12, 19};
                     for (int harmIv : kHarmIvs) {
                         int fund = c.semi - harmIv;
                         if (fund >= 0 && activeOrPicked[fund]) {
+                            // Exempt genuine simultaneously-plucked octave [p, p+12] & twelfth [p, p+19] dyads with strong independent neural frame+onset!
+                            if (!c.isLegato &&
+                                ((harmIv == 12 && frameProb[c.semi] >= 0.80f && c.onsetPeak >= 0.30f) ||
+                                 (harmIv == 19 && frameProb[c.semi] >= 0.84f && c.onsetPeak >= 0.34f))) {
+                                continue;
+                            }
                             if (!c.isLegato && activeOnsetFrame[static_cast<size_t>(fund)] >= 0 &&
                                 frameCounter >= activeOnsetFrame[static_cast<size_t>(fund)] + 2 &&
                                 oMem[c.semi] >= cfg.onsetThresh * 0.75f) {
@@ -1070,9 +1119,22 @@ public:
                     }
                     if (wIdx < 0) break;
                     int ws = std::clamp(static_cast<int>(std::lround(voices[wIdx].curMidi)) - MIDI_MIN, 0, N_SEMITONES - 1);
+                    const int wAge = frameCounter - voices[wIdx].onsetFrame;
+                    bool monoCanSteal = false;
+                    if (cfg.vocalMode) {
+                        monoCanSteal = (!c.isLegato || c.score > frameProb[ws] + 0.10f);
+                    } else if (wAge < 4) {
+                        // Prevent 1-hop (5.8ms) ping-pong chatter between adjacent frets in Mono Lead mode!
+                        monoCanSteal = (frameProb[ws] < cfg.frameOffThresh) ||
+                                       (!c.isLegato && c.score > frameProb[ws] + 0.08f && c.onsetPeak >= 0.48f);
+                    } else {
+                        monoCanSteal = !c.isLegato
+                                           ? (c.score > frameProb[ws] || voices[wIdx].offCount > 0 || c.onsetPeak >= 0.52f || frameProb[ws] < cfg.frameOnThresh)
+                                           : (c.score > frameProb[ws] + 0.10f);
+                    }
                     bool canSteal = voices[wIdx].latched ||
                                     ((maxV == 1)
-                                         ? (!c.isLegato || c.score > frameProb[ws] + 0.10f)
+                                         ? monoCanSteal
                                          : (c.score > frameProb[ws] + stealMargin));
                     if (!canSteal) continue;
 
@@ -1320,8 +1382,11 @@ public:
             out[i].active = v.active;
             out[i].midiNote = v.midiOnset;
             out[i].emittedMidiNote = v.emittedMidiNote;
-            out[i].continuousMidi = v.curMidi;
-            out[i].bendSemitones = v.curMidi - static_cast<float>(v.midiOnset);
+            const float rawB = v.curMidi - static_cast<float>(v.midiOnset);
+            out[i].bendSemitones = (cfg.pitchQuantize > 0.001f)
+                                       ? applyPitchQuantize(static_cast<float>(v.midiOnset), rawB)
+                                       : rawB;
+            out[i].continuousMidi = static_cast<float>(v.midiOnset) + out[i].bendSemitones;
             out[i].velocity = v.velocity;
             out[i].channel = v.channel;
             out[i].latched = v.latched;
@@ -1612,34 +1677,46 @@ private:
             }
         }
         std::array<int, MAX_VOICES> order{};
-        for (int i = 0; i < nC; ++i) order[static_cast<size_t>(i)] = i;
-        std::sort(order.begin(), order.begin() + nC, [&](int a, int b) {
-            int ca = 0, cb = 0;
-            const float* pa = stringProbs + static_cast<size_t>(cands[a].semi * 6);
-            const float* pb = stringProbs + static_cast<size_t>(cands[b].semi * 6);
+        std::array<int, MAX_VOICES> validCnt{};
+        for (int i = 0; i < nC; ++i) {
+            order[static_cast<size_t>(i)] = i;
+            int ca = 0;
+            const float* pa = stringProbs + static_cast<size_t>(cands[i].semi * 6);
             for (int j = 0; j < nF; ++j) {
-                if (pa[freeStr[j]] >= 0.05f) ca++;
-                if (pb[freeStr[j]] >= 0.05f) cb++;
+                if (pa[freeStr[j]] >= 0.05f && uniSc[static_cast<size_t>(i)][static_cast<size_t>(freeStr[j])] > -1e5f) ca++;
             }
-            return ca < cb;
+            validCnt[static_cast<size_t>(i)] = ca;
+        }
+        // Place genuinely constrained playable notes (ca >= 1) first, and push unplayable/occupied-string
+        // candidates (ca == 0) to the END so they NEVER steal free strings ahead of real chord tones!
+        std::sort(order.begin(), order.begin() + nC, [&](int a, int b) {
+            const int ca = validCnt[static_cast<size_t>(a)];
+            const int cb = validCnt[static_cast<size_t>(b)];
+            const bool za = (ca == 0), zb = (cb == 0);
+            if (za != zb) return !za;
+            if (ca != cb) return ca < cb;
+            return cands[a].score > cands[b].score;
         });
+
+        constexpr float kSkipUnassignedPen = -4.2f;
+        const bool allowSkip = (nC > nF);
+        const int searchLen = allowSkip ? nC : std::min(nC, nF);
         std::array<float, MAX_VOICES + 1> suffixUb{};
-        suffixUb[static_cast<size_t>(nC)] = 0.0f;
-        for (int pos = nC - 1; pos >= 0; --pos) {
-            int ci = order[static_cast<size_t>(pos)];
-            float mx = -1e18f;
+        suffixUb[static_cast<size_t>(searchLen)] = 0.0f;
+        for (int pos = searchLen - 1; pos >= 0; --pos) {
+            const int ci = order[static_cast<size_t>(pos)];
+            float mx = allowSkip ? kSkipUnassignedPen : -1e18f;
             for (int j = 0; j < nF; ++j) {
                 mx = std::max(mx, uniSc[static_cast<size_t>(ci)][static_cast<size_t>(freeStr[j])]);
             }
             suffixUb[static_cast<size_t>(pos)] = suffixUb[static_cast<size_t>(pos + 1)] + mx;
         }
-        const int limit = std::min(nC, nF);
         float bestScore = -1e18f;
         std::array<int, MAX_VOICES> curAssign{-1, -1, -1, -1, -1, -1};
         std::array<bool, 6> used{};
-        auto dfs = [&](auto&& self, int pos, float acc, int fMin, int fMax) -> void {
-            if (pos == limit) {
-                float tot = acc;
+        auto dfs = [&](auto&& self, int pos, int assignedCount, float acc, int fMin, int fMax) -> void {
+            if (pos == searchLen || assignedCount == nF) {
+                float tot = acc + (allowSkip ? static_cast<float>(searchLen - pos) * kSkipUnassignedPen : 0.0f);
                 if (chordSpanPen > 0.0f && fMax >= fMin && (fMax - fMin) > 4) {
                     tot -= chordSpanPen * static_cast<float>(fMax - fMin - 4);
                 }
@@ -1658,7 +1735,10 @@ private:
             int nR = 0;
             for (int j = 0; j < nF; ++j) {
                 int st = freeStr[j];
-                if (!used[static_cast<size_t>(st)]) ranked[static_cast<size_t>(nR++)] = st;
+                if (!used[static_cast<size_t>(st)] &&
+                    (!allowSkip || uniSc[static_cast<size_t>(ci)][static_cast<size_t>(st)] > kSkipUnassignedPen)) {
+                    ranked[static_cast<size_t>(nR++)] = st;
+                }
             }
             std::sort(ranked.begin(), ranked.begin() + nR, [&](int s1, int s2) {
                 return uniSc[static_cast<size_t>(ci)][static_cast<size_t>(s1)] >
@@ -1671,25 +1751,48 @@ private:
                 const int fr = uniFr[static_cast<size_t>(ci)][static_cast<size_t>(st)];
                 const int nfMin = (fr > 0) ? std::min(fMin, fr) : fMin;
                 const int nfMax = (fr > 0) ? std::max(fMax, fr) : fMax;
-                self(self, pos + 1, acc + uniSc[static_cast<size_t>(ci)][static_cast<size_t>(st)], nfMin, nfMax);
+                self(self, pos + 1, assignedCount + 1, acc + uniSc[static_cast<size_t>(ci)][static_cast<size_t>(st)], nfMin, nfMax);
                 used[static_cast<size_t>(st)] = false;
             }
             curAssign[static_cast<size_t>(ci)] = -1;
+            if (allowSkip && (searchLen - pos - 1) >= 0) {
+                self(self, pos + 1, assignedCount, acc + kSkipUnassignedPen, fMin, fMax);
+            }
         };
-        dfs(dfs, 0, 0.0f, baseMinFret, baseMaxFret);
+        dfs(dfs, 0, 0, 0.0f, baseMinFret, baseMaxFret);
     }
 
     float computeVelocityWithNeural(int semiIdx, float attackRms, bool isLegato,
                                     float minNatural, const float* velPred) const {
         const float velScale = isLegato ? 0.75f : 1.0f;
-        const float rmsVel = computeVelocity(attackRms, velScale, minNatural);
-        if (!cfg.vocalMode && velPred != nullptr && cfg.velNeuralBlend > 0.0f && semiIdx >= 0 && semiIdx < N_SEMITONES) {
-            const float nv = std::clamp(velPred[semiIdx], 0.05f, 1.0f) * (isLegato ? 0.88f : 1.0f);
-            const float b = std::clamp(cfg.velNeuralBlend, 0.0f, 1.0f);
-            const float blended = std::clamp(b * nv + (1.0f - b) * rmsVel, 0.08f, 1.0f);
-            return applyVelocityCurve(blended, 1.0f, 0.08f);
+        if (cfg.vocalMode) {
+            return computeVelocity(attackRms, velScale, minNatural);
         }
-        return rmsVel;
+        // Raw linear [0..1] amplitude estimate BEFORE velocity curve (fixes duplicate applyVelocityCurve bug!)
+        float rawLinearVel = std::clamp(std::pow(attackRms / 0.25f, 0.55f), 0.05f, 1.0f);
+        if (hasPitchHarmData && semiIdx >= 0 && semiIdx < N_SEMITONES) {
+            const size_t su = static_cast<size_t>(semiIdx);
+            const float pkHarm = std::max({pitchHarmHist3[0][su], pitchHarmHist3[1][su], pitchHarmHist3[2][su]});
+            const float dbHarm = 20.0f * std::log10(pkHarm + 1e-7f);
+            // 36 dB physical playing range below adaptive rig ceiling -> [0.10 .. 0.96] per-string touch dynamics!
+            const float botDb = harmTopDb - 36.0f;
+            const float physHarmVel = std::clamp(0.10f + 0.86f * ((dbHarm - botDb) * (1.0f / 36.0f)), 0.08f, 0.98f);
+            if (velPred != nullptr && cfg.velNeuralBlend > 0.0f) {
+                const float nv = std::clamp(velPred[semiIdx], 0.05f, 1.0f);
+                // 72% true un-leveled per-pitch harmonic energy + 28% timbral pick-hardness neural head!
+                rawLinearVel = std::clamp(0.72f * physHarmVel + 0.28f * nv, 0.08f, 0.99f);
+            } else {
+                rawLinearVel = physHarmVel;
+            }
+            return applyVelocityCurve(rawLinearVel, velScale, minNatural);
+        }
+        if (velPred != nullptr && cfg.velNeuralBlend > 0.0f && semiIdx >= 0 && semiIdx < N_SEMITONES) {
+            const float nv = std::clamp(velPred[semiIdx], 0.05f, 1.0f);
+            const float b = std::clamp(cfg.velNeuralBlend, 0.0f, 1.0f);
+            const float blended = std::clamp(b * nv + (1.0f - b) * rawLinearVel, 0.08f, 1.0f);
+            return applyVelocityCurve(blended, velScale, minNatural);
+        }
+        return computeVelocity(attackRms, velScale, minNatural);
     }
 
     float applyVelocityCurve(float rawVel01, float velScale, float minNatural) const {
@@ -1721,6 +1824,23 @@ private:
         }
     }
 
+    float applyPitchQuantize(float midiOnsetF, float rawSemis) const {
+        const float q = std::clamp(cfg.pitchQuantize, 0.0f, 1.0f);
+        if (q <= 0.001f) return rawSemis;
+        const float p = midiOnsetF + rawSemis;
+        const float nearest = std::round(p);
+        if (q >= 0.995f) {
+            return nearest - midiOnsetF;
+        }
+        const float delta = p - nearest; // [-0.5, +0.5]
+        const float abs2 = std::clamp(std::abs(delta) * 2.0f, 0.0f, 1.0f);
+        // Smooth C1 magnetic semitone well: ~88% pull near note center, seamless continuous glide across bends
+        const float magDelta = std::copysign(0.5f * std::pow(abs2, 2.8f), delta);
+        const float u = std::clamp(q / 0.78f, 0.0f, 1.0f);
+        const float outDelta = (1.0f - u) * delta + u * magDelta;
+        return (nearest + outDelta) - midiOnsetF;
+    }
+
     float applyBendDeadzone(float rawSemis, bool& unlocked) const {
         const float effDeadzone = cfg.vocalMode ? std::min(cfg.bendDeadzoneCents, 4.0f) : cfg.bendDeadzoneCents;
         if (effDeadzone <= 0.5f) return rawSemis;
@@ -1735,9 +1855,14 @@ private:
                 return 0.0f;
             }
         }
-        // Smooth shoulder outside deadzone so there is never an abrupt jump
+        // Zero-bias C1 Hermite cubic ramp: smooth 0-jump takeoff outside deadzone AND exact 0.0-cent error >= 48ct!
         const float sign = (rawSemis >= 0.0f) ? 1.0f : -1.0f;
-        return sign * std::max(0.0f, absS - dzSemi * 0.55f);
+        const float effFloor = dzSemi * 0.45f;
+        const float fullLock = std::max(0.48f, dzSemi * 2.8f);
+        if (absS >= fullLock) return rawSemis;
+        const float u = std::clamp((absS - effFloor) / (fullLock - effFloor), 0.0f, 1.0f);
+        const float sCurve = u * u * (3.0f - 2.0f * u);
+        return sign * (absS * sCurve);
     }
 
     double computeSubhopOnsetSec(int tIdx, int sIdx, const float* ageProb) const {
@@ -1907,7 +2032,9 @@ private:
 
         if (cfg.bendMode != BendMode::Off) {
             float rawBend = v.curMidi - static_cast<float>(v.midiOnset);
-            float effBend = applyBendDeadzone(rawBend, v.bendUnlocked);
+            float effBend = (cfg.pitchQuantize > 0.001f)
+                                ? applyPitchQuantize(static_cast<float>(v.midiOnset), rawBend)
+                                : applyBendDeadzone(rawBend, v.bendUnlocked);
             int pb = semitonesToPitchWheel(effBend);
             pushEvent(out, count, maxEvents, {EventType::PitchBend, v.channel, pb, 0, -1, pullbackSec});
             v.lastPitchWheel = pb;
@@ -1997,6 +2124,8 @@ private:
     }
 
     Config cfg;
+    float dynNoiseFloorRms{0.0f};
+    float dynReleaseFloorRms{0.0f};
     GuitarProfile guitarProfile{};
     std::array<Voice, MAX_VOICES> voices{};
     BassVoice bassVoice{};
@@ -2007,6 +2136,9 @@ private:
     std::array<std::array<float, N_SEMITONES>, MAX_ONSET_RING> onsetHist{};
     std::array<std::array<float, N_SEMITONES>, 3> fpHist3{};
     std::array<std::array<float, N_SEMITONES>, 6> fpHist6{};
+    std::array<std::array<float, N_SEMITONES>, 3> pitchHarmHist3{};
+    bool hasPitchHarmData{false};
+    float harmTopDb{-10.0f};
     std::array<float, N_SEMITONES> prevOnset{};
     std::array<float, N_SEMITONES> prevReatt{};
     std::array<float, N_SEMITONES> prevFrame{};

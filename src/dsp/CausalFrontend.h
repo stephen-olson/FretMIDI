@@ -263,6 +263,38 @@ public:
     float getLastBrightness() const { return lastBrightness; }
 
     /**
+     * Zero-FFT un-leveled per-semitone harmonic pick energy (reconstructs physical dBFS amplitude
+     * before CausalAutoLeveler by dividing already-computed N_FAST / N_LONG harmonic bins by autoGain!).
+     */
+    void computeUnleveledPitchHarm53(float autoGain, float* outHarm53) const {
+        const float invGain = 1.0f / std::max(0.10f, autoGain);
+        for (int s = 0; s < N_SEMITONES; ++s) {
+            const int bCenter = 3 * s + 1;
+            const float f0 = 440.0f * std::pow(2.0f, (static_cast<float>(MIDI_MIN + s) - 69.0f) * (1.0f / 12.0f));
+            float eSq = 0.0f;
+            // Use N_LONG for h=1 on deep bass (<115 Hz) where N_FAST=512 smears adjacent strings, N_FAST above!
+            for (int h = 1; h <= 5; ++h) {
+                const float fh = f0 * static_cast<float>(h);
+                if (fh >= static_cast<float>(SR) * 0.46f) break;
+                float pk = 0.0f;
+                if (h == 1 && s <= 10) {
+                    // Use already-interpolated rawMagLong h=1 (index 1 in HARMONICS_LONG: 0.5, 1, 2, 3, 4, 5, 6)
+                    pk = rawMagLong[static_cast<size_t>(1 * N_BINS + bCenter)];
+                } else {
+                    const int k0 = static_cast<int>(std::lround(fh * static_cast<float>(N_FAST) / static_cast<float>(SR)));
+                    if (k0 >= 1 && k0 < N_FAST / 2) {
+                        pk = std::max({magFast[static_cast<size_t>(k0 - 1)],
+                                       magFast[static_cast<size_t>(k0)],
+                                       magFast[static_cast<size_t>(k0 + 1)]});
+                    }
+                }
+                eSq += pk * pk;
+            }
+            outHarm53[s] = std::sqrt(eSq) * invGain;
+        }
+    }
+
+    /**
      * Zero-allocation sub-cent frequency estimator for Built-In Mute Pro Chromatic Tuner.
      * Fuses neural fine-pitch estimate with exact Instantaneous Frequency (fIfLong) on h=1
      * and h=2 (for weak-F0 pickups on low E2/D2/C2) — achieves < 0.5 cent strobe precision!

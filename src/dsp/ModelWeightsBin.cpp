@@ -58,6 +58,30 @@ __asm__(
     ".globl fm_primary_end\n"
     "fm_primary_end:\n"
 );
+
+#if FRETMIDI_HAS_AUX0
+__asm__(
+    ".section .rodata\n"
+    ".p2align 4\n"
+    ".globl fm_aux0_start\n"
+    "fm_aux0_start:\n"
+    ".incbin \"" FRETMIDI_AUX0_BIN "\"\n"
+    ".globl fm_aux0_end\n"
+    "fm_aux0_end:\n"
+);
+#endif
+
+#if FRETMIDI_HAS_AUX1
+__asm__(
+    ".section .rodata\n"
+    ".p2align 4\n"
+    ".globl fm_aux1_start\n"
+    "fm_aux1_start:\n"
+    ".incbin \"" FRETMIDI_AUX1_BIN "\"\n"
+    ".globl fm_aux1_end\n"
+    "fm_aux1_end:\n"
+);
+#endif
 #endif
 
 namespace fretmidi {

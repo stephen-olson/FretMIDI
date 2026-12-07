@@ -180,7 +180,11 @@ def _mix_bank_note(
         "offset": float((s0 + avail) / float(SR)),
         "midi": int(m),
         "string": int(s_idx),
+        "canonical_string": int(s_idx),
         "velocity": vel,
+        "canonical_vel": vel,
+        "valid_hex": (int(s_idx) >= 0),
+        "valid_vel": True,
         "artic_cls": 0,
     })
     return True

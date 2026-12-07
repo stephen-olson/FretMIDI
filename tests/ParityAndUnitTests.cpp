@@ -31,6 +31,7 @@
 #include "dsp/AutoCalibrator.h"
 #include "dsp/CausalFrontend.h"
 #include "dsp/GuitarMidiEngine.h"
+#include "dsp/MidiHarmonizer.h"
 #include "dsp/MidiStateMachine.h"
 #include "dsp/ModelWeights.h"
 #include "dsp/PreviewSynth.h"
@@ -1858,6 +1859,360 @@ int main(int argc, char** argv) {
             }
             std::cout << "[PASS] FretMIDI v14: Dual-Head reattack (2/2) + sub-hop age pullback ("
                       << (lastPullback * 1000.0f) << "ms) + 72ch 0.00e+00 causality!\n";
+        }
+
+        // 18. Felt v19+: Polyphonic Magnetic Pitch Quantize (Off/Soft/Lock) + Click-Free Stereo Splicer (1/8, 1/16, Sync)
+        {
+            auto runQuantSnap = [&](float pqAmt) -> float {
+                MidiStateMachine smQ;
+                auto cQ = smQ.getConfig();
+                cQ.bendMode = MidiStateMachine::BendMode::MPE;
+                cQ.bendDeadzoneCents = 0.0f;
+                cQ.confirmFrames = 1;
+                cQ.pitchQuantize = pqAmt;
+                smQ.setConfig(cQ);
+                f.fill(0.0f); o.fill(0.0f); fine.fill(0.0f);
+                const int sE4 = 64 - CausalFrontend::MIDI_MIN;
+                f[static_cast<size_t>(sE4)] = 0.92f;
+                o[static_cast<size_t>(sE4)] = 0.92f;
+                fine[static_cast<size_t>(sE4 * 3 + 1)] = 0.46f;
+                fine[static_cast<size_t>(sE4 * 3 + 2)] = 0.54f; // +18.0 ct sub-semitone centroid on E4
+                smQ.processFrame(f.data(), o.data(), fine.data(), 0.25f, ev.data(), static_cast<int>(ev.size()));
+                o.fill(0.0f);
+                for (int t = 0; t < 4; ++t) {
+                    smQ.processFrame(f.data(), o.data(), fine.data(), 0.25f, ev.data(), static_cast<int>(ev.size()));
+                }
+                for (const auto& v : smQ.getActiveSnapshot()) {
+                    if (v.active) return v.bendSemitones;
+                }
+                return -999.0f;
+            };
+
+            const float bOff  = runQuantSnap(0.0f);
+            const float bSoft = runQuantSnap(0.78f);
+            const float bLock = runQuantSnap(1.0f);
+            if (!(bOff > 0.12f && bOff < 0.22f)) {
+                std::cerr << "FAIL: PitchQuantize Off modified pitch! got " << bOff << "\n";
+                return 1;
+            }
+            if (!(bSoft >= 0.0f && bSoft < 0.055f)) {
+                std::cerr << "FAIL: PitchQuantize Soft did not pull +18ct drift into magnetic well! got " << bSoft << "\n";
+                return 1;
+            }
+            if (std::abs(bLock) > 1e-4f) {
+                std::cerr << "FAIL: PitchQuantize Lock did not snap cleanly to 0.00st! got " << bLock << "\n";
+                return 1;
+            }
+
+            PreviewSynth spSynth;
+            spSynth.prepare(48000.0);
+            spSynth.setPatchMask(PreviewSynth::MaskMkgeeTape | PreviewSynth::MaskGlassChoir);
+            spSynth.setSplicerAmount(0.88f);
+            for (int mode = 0; mode < 5; ++mode) {
+                spSynth.setSplicerMode(mode);
+                MidiStateMachine::MidiEvent e1{MidiStateMachine::EventType::NoteOn, 2, 64, 108, 0};
+                MidiStateMachine::MidiEvent e2{MidiStateMachine::EventType::NoteOn, 3, 68, 102, 1};
+                spSynth.handleMidiEvent(e1);
+                spSynth.handleMidiEvent(e2);
+                std::array<float, 256> lBuf{}, rBuf{};
+                float minEnvBlock = 1e9f, maxEnvBlock = 0.0f, maxJump = 0.0f, maxStereoDiff = 0.0f;
+                float prevL = 0.0f;
+                bool havePrev = false;
+                for (int blk = 0; blk < 340; ++blk) {
+                    lBuf.fill(0.0f);
+                    rBuf.fill(0.0f);
+                    spSynth.renderAndAdd(lBuf.data(), rBuf.data(), 256);
+                    float rms = 0.0f;
+                    for (int i = 0; i < 256; ++i) {
+                        const float sL = lBuf[static_cast<size_t>(i)];
+                        const float sR = rBuf[static_cast<size_t>(i)];
+                        if (!std::isfinite(sL) || !std::isfinite(sR)) {
+                            std::cerr << "FAIL: Non-finite output in Splicer mode " << mode << "\n";
+                            return 1;
+                        }
+                        if (havePrev) maxJump = std::max(maxJump, std::abs(sL - prevL));
+                        prevL = sL;
+                        havePrev = true;
+                        maxStereoDiff = std::max(maxStereoDiff, std::abs(sL - sR));
+                        rms += sL * sL + sR * sR;
+                    }
+                    rms = std::sqrt(rms / 512.0f);
+                    if (blk >= 3) {
+                        minEnvBlock = std::min(minEnvBlock, rms);
+                        maxEnvBlock = std::max(maxEnvBlock, rms);
+                    }
+                }
+                if (!(maxEnvBlock > 0.015f && minEnvBlock < maxEnvBlock * 0.25f && maxJump < 0.35f && maxStereoDiff > 0.02f)) {
+                    std::cerr << "FAIL: Splicer mode " << mode << " modulation/stereo/click check failed: min="
+                              << minEnvBlock << " max=" << maxEnvBlock << " jump=" << maxJump
+                              << " stereoDiff=" << maxStereoDiff << "\n";
+                    return 1;
+                }
+                spSynth.allNotesOff();
+            }
+            std::cout << "[PASS] Felt v19+: Polyphonic Magnetic Pitch Quantize (Off/Soft=" << (bSoft * 100.0f)
+                      << "ct/Lock) & 5-Mode Complex Stereo Splicer (Trance, Techno, Slicer, Phaser, Arp)!\n";
+
+            // Swell (Slow-Gear Hermite S-curve attack bloom) & Glide (portamento pitch slide) DSP invariants
+            {
+                PreviewSynth swSynth;
+                swSynth.prepare(48000.0);
+                swSynth.setPatchMask(PreviewSynth::MaskMkgeeTape | PreviewSynth::MaskVangelis);
+                swSynth.setSpaceAmount(0.0f);
+                swSynth.setDelayAmount(0.0f);
+                swSynth.setShimmerAmount(0.0f);
+                swSynth.setSwellAmount(0.65f); // ~520 ms Slow-Gear bloom
+                swSynth.handleMidiEvent(MidiStateMachine::MidiEvent{MidiStateMachine::EventType::NoteOn, 2, 60, 112, 0});
+                std::array<float, 256> lB{}, rB{};
+                float earlyRms = 0.0f, bloomRms = 0.0f;
+                int earlyCnt = 0, bloomCnt = 0;
+                for (int blk = 0; blk < 120; ++blk) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    swSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                    float e = 0.0f;
+                    for (int i = 0; i < 256; ++i) {
+                        if (!std::isfinite(lB[static_cast<size_t>(i)]) || !std::isfinite(rB[static_cast<size_t>(i)])) {
+                            std::cerr << "FAIL: Non-finite output in Swell test!\n";
+                            return 1;
+                        }
+                        e += lB[static_cast<size_t>(i)] * lB[static_cast<size_t>(i)];
+                    }
+                    const float rms = std::sqrt(e / 256.0f);
+                    if (blk < 5) { earlyRms += rms; ++earlyCnt; }
+                    if (blk >= 95) { bloomRms += rms; ++bloomCnt; }
+                }
+                earlyRms /= static_cast<float>(std::max(1, earlyCnt));
+                bloomRms /= static_cast<float>(std::max(1, bloomCnt));
+                if (!(bloomRms > 0.025f && earlyRms < bloomRms * 0.06f)) {
+                    std::cerr << "FAIL: Swell Slow-Gear envelope did not duck pick transient & bloom! earlyRms="
+                              << earlyRms << " bloomRms=" << bloomRms << "\n";
+                    return 1;
+                }
+
+                PreviewSynth glSynth;
+                glSynth.prepare(48000.0);
+                glSynth.setPatchMask(PreviewSynth::MaskSubOrgan);
+                glSynth.setSpaceAmount(0.0f);
+                glSynth.setDelayAmount(0.0f);
+                glSynth.setShimmerAmount(0.0f);
+                glSynth.setWarpAmount(0.0f);
+                glSynth.setGlideAmount(0.60f); // tau ~ 128 ms
+                // Play C3 (MIDI 48 -> sub 65.4 Hz) then legato step to C4 (MIDI 60 -> sub 130.8 Hz)
+                glSynth.handleMidiEvent(MidiStateMachine::MidiEvent{MidiStateMachine::EventType::NoteOn, 2, 48, 110, 0});
+                for (int blk = 0; blk < 30; ++blk) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    glSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                }
+                glSynth.handleMidiEvent(MidiStateMachine::MidiEvent{MidiStateMachine::EventType::NoteOn, 2, 60, 110, 0});
+                auto measureZcHz = [&](int numBlks) {
+                    int zc = 0;
+                    float prev = 0.0f;
+                    bool hasP = false;
+                    for (int b = 0; b < numBlks; ++b) {
+                        lB.fill(0.0f); rB.fill(0.0f);
+                        glSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                        for (int i = 0; i < 256; ++i) {
+                            const float s = lB[static_cast<size_t>(i)];
+                            if (hasP && prev <= 0.0f && s > 0.0f) ++zc;
+                            prev = s;
+                            hasP = true;
+                        }
+                    }
+                    const float durSec = static_cast<float>(numBlks * 256) / 48000.0f;
+                    return static_cast<float>(zc) / durSec;
+                };
+                const float hzStart = measureZcHz(12); // first ~64 ms after C3->C4 step
+                for (int b = 0; b < 110; ++b) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    glSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                }
+                const float hzSettled = measureZcHz(20); // after ~650 ms settled at C4
+                if (!(hzStart > 68.0f && hzStart < 115.0f && hzSettled > 122.0f && hzSettled < 140.0f)) {
+                    std::cerr << "FAIL: Glide portamento pitch trajectory unexpected! hzStart="
+                              << hzStart << " hzSettled=" << hzSettled << "\n";
+                    return 1;
+                }
+                std::cout << "[PASS] Felt Play Articulation DSP: Swell (early=" << earlyRms
+                          << " -> bloom=" << bloomRms << ") & Glide (start=" << hzStart
+                          << " Hz -> settled=" << hzSettled << " Hz)!\n";
+            }
+
+            // BPM Master Clock, Bass Split (-1 oct SubOrgan low strings + upper voices/harmonizer), & Infinite Freeze Pad
+            {
+                // A. BPM Master Clock scales Splicer step period & Delay tap time cleanly
+                auto countSplicerBursts = [](float testBpm) -> int {
+                    PreviewSynth bSynth;
+                    bSynth.prepare(48000.0);
+                    bSynth.setPatchMask(PreviewSynth::MaskSubOrgan);
+                    bSynth.setSpaceAmount(0.0f);
+                    bSynth.setDelayAmount(0.35f);
+                    bSynth.setShimmerAmount(0.0f);
+                    bSynth.setSplicerMode(0); // Trance 32-step gate
+                    bSynth.setSplicerAmount(0.95f);
+                    bSynth.setBpm(testBpm);
+                    bSynth.handleMidiEvent(MidiStateMachine::MidiEvent{MidiStateMachine::EventType::NoteOn, 2, 48, 112, 0});
+                    std::array<float, 256> lB{}, rB{};
+                    int bursts = 0;
+                    bool gateHigh = false;
+                    // Render 2.0 seconds (375 blocks of 256 samples)
+                    for (int blk = 0; blk < 375; ++blk) {
+                        lB.fill(0.0f); rB.fill(0.0f);
+                        bSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                        float e = 0.0f;
+                        for (int i = 0; i < 256; ++i) {
+                            if (!std::isfinite(lB[static_cast<size_t>(i)]) || !std::isfinite(rB[static_cast<size_t>(i)])) {
+                                return -999;
+                            }
+                            e += lB[static_cast<size_t>(i)] * lB[static_cast<size_t>(i)];
+                        }
+                        const float rms = std::sqrt(e / 256.0f);
+                        if (!gateHigh && rms > 0.032f) {
+                            gateHigh = true;
+                            ++bursts;
+                        } else if (gateHigh && rms < 0.012f) {
+                            gateHigh = false;
+                        }
+                    }
+                    return bursts;
+                };
+                const int bursts80  = countSplicerBursts(80.0f);
+                const int bursts165 = countSplicerBursts(165.0f);
+                if (!(bursts80 >= 4 && bursts165 > bursts80 + 3)) {
+                    std::cerr << "FAIL: BPM clock scaling did not accelerate splicer! bursts80="
+                              << bursts80 << " bursts165=" << bursts165 << "\n";
+                    return 1;
+                }
+
+                // B. Bass Split: low E2 (stringIndex=0, MIDI 40) renders -1 oct SubOrgan (~41.2 Hz) with 0 harmony mud,
+                //    while upper E4 (stringIndex=5, MIDI 64) renders GlassChoir + full harmonizer!
+                MidiHarmonizer splitHarm;
+                splitHarm.setMode(MidiHarmonizer::Mode::ShimmerTriad);
+                splitHarm.setKey(4); // E major
+                splitHarm.setScale(MidiHarmonizer::Scale::Major);
+                splitHarm.setBassSplitSkipLowStrings(true);
+                GuitarMidiEngine::TimestampedMidiEvent inEvLow{};
+                inEvLow.sampleOffset = 0;
+                inEvLow.ev = MidiStateMachine::MidiEvent{MidiStateMachine::EventType::NoteOn, 2, 40, 110, 0};
+                GuitarMidiEngine::TimestampedMidiEvent inEvHigh{};
+                inEvHigh.sampleOffset = 0;
+                inEvHigh.ev = MidiStateMachine::MidiEvent{MidiStateMachine::EventType::NoteOn, 7, 64, 110, 5};
+                std::array<GuitarMidiEngine::TimestampedMidiEvent, 16> harmOut{};
+                const int nLowHarm = splitHarm.processEvents(&inEvLow, 1, harmOut.data(), 16);
+                const int nHighHarm = splitHarm.processEvents(&inEvHigh, 1, harmOut.data(), 16);
+                if (nLowHarm != 1 || nHighHarm < 3) {
+                    std::cerr << "FAIL: BassSplit harmonizer skip failed! nLowHarm=" << nLowHarm
+                              << " nHighHarm=" << nHighHarm << "\n";
+                    return 1;
+                }
+
+                PreviewSynth splitSynth;
+                splitSynth.prepare(48000.0);
+                splitSynth.setPatchMask(PreviewSynth::MaskGlassChoir); // Only GlassChoir selected!
+                splitSynth.setSpaceAmount(0.0f);
+                splitSynth.setDelayAmount(0.0f);
+                splitSynth.setShimmerAmount(0.0f);
+                splitSynth.setWarpAmount(0.0f);
+                splitSynth.setBassSplit(true);
+                splitSynth.handleMidiEvent(inEvLow.ev); // E2 on string 0 -> -1 oct SubOrgan (~41.2 Hz)!
+                std::array<float, 256> lB{}, rB{};
+                for (int b = 0; b < 12; ++b) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    splitSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                }
+                int bassZc = 0;
+                float bassPrev = 0.0f, bassEnergy = 0.0f;
+                bool hasBassPrev = false;
+                for (int b = 0; b < 60; ++b) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    splitSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                    for (int i = 0; i < 256; ++i) {
+                        const float s = lB[static_cast<size_t>(i)];
+                        bassEnergy += s * s;
+                        if (hasBassPrev && bassPrev <= 0.0f && s > 0.0f) ++bassZc;
+                        bassPrev = s;
+                        hasBassPrev = true;
+                    }
+                }
+                const float bassRms = std::sqrt(bassEnergy / static_cast<float>(60 * 256));
+                const float bassHz = static_cast<float>(bassZc) / (static_cast<float>(60 * 256) / 48000.0f);
+                if (!(bassRms > 0.025f && bassHz > 36.0f && bassHz < 47.0f)) {
+                    std::cerr << "FAIL: BassSplit low E2 did not render -1 oct ~41.2 Hz SubOrgan! rms="
+                              << bassRms << " hz=" << bassHz << "\n";
+                    return 1;
+                }
+
+                // C. Infinite Freeze Pad: latches active chord across NoteOff AND shields frozen chord from solo bends/NoteOffs!
+                PreviewSynth frzSynth;
+                frzSynth.prepare(48000.0);
+                frzSynth.setPatchMask(PreviewSynth::MaskSubOrgan);
+                frzSynth.setSpaceAmount(0.0f);
+                frzSynth.setDelayAmount(0.0f);
+                frzSynth.setShimmerAmount(0.0f);
+                frzSynth.setWarpAmount(0.0f);
+                // Play C3 (MIDI 48 -> 65.4 Hz) on ch 2, engage Freeze, then release C3
+                frzSynth.handleMidiEvent(MidiStateMachine::MidiEvent{MidiStateMachine::EventType::NoteOn, 2, 48, 112, 1});
+                for (int b = 0; b < 16; ++b) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    frzSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                }
+                frzSynth.setFreeze(true);
+                frzSynth.handleMidiEvent(MidiStateMachine::MidiEvent{MidiStateMachine::EventType::NoteOff, 2, 48, 0, 1});
+                // Advance past the 80 ms chord-capture window, then play & bend (+12 st!) & release a solo note on the SAME channel 2!
+                for (int b = 0; b < 24; ++b) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    frzSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                }
+                frzSynth.handleMidiEvent(MidiStateMachine::MidiEvent{MidiStateMachine::EventType::NoteOn, 2, 67, 108, 1});
+                frzSynth.handleMidiEvent(MidiStateMachine::MidiEvent{MidiStateMachine::EventType::PitchBend, 2, 8192 + 2048, 0, 1}); // +12 st bend on ch 2!
+                for (int b = 0; b < 20; ++b) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    frzSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                }
+                frzSynth.handleMidiEvent(MidiStateMachine::MidiEvent{MidiStateMachine::EventType::NoteOff, 2, 67, 0, 1});
+                // Wait 550 ms for solo G4 to decay completely; frozen C3 (65.4 Hz) must remain pitch-locked & sustaining!
+                for (int b = 0; b < 110; ++b) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    frzSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                }
+                int frzZc = 0;
+                float frzPrev = 0.0f, frzEnergy = 0.0f;
+                bool hasFrzPrev = false;
+                for (int b = 0; b < 40; ++b) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    frzSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                    for (int i = 0; i < 256; ++i) {
+                        const float s = lB[static_cast<size_t>(i)];
+                        frzEnergy += s * s;
+                        if (hasFrzPrev && frzPrev <= 0.0f && s > 0.0f) ++frzZc;
+                        frzPrev = s;
+                        hasFrzPrev = true;
+                    }
+                }
+                const float frzRms = std::sqrt(frzEnergy / static_cast<float>(40 * 256));
+                const float frzHz = static_cast<float>(frzZc) / (static_cast<float>(40 * 256) / 48000.0f);
+                if (!(frzRms > 0.030f && frzHz > 60.0f && frzHz < 71.0f)) {
+                    std::cerr << "FAIL: Freeze pad did not stay sustaining & pitch-locked after same-ch solo bend/release! rms="
+                              << frzRms << " hz=" << frzHz << "\n";
+                    return 1;
+                }
+                // Disengage Freeze -> pad releases smoothly to silence (~2.2s natural 9-tau organ tail)
+                frzSynth.setFreeze(false);
+                float relRms = 1.0f;
+                for (int b = 0; b < 460; ++b) {
+                    lB.fill(0.0f); rB.fill(0.0f);
+                    frzSynth.renderAndAdd(lB.data(), rB.data(), 256);
+                    float e = 0.0f;
+                    for (int i = 0; i < 256; ++i) e += lB[static_cast<size_t>(i)] * lB[static_cast<size_t>(i)];
+                    relRms = std::sqrt(e / 256.0f);
+                }
+                if (relRms > 1e-4f || frzSynth.getActiveVoiceCount() != 0) {
+                    std::cerr << "FAIL: Freeze release left stuck energy/voices! relRms=" << relRms
+                              << " voices=" << frzSynth.getActiveVoiceCount() << "\n";
+                    return 1;
+                }
+                std::cout << "[PASS] Felt Performance DSP: BPM Sync (80bpm=" << bursts80 << " vs 165bpm=" << bursts165
+                          << "), Bass Split (E2=" << bassHz << " Hz, lowHarm=0), & Freeze Pad (locked=" << frzHz << " Hz)!\n";
+            }
         }
     }
 

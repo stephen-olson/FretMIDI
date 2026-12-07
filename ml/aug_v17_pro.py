@@ -314,8 +314,8 @@ def sample_staccato_palm_mute_chunk(
         else:
             m = int(np.clip(root + int(rng.choice(scale)) + 12 * int(rng.choice([0, 0, 1])), 40, 82))
         prev_m = m
-        # 70% ultra-short staccato 45-95ms (the exact P3_music FN duration bucket!), 30% medium 100-180ms
-        dur = float(rng.uniform(0.045, 0.095)) if rng.random() < 0.70 else float(rng.uniform(0.10, 0.18))
+        # 75% ultra-short staccato 28-95ms (covers the 23.6% <80ms & 15.2% <50ms P3_music notes!), 25% medium 100-180ms
+        dur = float(rng.uniform(0.028, 0.095)) if rng.random() < 0.75 else float(rng.uniform(0.10, 0.18))
         dur = min(dur, chunk_sec - t_cur - 0.015)
         vel = float(rng.uniform(0.35, 0.92))  # include softer ghost/staccato velocities!
         palm_m = bool(rng.random() < 0.65)

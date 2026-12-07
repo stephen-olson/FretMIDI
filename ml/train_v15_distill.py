@@ -150,8 +150,9 @@ def compute_oc_mad_distillation_loss(
     else:
         loss_kd_age = torch.zeros((), device=s_fl.device)
 
-    if vmb.sum() > 0.5:
-        loss_kd_vel = (F.smooth_l1_loss(torch.sigmoid(s_vell), torch.sigmoid(t_vell), beta=0.05, reduction="none") * vmb).sum() / vmb.sum()
+    vel_w = torch.maximum(vmb, 0.25 * ((o_t_near > 0.15) & (~is_sil_chunk)).float())
+    if vel_w.sum() > 0.5:
+        loss_kd_vel = (F.smooth_l1_loss(torch.sigmoid(s_vell), torch.sigmoid(t_vell), beta=0.05, reduction="none") * vel_w).sum() / vel_w.sum()
     else:
         loss_kd_vel = torch.zeros((), device=s_fl.device)
 
@@ -207,7 +208,7 @@ def main():
     ap.add_argument("--out-dir", type=str, default=str(ROOT / "checkpoints/v15"))
     ap.add_argument("--drive-sync-dir", type=str, default="")
     ap.add_argument("--run-name", type=str, default="s1")
-    ap.add_argument("--mix-preset", choices=["balanced", "electric", "classical_bluegrass", "fingerstyle", "chords", "clean_hex", "vocal_room_v16", "v17_allround", "v17_electric_comp", "v18_allround", "v18_electric_pro"], default="balanced")
+    ap.add_argument("--mix-preset", choices=["balanced", "electric", "classical_bluegrass", "fingerstyle", "chords", "clean_hex", "vocal_room_v16", "v17_allround", "v17_electric_comp", "v18_allround", "v18_electric_pro", "v19_allround", "v19_electric_pro"], default="balanced")
     ap.add_argument("--aug-strength", type=float, default=1.0)
     ap.add_argument("--kd-weight", type=float, default=0.55)
     ap.add_argument("--kd-temp", type=float, default=1.4)
@@ -256,20 +257,26 @@ def main():
     teacher_c_semi = 256
     if use_teacher:
         t_ck = torch.load(args.teacher_ckpt, map_location="cpu", weights_only=False)
-        teacher = OracleGuitarTeacherV15(n_conformer_pairs=int(t_ck.get("n_conformer_pairs", 4))).to(device).eval()
-        teacher.load_state_dict(t_ck["model"])
+        t_sd = t_ck["model"]
+        ax_idxs = [int(k.split(".")[1]) for k in t_sd if k.startswith("axial_blocks.")]
+        n_pairs = (max(ax_idxs) // 2 + 1) if ax_idxs else int(t_ck.get("n_conformer_pairs", 4))
+        teacher = OracleGuitarTeacherV15(n_conformer_pairs=n_pairs).to(device).eval()
+        teacher.load_state_dict(t_sd)
         for p in teacher.parameters():
             p.requires_grad_(False)
         teacher_c_semi = teacher.c_semi
         n_teacher_p = sum(p.numel() for p in teacher.parameters())
+        del t_sd, t_ck
         print(f"Loaded frozen Oracle Teacher ({n_teacher_p:,} params) from {args.teacher_ckpt}", flush=True)
     else:
         print(f"Pure Hard-GT Training Mode (kd_weight={args.kd_weight} — zero teacher distillation for true diversity!)", flush=True)
 
     # 2. Load causal student warm-start (arch_version=10, exact drop-in C++/WASM!)
+    import gc
     student = build_model(arch_version=10, c_fine=cf, c_semi=cs)
     st_init = torch.load(init_ckpt, map_location="cpu", weights_only=False)
     student.load_state_dict(st_init["model"])
+    del st_init
     anchors_cpu = {
         k: v.detach().cpu().clone()
         for k, v in student.state_dict().items()
@@ -278,6 +285,8 @@ def main():
     }
     student = student.to(device)
     anchors = {k: v.to(device) for k, v in anchors_cpu.items()}
+    del anchors_cpu
+    gc.collect()
     hint_proj = nn.Conv2d(cs, teacher_c_semi, kernel_size=1).to(device)
 
     print(
@@ -369,7 +378,7 @@ def main():
         opt.zero_grad(set_to_none=True)
         tot_l = tot_hard = tot_kd = tot_hint = 0.0
         v17_mode = args.mix_preset.startswith("v17_")
-        v18_mode = args.mix_preset.startswith("v18_")
+        v18_mode = args.mix_preset.startswith(("v18_", "v19_"))
         d_hops = int(args.target_delay_hops)
         for _ in range(args.grad_accum):
             batch_cpu = next(it_loader)
@@ -489,12 +498,17 @@ def main():
             _sync_copy(last_path, drive_dir)
 
     if best_sd is not None and args.bn_batches > 0 and need_val:
-        print(f"Running {args.bn_batches}-batch exact cumulative BN recalibration on {tag}...", flush=True)
-        sd_bn = recalibrate_bn_loader(ema_model, best_sd, it_loader, device, n_batches=args.bn_batches)
+        print(f"Running {args.bn_batches}-batch STRICT CLEAN-DI (aug=0.0) cumulative BN recalibration on {tag}...", flush=True)
+        bn_clean_loader = make_v15_dataloader(
+            train_pack, batch_size=args.batch_size, chunk_frames=args.chunk_frames,
+            seed=args.seed + 77777, mix_preset=args.mix_preset, aug_strength=0.0,
+            num_workers=0, pin_memory=(device.type == "cuda"),
+        )
+        sd_bn = recalibrate_bn_loader(ema_model, best_sd, iter(bn_clean_loader), device, n_batches=args.bn_batches)
         ema_model.load_state_dict(sd_bn)
         ev_bn = eval_model_on_val_pack(ema_model, device, val_pack, noncausal=False, eval_bs=8 if is_web else 4)
         print(
-            f"  [{tag} FINAL BN] comb={ev_bn['comb']:.4f} Hum={ev_bn['hum']} | "
+            f"  [{tag} FINAL CLEAN-BN] comb={ev_bn['comb']:.4f} Hum={ev_bn['hum']} | "
             f"GS04={ev_bn['GS04']:.3f} | EGDB={ev_bn['EGDB']:.3f} | IDMT={ev_bn['IDMT']:.3f} | "
             f"FF0ms={ev_bn['FF0ms']:.3f} | CH4={ev_bn['CH4']:.3f} | CH6={ev_bn['CH6']:.3f}",
             flush=True,
@@ -509,10 +523,10 @@ def main():
     elif best_sd is None:
         ema_cpu = {k: v.detach().cpu().clone() for k, v in ema_model.state_dict().items()}
         if args.bn_batches > 0:
-            print(f"Running {args.bn_batches}-batch clean cumulative BN recalibration (aug=0.30) on {tag}...", flush=True)
+            print(f"Running {args.bn_batches}-batch STRICT CLEAN-DI (aug=0.0) cumulative BN recalibration on {tag}...", flush=True)
             bn_loader = make_v15_dataloader(
                 train_pack, batch_size=args.batch_size, chunk_frames=args.chunk_frames,
-                seed=args.seed + 77777, mix_preset=args.mix_preset, aug_strength=0.30,
+                seed=args.seed + 77777, mix_preset=args.mix_preset, aug_strength=0.0,
                 num_workers=0, pin_memory=(device.type == "cuda"),
             )
             ema_cpu = recalibrate_bn_loader(ema_model, ema_cpu, iter(bn_loader), device, n_batches=args.bn_batches)

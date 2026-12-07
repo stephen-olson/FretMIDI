@@ -1,17 +1,19 @@
-// Felt v18 Offline-Capable Service Worker
+// Felt v20 Offline-Capable Service Worker
 // Caches the app shell, WebAssembly binary, AudioWorklet, icons, and neural weights
 // so Felt launches instantaneously from iOS/Android Home Screen even with airplane mode ON.
-const CACHE_NAME = 'felt-pwa-v18.0';
+const CACHE_NAME = 'felt-pwa-v35.0';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
+  './fonts/SpaceGrotesk-Variable-Latin.woff2',
+  './fonts/SpaceGrotesk-Variable-LatinExt.woff2',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './wasm/fretmidi-worklet.js?v=18.0',
-  './wasm/fretmidi_wasm.js?v=18.0',
-  './wasm/fretmidi_wasm.wasm?v=18.0',
-  './wasm/fretmidi_browser.fmw?v=18.0',
+  './wasm/fretmidi-worklet.js?v=26.0',
+  './wasm/fretmidi_wasm.js?v=26.0',
+  './wasm/fretmidi_wasm.wasm?v=26.0',
+  './wasm/fretmidi_browser.fmw?v=19.0',
 ];
 
 self.addEventListener('install', (event) => {
@@ -38,7 +40,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   // Network-first for HTML navigation so updates land cleanly; cache-first for versioned WASM/weights/assets
-  const isNav = req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html');
+  const isNav = (req.mode === 'navigate' && !url.pathname.endsWith('.js')) || url.pathname.endsWith('/') || url.pathname.endsWith('.html');
   if (isNav) {
     event.respondWith(
       fetch(req)
