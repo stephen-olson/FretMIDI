@@ -1,0 +1,13 @@
+{
+  "name": "felt-studio-console",
+  "private": true,
+  "type": "module",
+  "description": "Dev-only TypeScript strict type-checking harness for Felt zero-build Web/AudioWorklet ES modules",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "python3 scripts/lint_strict.py"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}

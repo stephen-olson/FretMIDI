@@ -1,20 +1,27 @@
 #!/usr/bin/env bash
 # FretMIDI v15 ("3-Brain Parallel Neural Engine" — Titan v15 + Aux-1 + Web) — One-Command Verification Suite
 # Proves:
-#   1. Strict 0.000e+00 causality across CausalAutoLeveler, CausalFrontendV7 (72ch) & all 9 heads of Titan v15 (arch_v=10)
-#   2. Bit-exact Python <-> C++ 9-head parity (<2e-4), M4 RT speed, & all v1..v15 invariants
-#   3. -46 dBFS 60/120/180 Hz single-coil hum immunity (0 false triggers at -58.4 dB passive-DI gate)
-#   4. Zero third-party dylibs (otool -L) & valid macOS code signatures on installed VST3 + Standalone
-#   5. Compiled C++ 6-Notes-At-Once stress suite (80 six-note chords @ -58.4 dB gate)
-#   6. Compiled C++ benchmarks across ALL ground-truth suites (Live 0ms & Studio +11.6ms) + Virtual Hexaphonic 6-string accuracy
-#   7. Browser WebAssembly module loads in Node with 0 errors and all 23 _fm_* exports verified
+#   1. Strict AI-Lint Gate (<=12k LOC, <=1.9k branches, tsc --strict, RT zero-alloc, ASCII, ParamId<->P sync)
+#   2. Strict 0.000e+00 causality across CausalAutoLeveler, CausalFrontendV7 (72ch) & all 9 heads of Titan v15 (arch_v=10)
+#   3. Bit-exact Python <-> C++ 9-head parity (<2e-4), M4 RT speed, & all v1..v15 invariants
+#   4. -46 dBFS 60/120/180 Hz single-coil hum immunity (0 false triggers at -58.4 dB passive-DI gate)
+#   5. Zero third-party dylibs (otool -L) & valid macOS code signatures on installed VST3 + Standalone
+#   6. Compiled C++ 6-Notes-At-Once stress suite (80 six-note chords @ -58.4 dB gate)
+#   7. Compiled C++ benchmarks across ALL ground-truth suites (Live 0ms & Studio +11.6ms) + Virtual Hexaphonic 6-string accuracy
+#   8. Browser WebAssembly module loads in Node with 0 errors and all 14 unified _fm_* exports verified
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 echo "======================================================================"
-echo "1/7  Strict Causality Check (CausalAutoLeveler + FrontendV7 72ch + Titan v15)"
+echo "1/8  Strict Architecture, Type-Safety & AI-Lint Gate (lint_strict.py)"
+echo "======================================================================"
+python3 scripts/lint_strict.py
+
+echo ""
+echo "======================================================================"
+echo "2/8  Strict Causality Check (CausalAutoLeveler + FrontendV7 72ch + Titan v15)"
 echo "======================================================================"
 python3 - <<'PY'
 import os, sys, torch, numpy as np
@@ -64,13 +71,13 @@ PY
 
 echo ""
 echo "======================================================================"
-echo "2/7  C++ Bit-Exact 9-Head Parity, Speed & State-Machine Invariants"
+echo "3/8  C++ Bit-Exact 9-Head Parity, Speed & State-Machine Invariants"
 echo "======================================================================"
 ./build/FretMIDIParityTests tests/parity_fixture.bin
 
 echo ""
 echo "======================================================================"
-echo "3/7  C++ -46 dBFS 60/120/180 Hz Single-Coil Hum Immunity Test"
+echo "4/8  C++ -46 dBFS 60/120/180 Hz Single-Coil Hum Immunity Test"
 echo "======================================================================"
 python3 - <<'PY'
 import json, subprocess, tempfile, os, wave, numpy as np
@@ -92,7 +99,7 @@ PY
 
 echo ""
 echo "======================================================================"
-echo "4/7  macOS Packaging Hygiene (Zero 3rd-Party Dylibs + Strict Codesign)"
+echo "5/8  macOS Packaging Hygiene (Zero 3rd-Party Dylibs + Strict Codesign)"
 echo "======================================================================"
 for bin in \
   "$HOME/Library/Audio/Plug-Ins/VST3/FretMIDI.vst3/Contents/MacOS/FretMIDI" \
@@ -130,19 +137,19 @@ fi
 
 echo ""
 echo "======================================================================"
-echo "5/7  Compiled C++ 6-Notes-At-Once Stress Suite (80 Six-Note Chords)"
+echo "6/8  Compiled C++ 6-Notes-At-Once Stress Suite (80 Six-Note Chords)"
 echo "======================================================================"
 python3 ml/chord6_bench.py --eval-cpp --gate-db -58.4
 
 echo ""
 echo "======================================================================"
-echo "6/7  Compiled C++ 3-Suite Eval + Virtual Hexaphonic 6-String Accuracy"
+echo "7/8  Compiled C++ 3-Suite Eval + Virtual Hexaphonic 6-String Accuracy"
 echo "======================================================================"
 python3 ml/eval_cpp.py
 
 echo ""
 echo "======================================================================"
-echo "7/7  Browser WebAssembly Load & 40 _fm_* Exports Check (Node)"
+echo "8/8  Browser WebAssembly Load & 14 Unified _fm_* Exports Check (Node)"
 echo "======================================================================"
 if command -v node >/dev/null 2>&1; then
   node --input-type=module - <<'JS'
@@ -179,35 +186,9 @@ const expectedExports = [
   '_fm_load_weights',
   '_fm_get_arch_version',
   '_fm_reset',
-  '_fm_set_patch',
-  '_fm_set_patch_mask',
-  '_fm_set_synth_macros',
-  '_fm_set_synth_fx',
-  '_fm_set_synth_res',
-  '_fm_set_synth_xy2',
-  '_fm_set_synth_splicer',
-  '_fm_set_synth_artic',
-  '_fm_set_bpm',
-  '_fm_set_bass_split',
-  '_fm_set_freeze',
-  '_fm_set_harmonizer',
-  '_fm_set_vocal_mode',
-  '_fm_set_mono_mode',
-  '_fm_set_hold',
-  '_fm_set_sensitivity',
-  '_fm_set_tuner_mode',
-  '_fm_set_vel_press_mode',
-  '_fm_set_speaker_safe',
-  '_fm_set_acoustic_profile',
-  '_fm_set_studio',
-  '_fm_set_gate_db',
-  '_fm_set_dry_thru',
-  '_fm_set_dry_level',
-  '_fm_set_input_gain_db',
-  '_fm_set_bend_mode',
-  '_fm_set_pitch_quantize',
-  '_fm_set_octave_shift',
+  '_fm_set_param',
   '_fm_set_open_strings',
+  '_fm_set_tuner_mode',
   '_fm_panic',
   '_fm_process',
   '_fm_get_telemetry_ptr',
@@ -249,4 +230,4 @@ else
   echo "[SKIP] node not installed — skipping docs/wasm/fretmidi_wasm.wasm verification"
 fi
 
-echo "ALL 7 VERIFICATION SUITES PASSED!"
+echo "ALL 8 VERIFICATION SUITES PASSED!"

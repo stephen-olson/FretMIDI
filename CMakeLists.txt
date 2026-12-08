@@ -79,7 +79,6 @@ target_compile_definitions(FretMIDI PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_DISPLAY_SPLASH_SCREEN=0
     DONT_SET_USING_JUCE_NAMESPACE=1
     ACCELERATE_NEW_LAPACK=1
 )
@@ -95,8 +94,9 @@ target_link_libraries(FretMIDI
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
-        juce::juce_recommended_warning_flags
 )
+
+target_compile_options(FretMIDI PUBLIC -Wall -Wextra -Wswitch-enum -Wimplicit-fallthrough -Werror)
 
 if(TARGET FretMIDI_Standalone)
     target_sources(FretMIDI_Standalone PRIVATE
@@ -111,13 +111,13 @@ endif()
 add_executable(FretMIDIParityTests tests/ParityAndUnitTests.cpp src/dsp/ModelWeightsBin.cpp)
 target_include_directories(FretMIDIParityTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(FretMIDIParityTests PRIVATE ACCELERATE_NEW_LAPACK=1)
-target_compile_options(FretMIDIParityTests PRIVATE -O3 -Wall -Wextra)
+target_compile_options(FretMIDIParityTests PRIVATE -O3 -Wall -Wextra -Wswitch-enum -Wimplicit-fallthrough -Werror)
 target_link_libraries(FretMIDIParityTests PRIVATE "-framework Accelerate")
 
 add_executable(FretMIDIBenchCLI tests/BenchCLI.cpp src/dsp/ModelWeightsBin.cpp)
 target_include_directories(FretMIDIBenchCLI PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(FretMIDIBenchCLI PRIVATE ACCELERATE_NEW_LAPACK=1)
-target_compile_options(FretMIDIBenchCLI PRIVATE -O3 -Wall -Wextra)
+target_compile_options(FretMIDIBenchCLI PRIVATE -O3 -Wall -Wextra -Wswitch-enum -Wimplicit-fallthrough -Werror)
 target_link_libraries(FretMIDIBenchCLI PRIVATE "-framework Accelerate")
 
 juce_add_console_app(FretMIDISnapshot PRODUCT_NAME "FretMIDISnapshot")
@@ -128,6 +128,7 @@ target_sources(FretMIDISnapshot PRIVATE
     src/dsp/ModelWeightsBin.cpp
 )
 target_include_directories(FretMIDISnapshot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_options(FretMIDISnapshot PRIVATE -Wall -Wextra -Wswitch-enum -Wimplicit-fallthrough -Werror)
 target_compile_definitions(FretMIDISnapshot PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0

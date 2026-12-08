@@ -1,6 +1,7 @@
 # Build & packaging outputs (published via GitHub Releases)
 build/
 dist/
+node_modules/
 
 # Large training/benchmark datasets (downloaded separately)
 data/

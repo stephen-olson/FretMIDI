@@ -1,0 +1,56 @@
+name: Felt Strict Lint & WASM Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install TypeScript dev checker
+        run: npm ci --no-audit --no-fund
+      - name: Run strict architecture, type-safety & complexity lint gate
+        run: python3 scripts/lint_strict.py
+      - name: Verify WebAssembly module & 14 unified _fm_* exports in Node
+        run: |
+          node --input-type=module - <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import { pathToFileURL } from 'node:url';
+
+          const { default: createFretMIDIWasm } = await import(pathToFileURL(path.resolve('docs/wasm/fretmidi_wasm.js')).href);
+          const wasmBytes = fs.readFileSync(path.resolve('docs/wasm/fretmidi_wasm.wasm'));
+          const mod = await createFretMIDIWasm({
+            instantiateWasm: (imports, ok) => {
+              WebAssembly.instantiate(wasmBytes, imports).then((r) => ok(r.instance, r.module));
+              return {};
+            },
+          });
+          const expected = [
+            '_fm_alloc', '_fm_free', '_fm_init', '_fm_load_weights', '_fm_get_arch_version',
+            '_fm_reset', '_fm_set_param', '_fm_set_open_strings', '_fm_set_tuner_mode',
+            '_fm_panic', '_fm_process', '_fm_get_telemetry_ptr', '_fm_get_midi_out_ptr', '_fm_get_midi_out_count',
+          ];
+          const missing = expected.filter((k) => typeof mod[k] !== 'function');
+          if (missing.length) throw new Error(`Missing WASM exports: ${missing.join(', ')}`);
+          if (mod._fm_init(48000, 512) !== 1) throw new Error('_fm_init failed');
+          const wb = fs.readFileSync(path.resolve('docs/wasm/fretmidi_browser.fmw'));
+          const ptr = mod._fm_alloc(wb.byteLength);
+          mod.HEAPU8.set(wb, ptr);
+          const loaded = mod._fm_load_weights(ptr, wb.byteLength);
+          mod._fm_free(ptr);
+          if (loaded !== 1 || mod._fm_get_arch_version() !== 10) {
+            throw new Error(`Weights load failed: loaded=${loaded} arch=${mod._fm_get_arch_version()}`);
+          }
+          console.log('[PASS] WASM Node gate: 14/14 _fm_* exports & arch_v=10 weights verified');
+          JS
